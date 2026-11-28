@@ -6052,6 +6052,7 @@ body{overflow-x:hidden}
 #selbar{position:fixed;left:0;right:0;bottom:52px;z-index:5;display:none;align-items:center;gap:8px;
 padding:8px 12px;background:var(--ink);color:var(--bg)}
 #selbar button{min-height:38px;padding:6px 12px}
+#selbar{flex-wrap:wrap}#selbar #seltext{flex:1 1 100%;min-width:0}
 #selbar .ghost{background:none;border-color:currentColor;color:inherit}
 .figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:4px 16px;margin-top:8px;font-size:14px}
 .figs div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px dashed var(--line);padding:3px 0}
@@ -6140,6 +6141,7 @@ color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;
   </div>
   <div class="card"><div class="row">
     <div class="grow mute" id="tsum"></div>
+    <button class="pri" id="show_unsorted">Show unsorted</button>
     <button id="bulk">Categorise all shown</button><button id="unsort_all">Unsort all shown</button></div></div>
   <div class="card"><div class="row"><div class="grow"><b>Loan repaid to you in cash?</b>
     <div class="mute">Record cash a person gave back against the loan you gave them; it goes into their account.</div></div>
@@ -6399,7 +6401,6 @@ color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;
 <nav>
   <button data-tab="banking" class="on">Banking</button>
   <button data-tab="cards">Cards</button>
-  <button data-tab="sort">Sort</button>
   <button data-tab="txns">Entries</button>
   <button data-tab="trading">Trading</button>
   <button data-tab="assets">Assets</button>
@@ -6570,7 +6571,7 @@ function showSel(){const n=sel.size,bar=$('selbar');
   if(selKind==='group'){const e=[...sel.values()].reduce((a,g)=>a+g.n,0);
     $('seltext').textContent=n+(n>1?' names':' name')+' selected ('+e+(e>1?' entries)':' entry)');}
   else $('seltext').textContent=n+(n>1?' entries':' entry')+' selected';
-  $('selmerge').hidden=!(selKind==='group'&&n>1);$('selunsort').hidden=!(n&&selKind!=='group');}
+  $('selmerge').hidden=!(n>1);$('selunsort').hidden=!(n&&selKind!=='group');}
 function clearSel(){sel.clear();selKind='';document.querySelectorAll('.pick input').forEach(c=>c.checked=false);showSel();}
 function pickBox(kind,key,val){
   const l=document.createElement('label');l.className='pick';
@@ -6765,7 +6766,7 @@ async function loadReport(){
   $('chead').innerHTML=cs.length?'<div class="card scroll"><h3>Consultant fees by consultant</h3><table><tr><th>Consultant</th><th>Payments</th><th>Amount</th></tr>'+
     cs.map(c=>'<tr><td>'+esc(c.name)+'</td><td>'+c.n+'</td><td class="num">'+inr(c.total)+'</td></tr>').join('')+
     '<tr class="tot"><td>Total</td><td>'+cs.reduce((a,c)=>a+c.n,0)+'</td><td class="num">'+inr(cs.reduce((a,c)=>a+c.total,0))+'</td></tr></table></div>':'';
-  $('heads').innerHTML=h||'<div class="card mute">Nothing sorted yet for this year. Use the Sort tab to put entries under heads.</div>';
+  $('heads').innerHTML=h||'<div class="card mute">Nothing sorted yet for this year. In Entries, tap Show unsorted and put each entry under its head.</div>';
   const sum=(c,m)=>(cell[c]||{})[m]||0,tot=(g,m)=>inGroup(g).reduce((a,c)=>a+sum(c,m),0);
   const all=fn=>months.reduce((a,m)=>a+fn(m[0]),0);
   let t='<tr><th>Ledger</th>'+months.map(m=>'<th>'+m[1].slice(0,3)+'</th>').join('')+'<th>Total</th></tr>';
@@ -6812,7 +6813,7 @@ async function loadTally(){
       '<p class="mute">Closing balances here are next year\'s opening balances. Bank accounts open with the balance on their statements; '+
       'money that was there before these books began shows as Difference in opening balances (your opening capital).</p></details>';}
   $('tally_tb').innerHTML=d.full.length?'<details style="margin-top:12px"><summary><b>Trial Balance</b> <span class="mute">(opening balances carried from last year)</span></summary>'+
-    '<div class="scroll"><table>'+t+'</table></div></details>'+bsh+(d.suspense?'<p class="mute">Suspense A/c has entries not yet sorted; post them in the Sort tab.</p>':''):'';
+    '<div class="scroll"><table>'+t+'</table></div></details>'+bsh+(d.suspense?'<p class="mute">Suspense A/c has entries not yet sorted; post them in Entries (Show unsorted).</p>':''):'';
 }
 let IF=[];
 async function loadTax(){
@@ -6910,7 +6911,7 @@ function renderPeople(box,rows,kind,head,empty){box.innerHTML='';
 }
 async function loadConsult(){
   const d=await api('/api/consultants?'+qs({owner:$('who').value,fy:$('fy').value}));
-  renderPeople($('clist'),d.rows,'consultant','Consultant fees','No consultants added yet. Add a name above, or in the Sort tab choose Consultant fees for a name and it is added here.');
+  renderPeople($('clist'),d.rows,'consultant','Consultant fees','No consultants added yet. Add a name above, or in Entries put a payment under Consultant fees and it is added here.');
   if(d.rows.length>1){const b=document.createElement('button');b.className='link';b.textContent='Merge names of one person';
     b.onclick=run(()=>mergePeople('consultant',d.rows,loadConsult));$('clist').appendChild(b);}
 }
@@ -6977,7 +6978,7 @@ async function loadIncentives(){
       (r.kind==='Cash'?'<a class="link" href="/voucher?id='+r.id+'" target="_blank" rel="noopener">Voucher</a>'+
         '<button class="link" data-inamt="'+r.id+'" data-v="'+r.debit+'">Change amount</button>':'')+
       '<button class="link" data-inundo="'+r.id+'">'+(r.kind==='Cash'?'Delete':'Back to salary')+'</button></div></div>').join('')
-    :'<p class="mute" style="margin:0">None yet. Bank payments of incentives: file them under Staff incentives in Sort, or use the list above.</p>');
+    :'<p class="mute" style="margin:0">None yet. Bank payments of incentives: file them under Staff incentives in Entries, or use the list above.</p>');
   $('in_tips').querySelectorAll('[data-tip]').forEach(b=>b.onclick=run(async()=>{const t=IN.tips[+b.dataset.tip];
     const v=prompt('Incentive part of '+t.staff+'\'s '+ml(t.month)+' payment',Math.round(t.extra));if(v===null)return;
     await api('/api/incentive/split',{id:t.id,amount:v});toast('Filed '+inr(v)+' as incentive');await loadIncentives();}));
@@ -6992,7 +6993,7 @@ async function loadIncentives(){
 async function loadNicknames(){
   const d=await api('/api/nicknames'),box=$('nicklist');
   box.innerHTML='<h3 style="margin:0 0 6px">Nicknames</h3><p class="mute" style="margin:0 0 6px">Different spellings of one person shown as one name, '+
-    'now and on every import. In Sort, tick the names and choose Merge names.</p>'+
+    'now and on every import. In Entries, tick entries of the same person and choose Merge names.</p>'+
     (d.rows.length?d.rows.map(r=>'<div class="tx" style="cursor:default"><div class="grow"><b>'+esc(r.nickname)+'</b>'+
       '<div class="mute">'+esc(r.name)+' &rarr; '+esc(r.nickname)+'</div></div><button class="link" data-nick="'+esc(r.name)+'">Undo</button></div>').join('')
     :'<span class="mute">None yet.</span>');
@@ -7001,7 +7002,7 @@ async function loadNicknames(){
 async function loadStaff(){
   loadCashSalary().catch(e=>toast(e.message));
   const d=await api('/api/staff?'+qs({owner:$('who').value,fy:$('fy').value}));
-  renderPeople($('stlist'),d.rows,'staff','Staff salaries','No staff added yet. Add a name above, or in the Sort tab choose Staff salaries for a name and it is added here.');
+  renderPeople($('stlist'),d.rows,'staff','Staff salaries','No staff added yet. Add a name above, or in Entries put a payment under Staff salaries and it is added here.');
   if(d.rows.length>1){const b=document.createElement('button');b.className='link';b.textContent='Merge names of one person';
     b.onclick=run(()=>mergePeople('staff',d.rows,loadStaff));$('stlist').appendChild(b);}
   const paid=d.rows.filter(c=>c.n),months=fyMonths(),box=$('stmonths');box.hidden=!paid.length;if(!paid.length)return;
@@ -7331,7 +7332,7 @@ async function loadParties(){
   const d=await api('/api/parties?'+qs({owner:$('who').value})),box=$('ln_people');
   $('hc_names').innerHTML=[...new Set(d.rows.map(r=>r.key))].map(k=>'<option value="'+esc(k)+'">').join('');
   if(!$('hc_date').value)$('hc_date').value=today();
-  if(!d.rows.length){box.innerHTML='<h3>People: money lent and borrowed</h3><p class="mute">Nobody yet. In Sort, put a person\'s payment under '+
+  if(!d.rows.length){box.innerHTML='<h3>People: money lent and borrowed</h3><p class="mute">Nobody yet. In Entries, put a person\'s payment under '+
     'Hand loans given (money you lent) or Hand loans taken (money you borrowed); they get their own account here, and what they pay back is matched to it.</p>';return;}
   const who=r=>r.balance>0.5?'<span class="in">owes you '+inr(r.balance)+'</span>':r.balance<-0.5?'<span class="out">you owe '+inr(-r.balance)+'</span>':'<span class="mute">settled</span>';
   box.innerHTML='<h3>People: money lent and borrowed (all years)</h3><table><tr><th>Name</th><th>Account</th><th>Paid to them</th><th>Received from them</th><th>Balance</th><th>Last</th></tr>'+
@@ -7425,14 +7426,16 @@ $('bulk').onclick=()=>{if(!total)return toast('Nothing to categorise.');
   bulkMode='filter';$('b_rulewrap').style.display='none';$('b_save').textContent='Apply to all shown';
   $('b_title').textContent='Categorise all '+total+' entries matching the current filters';$('bdlg').showModal();};
 $('b_cancel').onclick=()=>$('bdlg').close();
+$('show_unsorted').onclick=run(async()=>{payeeFilter='';$('f_cat').value='__none__';await loadTxns(true);
+  if(!total)toast('Everything is sorted for this year');});
 $('unsort_all').onclick=run(async()=>{if(!total)return toast('Nothing shown.');
-  if(!confirm('Unsort all '+total+' entries shown? They go back to the Sort tab to be posted again.'))return;
+  if(!confirm('Unsort all '+total+' entries shown? They show under Show unsorted to be posted again.'))return;
   const r=await api('/api/bulk',{filter:filter(),category:'',clinic:''});toast(r.changed+' entries unsorted');await loadState();await refresh();});
 $('selunsort').onclick=run(async()=>{const ids=[...sel.keys()];if(!ids.length)return;
   if(!confirm('Unsort '+ids.length+' selected entr'+(ids.length>1?'ies':'y')+'?'))return;
   const r=await api('/api/txns-bulk',{ids:ids,category:'',clinic:''});clearSel();toast(r.changed+' entries unsorted');await loadState();await refresh();});
 $('d_unsort').onclick=run(async()=>{await api('/api/txn',{id:cur.id,category:'',clinic:'',note:$('d_note').value});
-  $('dlg').close();toast('Unsorted: it is back in the Sort tab');await loadState();await refresh();});
+  $('dlg').close();toast('Unsorted: find it with Show unsorted');await loadState();await refresh();});
 $('b_save').onclick=run(async()=>{
   const cat=$('b_cat').value,clinic=$('b_clinic').value;let r;
   if(!cat&&!confirm('No ledger picked: this unsorts these entries. Go ahead?'))return;
@@ -7443,11 +7446,11 @@ $('b_save').onclick=run(async()=>{
   $('bdlg').close();toast(cat?'Posted '+r.changed+' entries to '+LED(cat):r.changed+' entries unsorted');await loadState();await refresh();});
 $('selclear').onclick=clearSel;
 $('selmerge').onclick=run(async()=>{
-  const names=[...new Set([...sel.values()].map(g=>g.payee))];
+  const names=[...new Set([...sel.values()].map(g=>g.payee).filter(p=>p&&p!=='OTHER'))];
   if(names.length<2)return toast('Tick two or more names of the same person');
   const nick=prompt('One name for all of these:\n'+names.join('\n'),names.slice().sort((a,b)=>a.length-b.length)[0]);if(!nick)return;
   const r=await api('/api/merge',{names:names,nickname:nick});clearSel();
-  toast('Merged as '+r.nickname+(r.sorted?'; '+r.sorted+' entries sorted':''));await loadState();await loadSort();});
+  toast('Merged as '+r.nickname+(r.sorted?'; '+r.sorted+' entries sorted':''));await loadState();await refresh();});
 $('selgo').onclick=()=>{bulkMode='sel';$('b_save').textContent='Apply to selected';
   $('b_rulewrap').style.display=selKind==='group'?'block':'none';
   $('b_title').textContent='Sort '+$('seltext').textContent.replace(' selected','');$('bdlg').showModal();};
