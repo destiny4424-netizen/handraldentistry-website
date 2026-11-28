@@ -2242,6 +2242,14 @@ def api_state():
                 years=[int(y) for y in years])
 
 
+TXN_ORDER = {  # how the Entries list is sorted (fixed SQL, chosen by key)
+    "": "date DESC, seq DESC",
+    "old": "date, seq",
+    "amt_desc": "(t.debit + t.credit) DESC, date DESC, seq DESC",
+    "amt_asc": "(t.debit + t.credit), date DESC, seq DESC",
+}
+
+
 def api_txns(q):
     where, args = txn_filter(q)
     offset = int((q.get("offset") or ["0"])[0])
@@ -2251,7 +2259,7 @@ def api_txns(q):
         f" FROM txns WHERE {where}", args).fetchone()
     rows = [dict(r) for r in con.execute(
         f"SELECT t.*, a.name account FROM txns t JOIN accounts a ON a.id=t.account_id"
-        f" WHERE {where} ORDER BY date DESC, seq DESC LIMIT 200 OFFSET ?",
+        f" WHERE {where} ORDER BY {TXN_ORDER.get(qget(q, 'order'), TXN_ORDER[''])} LIMIT 200 OFFSET ?",
         args + [offset])]
     con.close()
     return dict(count=tot["n"], debit=tot["d"], credit=tot["c"], rows=rows)
@@ -6126,6 +6134,8 @@ color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;
     <select id="f_cat"></select>
     <select id="f_dir"><option value="">Money in and out</option>
       <option value="in">Money in</option><option value="out">Money out</option></select>
+    <select id="f_order" aria-label="Order"><option value="">Newest first</option><option value="old">Oldest first</option>
+      <option value="amt_desc">Amount: high to low</option><option value="amt_asc">Amount: low to high</option></select>
     <input id="f_q" type="text" placeholder="Search narration">
   </div>
   <div class="card"><div class="row">
@@ -6681,7 +6691,7 @@ function openGroup(g){grp=g;
 
 async function loadTxns(reset){
   if(reset){offset=0;shown=0;$('tlist').innerHTML='';clearSel();}
-  const d=await api('/api/txns?'+qs(filter())+'&offset='+offset);
+  const d=await api('/api/txns?'+qs(Object.assign(filter(),{order:$('f_order').value}))+'&offset='+offset);
   total=d.count;
   $('tsum').innerHTML=(payeeFilter?'<b>'+esc(payeeFilter)+'</b> <button class="link" id="clearp">Show everyone</button><br>':'')+
     d.count+' entries. In <span class="in num">'+inr(d.credit)+'</span>, out <span class="out num">'+inr(d.debit)+'</span>';
@@ -7255,7 +7265,7 @@ $('a_save').onclick=run(async()=>{await api('/api/account',{id:editAcct.id,name:
 $('who').onchange=run(async()=>{$('f_account').value='';$('s_account').value='';$('dl_bank').value='';await loadState();await refresh();toast('Showing '+($('who').value||'everyone'));});
 $('fy').onchange=run(async()=>{yearPicked=true;$('f_month').value='';await loadState();await refresh();
   toast('Showing '+fyLabel(+$('fy').value));});
-for(const id of ['f_account','f_month','f_cat','f_dir'])$(id).onchange=run(()=>loadTxns(true));
+for(const id of ['f_account','f_month','f_cat','f_dir','f_order'])$(id).onchange=run(()=>loadTxns(true));
 for(const id of ['s_account','s_dir'])$(id).onchange=run(loadSort);
 $('f_q').oninput=()=>{clearTimeout($('f_q').t);$('f_q').t=setTimeout(run(()=>loadTxns(true)),350);};
 $('more').onclick=run(()=>loadTxns(false));
