@@ -6057,6 +6057,12 @@ color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;
 </style></head><body>
 <header><h1>Handral Books</h1><select id="who" aria-label="Person"></select><select id="fy" aria-label="Financial year"></select></header>
 <main>
+<section id="cards">
+  <h2>Credit and debit cards</h2>
+  <p class="mute">Card accounts and their statements. Card statements from Gmail are imported here by themselves;
+  bill payments from the bank are matched as Credit card payment. Add a card in Banking with type Credit card.</p>
+  <div id="cardaccts"></div>
+</section>
 <section id="banking" class="on">
   <h2>Cash collections from patients</h2>
   <div class="card">
@@ -6382,6 +6388,7 @@ color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;
 </main>
 <nav>
   <button data-tab="banking" class="on">Banking</button>
+  <button data-tab="cards">Cards</button>
   <button data-tab="sort">Sort</button>
   <button data-tab="txns">Entries</button>
   <button data-tab="trading">Trading</button>
@@ -6596,7 +6603,8 @@ async function loadState(){
   $('dl_fy').innerHTML=years.map(y=>'<option value="'+y+'">'+fyLabel(y)+'</option>').join('')+'<option value="">All years together</option>';
   $('dl_fy').value=want;
   keepValue('dl_bank','<option value="">All accounts</option>'+S.accounts.filter(a=>!$('who').value||a.owner===$('who').value).map(a=>'<option value="'+a.id+'">'+esc(a.name)+' only</option>').join(''));
-  $('accts').innerHTML=S.accounts.length?S.accounts.map(a=>
+  const isCard=a=>a.kind==='Credit card'||/\bcard\b/i.test(a.name);
+  const acctCard=a=>
     '<div class="card"><div class="row"><div class="grow"><b>'+esc(a.name)+'</b> <span class="chip">'+esc(a.owner)+'</span> <span class="chip">'+esc(a.kind)+'</span><div class="mute">'+
     (a.kind==='Trading'?(a.pnl_years?'P&amp;L in: '+String(a.pnl_years).split(',').map(y=>fyLabel(+y).split(' (')[0]).join(', ')+' (see Trading tab)':'No P&amp;L report yet'):
      a.n?a.n+' entries, '+a.first+' to '+a.last:'No statement imported yet')+'</div></div>'+
@@ -6607,8 +6615,14 @@ async function loadState(){
     '<button class="link" data-edit="'+a.id+'">Edit</button>'+
     '<button class="link" data-del="'+a.id+'">Delete</button>'+
     (a.kind==='Cash'?'':a.kind==='Trading'?'<button class="pri" data-pimp="'+a.id+'">Import P&amp;L report</button>'
-      :'<button class="pri" data-imp="'+a.id+'">Import statement</button>')+'</div></div>').join('')
-    :'<div class="card mute">Add your first bank account below, then import its statement.</div>';
+      :'<button class="pri" data-imp="'+a.id+'">Import statement</button>')+'</div></div>';
+  const banks=S.accounts.filter(a=>!isCard(a)),cards=S.accounts.filter(isCard);
+  $('accts').innerHTML=(banks.length?banks.map(acctCard).join('')
+    :'<div class="card mute">Add your first bank account below, then import its statement.</div>')+
+    (cards.length?'<div class="card mute">'+cards.length+' card'+(cards.length>1?'s are':' is')+' in the <button class="link" id="go_cards">Cards</button> tab.</div>':'');
+  $('cardaccts').innerHTML=cards.length?cards.map(acctCard).join('')
+    :'<div class="card mute">No cards yet. In Banking, add an account with type Credit card, or let the Gmail import add it.</div>';
+  if($('go_cards'))$('go_cards').onclick=()=>go('cards');
   const acctOpts='<option value="">All accounts</option>'+
     S.accounts.filter(a=>!$('who').value||a.owner===$('who').value).map(a=>'<option value="'+a.id+'">'+esc(a.name)+'</option>').join('');
   keepValue('f_account',acctOpts);keepValue('s_account',acctOpts);
@@ -7373,7 +7387,7 @@ $('m_fetch').onclick=run(async()=>{await api('/api/mail/settings',mailBody());$(
   const d=await api('/api/mail/fetch',{});toast(d.started?'Checking Gmail for statements…':'Already checking');
   await loadMail();await loadState();});
 $('addacct').onclick=run(async()=>{await api('/api/account',{name:$('newacct').value,owner:$('newowner').value,kind:$('newkind').value});$('newacct').value='';await loadState();});
-$('accts').onclick=run(async e=>{const d=e.target.dataset;
+$('accts').onclick=$('cardaccts').onclick=run(async e=>{const d=e.target.dataset;
   if(d.edit){editAcct=S.accounts.find(a=>a.id==d.edit);$('a_name').value=editAcct.name;$('a_owner').value=editAcct.owner;$('a_kind').value=editAcct.kind;$('adlg').showModal();}
   if(d.imp){importAcct=d.imp;$('file').value='';$('file').click();}
   if(d.pimp)pickPnl(d.pimp);
