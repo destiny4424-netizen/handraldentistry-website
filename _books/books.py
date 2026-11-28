@@ -6130,7 +6130,7 @@ color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;
   </div>
   <div class="card"><div class="row">
     <div class="grow mute" id="tsum"></div>
-    <button id="bulk">Categorise all shown</button></div></div>
+    <button id="bulk">Categorise all shown</button><button id="unsort_all">Unsort all shown</button></div></div>
   <div class="card"><div class="row"><div class="grow"><b>Loan repaid to you in cash?</b>
     <div class="mute">Record cash a person gave back against the loan you gave them; it goes into their account.</div></div>
     <button class="pri" id="hc_open">Cash received back</button></div></div>
@@ -6407,6 +6407,7 @@ color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;
   <label for="d_cat">Ledger</label><select id="d_cat"></select>
   <label for="d_clinic">Clinic</label><select id="d_clinic"></select>
   <label for="d_note">Note</label><input id="d_note" type="text">
+  <button id="d_unsort" type="button" style="margin-top:10px">Unsort this entry</button>
   <button id="d_hc" type="button" hidden style="margin-top:10px">Cash received back from this person</button>
   <label><input type="checkbox" id="d_mk"> Also make a rule for narrations containing</label>
   <input id="d_pat" type="text">
@@ -6542,6 +6543,7 @@ color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;
 </dialog>
 <div id="selbar"><span class="grow" id="seltext"></span>
   <button class="ghost" id="selclear">Clear</button><button class="ghost" id="selmerge" hidden>Merge names</button>
+  <button class="ghost" id="selunsort" hidden>Unsort</button>
   <button class="pri" id="selgo">Sort selected</button></div>
 <div id="toast"></div>
 <script>
@@ -6558,7 +6560,7 @@ function showSel(){const n=sel.size,bar=$('selbar');
   if(selKind==='group'){const e=[...sel.values()].reduce((a,g)=>a+g.n,0);
     $('seltext').textContent=n+(n>1?' names':' name')+' selected ('+e+(e>1?' entries)':' entry)');}
   else $('seltext').textContent=n+(n>1?' entries':' entry')+' selected';
-  $('selmerge').hidden=!(selKind==='group'&&n>1);}
+  $('selmerge').hidden=!(selKind==='group'&&n>1);$('selunsort').hidden=!(n&&selKind!=='group');}
 function clearSel(){sel.clear();selKind='';document.querySelectorAll('.pick input').forEach(c=>c.checked=false);showSel();}
 function pickBox(kind,key,val){
   const l=document.createElement('label');l.className='pick';
@@ -6627,7 +6629,7 @@ async function loadState(){
     S.accounts.filter(a=>!$('who').value||a.owner===$('who').value).map(a=>'<option value="'+a.id+'">'+esc(a.name)+'</option>').join('');
   keepValue('f_account',acctOpts);keepValue('s_account',acctOpts);
   for(const id of ['d_cat','b_cat','r_cat','g_cat'])
-    keepValue(id,catOptions(id==='d_cat'?'<option value="">Suspense A/c (not sorted)</option>':''));
+    keepValue(id,catOptions(id==='d_cat'||id==='b_cat'?'<option value="">Suspense A/c (not sorted)</option>':''));
   for(const id of ['d_clinic','b_clinic','r_clinic','g_clinic'])
     keepValue(id,clinicOptions('<option value="">No clinic</option>'));
   keepValue('f_cat',catOptions('<option value="">All ledgers</option><option value="__none__">Suspense A/c (not sorted)</option>'));
@@ -7413,13 +7415,22 @@ $('bulk').onclick=()=>{if(!total)return toast('Nothing to categorise.');
   bulkMode='filter';$('b_rulewrap').style.display='none';$('b_save').textContent='Apply to all shown';
   $('b_title').textContent='Categorise all '+total+' entries matching the current filters';$('bdlg').showModal();};
 $('b_cancel').onclick=()=>$('bdlg').close();
+$('unsort_all').onclick=run(async()=>{if(!total)return toast('Nothing shown.');
+  if(!confirm('Unsort all '+total+' entries shown? They go back to the Sort tab to be posted again.'))return;
+  const r=await api('/api/bulk',{filter:filter(),category:'',clinic:''});toast(r.changed+' entries unsorted');await loadState();await refresh();});
+$('selunsort').onclick=run(async()=>{const ids=[...sel.keys()];if(!ids.length)return;
+  if(!confirm('Unsort '+ids.length+' selected entr'+(ids.length>1?'ies':'y')+'?'))return;
+  const r=await api('/api/txns-bulk',{ids:ids,category:'',clinic:''});clearSel();toast(r.changed+' entries unsorted');await loadState();await refresh();});
+$('d_unsort').onclick=run(async()=>{await api('/api/txn',{id:cur.id,category:'',clinic:'',note:$('d_note').value});
+  $('dlg').close();toast('Unsorted: it is back in the Sort tab');await loadState();await refresh();});
 $('b_save').onclick=run(async()=>{
   const cat=$('b_cat').value,clinic=$('b_clinic').value;let r;
+  if(!cat&&!confirm('No ledger picked: this unsorts these entries. Go ahead?'))return;
   if(bulkMode==='filter')r=await api('/api/bulk',{filter:filter(),category:cat,clinic:clinic});
   else if(selKind==='group')r=await api('/api/groups-bulk',{items:[...sel.values()].map(g=>({payee:g.payee,dir:g.dir})),
     category:cat,clinic:clinic,rule:$('b_rule').checked});
   else r=await api('/api/txns-bulk',{ids:[...sel.keys()],category:cat,clinic:clinic});
-  $('bdlg').close();toast('Posted '+r.changed+' entries to '+LED(cat));await loadState();await refresh();});
+  $('bdlg').close();toast(cat?'Posted '+r.changed+' entries to '+LED(cat):r.changed+' entries unsorted');await loadState();await refresh();});
 $('selclear').onclick=clearSel;
 $('selmerge').onclick=run(async()=>{
   const names=[...new Set([...sel.values()].map(g=>g.payee))];
