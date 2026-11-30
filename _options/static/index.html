@@ -115,11 +115,11 @@
 <dialog id="setDlg">
   <h3 style="margin:0 0 6px">Settings</h3>
   <p class="sub" id="keySrc"></p>
-  <label class="field">Dhan client ID<input id="kCid" autocomplete="off" inputmode="numeric"></label>
-  <label class="field" style="margin-top:8px">Dhan access token<input id="kTok" type="password" autocomplete="off"></label>
+  <label class="field">Dhan client ID<input id="kCid" autocomplete="off" data-1p-ignore data-lpignore="true" inputmode="numeric"></label>
+  <label class="field" style="margin-top:8px">Dhan access token<input id="kTok" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true"></label>
   <p class="sub" style="margin-top:8px">Leave both empty and save to use Meridian's keys again (Meridian renews its token every day).</p>
   <div class="row" style="justify-content:space-between;margin-top:10px"><button class="ghost sm" id="logout">Sign out</button>
-    <span><button class="ghost sm" id="setClose">Close</button> <button class="sm" id="keySave">Save keys</button></span></div>
+    <span><button class="ghost sm" id="setClose" autofocus>Close</button> <button class="sm" id="keySave">Save keys</button></span></div>
   <div class="neg" id="keyErr" style="font-size:13px;margin-top:6px"></div>
 </dialog>
 <nav class="tabs" id="tabs">
@@ -801,7 +801,7 @@ async function status() {
     $("keySrc").textContent = d.demo ? (d.keys_from ? "Showing demo data (forced on the server)." : "No Dhan keys yet: showing demo data. Paste keys below, or install Meridian on this server and its keys are used.")
       : `Using Dhan keys from ${d.keys_from} (client ${d.client_id}).`; } catch {}
 }
-$("setBtn").onclick = () => { status(); $("keyErr").textContent = ""; $("setDlg").showModal(); };
+$("setBtn").onclick = () => { status(); $("keyErr").textContent = ""; $("setDlg").showModal(); $("setClose").focus(); };   // no keyboard / password pop-up on open
 $("setClose").onclick = () => $("setDlg").close();
 $("keySave").onclick = async () => {
   const r = await fetch("/api/keys", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
