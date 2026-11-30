@@ -81,6 +81,14 @@ class Local(unittest.TestCase):
         self.assertIsNone(st["error"])
         self.assertEqual((st["report"]["index"], st["report"]["sessions"]), ("BANKNIFTY", 30))
 
+    def test_signals_and_push_info(self):
+        sig = self.s.get("/api/signals?index=BANKNIFTY")
+        self.assertEqual((sig["live"], sig["trades"]), (False, []))
+        info = self.s.get("/api/push")
+        self.assertEqual(info["indices"], ["NIFTY", "BANKNIFTY"])
+        self.assertEqual(self.s.req("/api/push/indices", {"indices": ["BANKNIFTY", "junk"]})["indices"], ["BANKNIFTY"])
+        self.assertEqual(self.s.get("/api/push")["indices"], ["BANKNIFTY"])
+
     def test_page_and_bad_requests(self):
         self.assertIn(b"Options Lab", self.s.get("/", raw=True))
         with self.assertRaises(urllib.error.HTTPError) as e:
@@ -96,6 +104,9 @@ class Cloud(unittest.TestCase):
                 s.get("/api/lab?index=NIFTY")
             self.assertEqual(e.exception.code, 401)
             self.assertIn(b"password", s.get("/", raw=True))           # the sign-in page
+            for path in ("/manifest.webmanifest", "/sw.js", "/icon.png", "/apple-touch-icon.png"):   # app files, before sign-in
+                self.assertGreater(len(s.get(path, raw=True)), 100)
+            self.assertEqual(json.loads(s.get("/manifest.webmanifest", raw=True))["short_name"], "Options Lab")
             with self.assertRaises(urllib.error.HTTPError) as e:
                 s.req("/api/login", {"password": "wrong"})
             self.assertEqual(e.exception.code, 403)

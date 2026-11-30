@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1015">
 <link rel="icon" href="/icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Options Lab">
 <title>Index Options Lab</title>
 <style>
   :root {
@@ -111,8 +117,17 @@
   <span id="at" class="chip"></span>
   <select id="expiry" aria-label="Expiry"></select>
   <button class="ghost sm" id="refresh">Refresh</button>
+  <button class="ghost sm" id="alertBtn" aria-label="Trade alerts">🔔</button>
   <button class="ghost sm" id="setBtn" aria-label="Settings">⚙</button>
 </header>
+<dialog id="alertDlg">
+  <h3 style="margin:0 0 6px">Trade alerts</h3>
+  <p class="sub">A notification on this phone when a plan <b>enters</b> a trade (which option, price, stop, target) and when it
+    <b>exits</b> (stop, target or 15:15, with the result per lot). Checked after every 5-minute candle in market hours,
+    with the same rules as the Backtest tab.</p>
+  <div id="alertBox" class="sub">Loading…</div>
+  <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="ghost sm" id="alertClose" autofocus>Close</button></div>
+</dialog>
 <dialog id="setDlg">
   <h3 style="margin:0 0 6px">Settings</h3>
   <p class="sub" id="keySrc"></p>
@@ -173,6 +188,10 @@
 
   <!-- PLANS -->
   <section class="page" id="p-plans">
+    <div class="panel" id="sigPanel" style="margin-bottom:14px">
+      <h2>Today's signals <span class="chip" id="sigState"></span></h2>
+      <div id="sigBody" class="sub">Loading…</div>
+    </div>
     <div class="panel">
       <h2>Intraday plans with a small stop-loss</h2>
       <p class="sub">These are intraday trades, so they use <b>today's</b> walls: the biggest open interest within the move NIFTY
@@ -410,6 +429,11 @@ function lineChart(box, series, o = {}) {
 // ── State and loading ─────────────────────────────────────────────────────────────────────────
 let D = null, timer = null, IX = store.get("index", "NIFTY");
 const IXN = {NIFTY: "NIFTY", BANKNIFTY: "BANK NIFTY"};
+// A tapped notification opens /?index=…&tab=…
+(() => { const q = new URLSearchParams(location.search), ix = (q.get("index") || "").toUpperCase(), tab = q.get("tab");
+  if (IXN[ix]) { IX = ix; store.set("index", IX); }
+  if (tab) store.set("tab", tab);
+  if (q.toString()) history.replaceState(null, "", "/"); })();
 // The page's wording is written for NIFTY; on BANK NIFTY the text nodes are relabelled (originals kept).
 const ORIG = new WeakMap();
 function relabel() {
@@ -795,7 +819,7 @@ $("ixSwitch").addEventListener("click", e => {
   IX = b.dataset.ix; store.set("index", IX); D = null; BT = null; seeded = false; legs = []; chainTable.done = false;
   $("expiry").innerHTML = ""; $("btOut").innerHTML = ""; $("summary").innerHTML = '<li class="mut">Loading…</li>';
   ["kpis", "oiChart", "painChart", "flowSplit", "flowTbl", "chainTbl", "buyPlans", "spreadPlans", "gexBox"].forEach(id => $(id).innerHTML = "");
-  relabel(); load(); btLoad();
+  relabel(); load(); btLoad(); loadSignals();
 });
 async function status() {
   try { const r = await fetch("/api/status", {credentials: "same-origin"}); if (!r.ok) return; const d = await r.json();
@@ -816,13 +840,86 @@ relabel();
 $("refresh").onclick = load;
 $("btRun").onclick = btRun;
 btLoad();
+// ── Today's signals and trade alerts ──────────────────────────────────────────────────────────
+const isStandalone = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+async function swReg() { if (!("serviceWorker" in navigator)) return null; try { return await navigator.serviceWorker.register("/sw.js"); } catch { return null; } }
+function keyBytes(b64) { const t = atob(b64.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - b64.length % 4) % 4)); return Uint8Array.from(t, c => c.charCodeAt(0)); }
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {credentials: "same-origin"} :
+    {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+  return d;
+}
+async function mySub() { try { const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription(); return sub ? sub.endpoint : ""; } catch { return ""; } }
+async function loadSignals() {
+  const ix = IX;
+  try {
+    const d = await api(`/api/signals?index=${ix}`); if (ix !== IX) return;
+    $("sigState").textContent = !d.live ? "demo: alerts run on real data" : d.market ? `watching · last check ${d.watch.last || "–"}` : "market closed";
+    const hm = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    const rows = (d.trades || []).slice().sort((a, b) => b.m_in - a.m_in);
+    $("sigBody").innerHTML = (rows.length ? `<div class="tbl"><table><tr><th style="text-align:left">Setup</th><th style="text-align:left">Trade</th><th>In</th><th>Price in</th>
+        <th>Stop · target</th><th style="text-align:left">Status</th><th>Now / out</th><th>Per lot</th></tr>` + rows.map(t => `<tr>
+        <td style="text-align:left">${esc(SETUP[t.setup])}</td><td style="text-align:left"><b>${esc(t.leg)}</b></td><td>${hm(t.m_in + 5)}</td><td>${fmt(t.px_in, 1)}</td>
+        <td>${fmt(t.sl)} · ${fmt(t.target)}</td><td style="text-align:left" class="${t.open ? "" : cls(t.net)}">${t.open ? "<b>Open</b>" : esc(t.why) + " " + hm(t.m_out + 5)}</td>
+        <td>${fmt(t.px_out, 1)}</td><td class="${cls(t.net)}">${rs(t.net)}</td></tr>`).join("") + `</table></div>`
+      : `<p class="sub" style="margin:0">${d.live ? (d.bars ? `No setup has fired today (${d.bars} candles checked).` : "Nothing yet today. Checks start after the 9:20 candle.") :
+          "Live signals need real Dhan data; this server is showing demo data."}</p>`)
+      + `<p class="sub" style="margin:8px 0 0">${d.alerts_on ? "Alerts for this index are on" : "Alerts for this index are off"} · <a href="#" id="sigAlerts">Trade alerts</a>
+        ${d.watch && d.watch.error ? ` · <span class="neg">${esc(d.watch.error)}</span>` : ""}</p>`;
+    $("sigAlerts").onclick = e => { e.preventDefault(); openAlerts(); };
+  } catch (e) { $("sigBody").textContent = e.message; }
+}
+async function openAlerts() { $("alertDlg").showModal(); $("alertClose").focus(); renderAlerts(); }
+async function renderAlerts() {
+  const box = $("alertBox");
+  let info; try { info = await api("/api/push"); } catch (e) { box.textContent = e.message; return; }
+  const mine = await mySub(), here = info.phones.some(p => p.endpoint === mine);
+  const hint = isIOS() && !isStandalone() ? `<p class="neg" style="margin:6px 0">On iPhone, notifications work only in the home-screen app: tap Share → <b>Add to Home Screen</b>, open Options Lab from that icon, then turn alerts on there.</p>` : "";
+  box.innerHTML = `${!info.available ? `<p class="neg">Notifications aren't available on the server yet (it installs what it needs within a few minutes).</p>` : ""}
+    ${!info.live ? `<p class="neg">This server shows demo data, so no real alerts will come until it has Dhan keys.</p>` : ""}${hint}
+    <div class="stats" style="margin-top:0"><div class="stat"><div class="l">This device</div><div class="v ${here ? "pos" : ""}">${here ? "On" : "Off"}</div></div>
+      <div class="stat"><div class="l">Phones getting alerts</div><div class="v">${info.phones.length}</div></div></div>
+    <div class="row" style="margin-top:10px">${here ? `<button class="ghost sm" id="pushOff">Turn off here</button>` :
+      `<button class="sm" id="pushOn" ${info.available ? "" : "disabled"}>Turn on alerts</button>`}
+      ${info.phones.length ? `<button class="ghost sm" id="pushTest">Send a test</button>` : ""}</div>
+    <p style="margin:12px 0 4px;color:var(--text)"><b>Alert me for</b></p>
+    ${Object.entries(IXN).map(([k, l]) => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0;color:var(--text)"><input type="checkbox" data-aix="${k}" ${info.indices.includes(k) ? "checked" : ""} style="width:18px;height:18px"> ${l}</label>`).join("")}
+    ${info.log.length ? `<details style="margin-top:8px"><summary>Delivery log</summary>${info.log.map(l => `<div class="${l[1] ? "" : "neg"}" style="font-size:12px">${esc(l[0])} · ${esc(l[2])}</div>`).join("")}</details>` : ""}`;
+  if ($("pushOn")) $("pushOn").onclick = () => enablePush().catch(e => { box.insertAdjacentHTML("afterbegin", `<p class="neg">${esc(e.message)}</p>`); });
+  if ($("pushOff")) $("pushOff").onclick = async () => { const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription();
+    if (sub) { await api("/api/push/unsubscribe", {endpoint: sub.endpoint}); await sub.unsubscribe(); } renderAlerts(); loadSignals(); };
+  if ($("pushTest")) $("pushTest").onclick = async () => { try { await api("/api/push/test", {}); $("pushTest").textContent = "Sent ✓"; } catch (e) { $("pushTest").textContent = e.message; } };
+  box.querySelectorAll("[data-aix]").forEach(c => c.onchange = async () => {
+    await api("/api/push/indices", {indices: [...box.querySelectorAll("[data-aix]:checked")].map(x => x.dataset.aix)}); loadSignals(); });
+}
+async function enablePush() {
+  if (isIOS() && !isStandalone()) throw new Error("Add Options Lab to your Home Screen first (Share → Add to Home Screen), then turn alerts on from that icon.");
+  if (!("Notification" in window) || !("PushManager" in window)) throw new Error("This browser can't receive notifications.");
+  const info = await api("/api/push");
+  if (!info.available || !info.key) throw new Error("Notifications aren't available on the server yet.");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("Notifications are blocked. Allow them in Settings → Notifications → Options Lab.");
+  const reg = await swReg(); if (!reg) throw new Error("Couldn't start the notification service.");
+  await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(info.key)});
+  await api("/api/push/subscribe", {subscription: sub.toJSON(), device: isIOS() ? "iPhone" : (navigator.platform || "This device")});
+  renderAlerts(); loadSignals();
+}
+$("alertBtn").onclick = openAlerts;
+$("alertClose").onclick = () => $("alertDlg").close();
+swReg();
+relabel();
 ["lS", "lK", "lT", "lV", "lC"].forEach(id => $(id).addEventListener("input", labRender));
 ["wS", "wH", "wV", "wL"].forEach(id => $(id).addEventListener("input", whatIf));
 ["cap", "riskPct"].forEach(id => { $(id).value = store.get(id, $(id).value); $(id).addEventListener("input", () => { store.set(id, $(id).value); if (D) renderPlans(); }); });
 $("addLeg").onclick = () => { if (!D) return; const k = D.vol.atm; legs.push({side: -1, k, kind: "CE", lots: 1, px: chainPx(k, "CE")}); renderBuilder(); };
 go(store.get("tab", "live"));
-load();
-timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+load(); loadSignals();
+timer = setInterval(() => { if (!document.hidden) { load(); loadSignals(); } }, 60000);
 </script>
 </body>
 </html>

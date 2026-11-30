@@ -19,7 +19,12 @@ Environment:
   OPT_CLOUD=1               behind Caddy on the droplet: every visitor signs in with OPT_PASSWORD
   OPT_PASSWORD              the sign-in password (with OPT_CLOUD=1)
   OPT_DEMO=1                demo data even with keys
-Only Python's standard library is used.
+  OPT_PUBLIC_URL            the app's https address (identifies this server to the phone push services)
+Only Python's standard library is used, plus python3-cryptography for phone notifications (optional).
+
+Trade alerts: in market hours the server snapshots both chains just after each 5-minute candle closes and runs the
+backtest's own rules on today's bars (livewatch.py). Each entry and exit goes to the phones that turned
+notifications on in the home-screen app.
 """
 import hashlib
 import hmac
@@ -39,8 +44,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import gex
+import livewatch
 import optionbacktest
 import optionlab
+import webpush
 
 HERE = Path(__file__).resolve().parent
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -374,7 +381,99 @@ def backtest_state(name):
     return {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
 
 
+# ── Live trade alerts ─────────────────────────────────────────────────────────────────────────
+PUSH = webpush.Push(str(DATA), load_settings, save_settings, os.environ.get("OPT_PUBLIC_URL") or "https://localhost")
+if PUSH.available():
+    PUSH.public_key()                                         # make the server's push key now, so no alert waits on it
+WATCH = {n: livewatch.Watcher(n, str(DATA / "live"), s["step"]) for n, s in INDICES.items()}
+ALERT_FILE = DATA / "alerts.json"
+ALERT_LOCK = threading.Lock()
+WATCH_STATE = {"last": None, "error": None}
+FIRST_CANDLE, LAST_CANDLE = 9 * 60 + 15, 15 * 60 + 25
+
+
+def alert_indices():
+    got = load_settings().get("alert_indices")
+    return [n for n in (got if isinstance(got, list) else list(INDICES)) if n in INDICES]
+
+
+def alert_history():
+    try:
+        return json.loads(ALERT_FILE.read_text())
+    except (OSError, ValueError):
+        return []
+
+
+def record_alert(name, a, sent):
+    with ALERT_LOCK:
+        h = alert_history()
+        h.insert(0, {"at": datetime.now(IST).strftime("%d %b %H:%M"), "index": name, "kind": a["kind"],
+                     "title": a["title"], "body": a["body"], "sent": sent})
+        ALERT_FILE.write_text(json.dumps(h[:60]))
+
+
+def snapshot(name, day, minute):
+    """One closed 5-minute candle of `name`: chain now -> watcher -> alerts."""
+    spec = INDICES[name]
+    exps = expiries(name)
+    if not exps:
+        return
+    d = chain_call("/optionchain", {"UnderlyingScrip": int(spec["sid"]), "UnderlyingSeg": "IDX_I", "Expiry": exps[0]})
+    chain = (d or {}).get("data") or {}
+    spot = float(chain.get("last_price") or 0)
+    if not spot or not chain.get("oc"):
+        raise ValueError(f"no option chain for {name} {exps[0]}")
+    alerts = WATCH[name].on_bar(day, minute, spot, livewatch.slim_chain(chain, spot, spec["step"]), exps[0], lot(name))
+    for a in alerts:
+        on = name in alert_indices()
+        if on:
+            PUSH.send(a["title"], a["body"], tag=f"{name}-{a['trade']['setup']}-{a['trade']['in']}",
+                      url=f"/?index={name}&tab=plans")
+        record_alert(name, a, on and bool(PUSH.subs))
+        print(f"Alert {name}: {a['title']}", flush=True)
+
+
+def watch_loop():
+    """Just after each 5-minute candle closes (20 s past 9:20, 9:25 … 15:30, Mon–Fri), snapshot both indices.
+    Holidays cost nothing: the price doesn't move, so no setup can fire."""
+    done = set()
+    while True:
+        time.sleep(5)
+        if demo():
+            continue
+        now = datetime.now(IST)
+        if now.weekday() >= 5:
+            continue
+        mins = now.hour * 60 + now.minute
+        edge = mins - mins % 5
+        if mins == edge and now.second < 20:
+            continue                                          # give Dhan a moment after the close
+        candle = edge - 5
+        if not FIRST_CANDLE <= candle <= LAST_CANDLE or (now.date(), candle) in done:
+            continue
+        done.add((now.date(), candle))
+        for name in INDICES:
+            try:
+                snapshot(name, now.date(), candle)
+                WATCH_STATE.update(last=now.strftime("%H:%M:%S"), error=None)
+            except Exception as e:                            # noqa: BLE001 - try again next candle
+                WATCH_STATE["error"] = f"{now:%H:%M} {name}: {e}"
+                print("Watch:", WATCH_STATE["error"], flush=True)
+
+
+def market_now():
+    now = datetime.now(IST)
+    m = now.hour * 60 + now.minute
+    return now.weekday() < 5 and 9 * 60 + 15 <= m <= 15 * 60 + 30
+
+
 # ── Web ───────────────────────────────────────────────────────────────────────────────────────
+PUBLIC = {"/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+          "/icon.svg": ("icon.svg", "image/svg+xml"), "/icon.png": ("icon.png", "image/png"),
+          "/apple-touch-icon.png": ("icon.png", "image/png"), "/apple-touch-icon-precomposed.png": ("icon.png", "image/png"),
+          "/sw.js": ("sw.js", "text/javascript")}
+
+
 def session_token():
     if not CLOUD:
         return None
@@ -441,6 +540,9 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(url.query)
         if url.path == "/healthz":
             return self.send(200, b"ok", "text/plain")
+        if url.path in PUBLIC:                                # the home-screen app's files: needed before sign-in
+            f, ctype = PUBLIC[url.path]
+            return self.send(200, (HERE / "static" / f).read_bytes(), ctype)
         if not self.signed_in():
             if url.path.startswith("/api/"):
                 return self.send(401, {"error": "Sign in first."})
@@ -454,6 +556,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, lab(name, (q.get("expiry") or [None])[0]))
         elif url.path == "/api/backtest":
             self.send(200, backtest_state(name))
+        elif url.path == "/api/signals":
+            st = WATCH[name].state()
+            st.update(live=not demo(), market=market_now(), alerts_on=name in alert_indices(),
+                      watch=WATCH_STATE, history=[h for h in alert_history() if h["index"] == name][:20])
+            self.send(200, st)
+        elif url.path == "/api/push":
+            self.send(200, {"available": PUSH.available(), "key": PUSH.public_key(),
+                            "phones": [{"device": p.get("device"), "since": p.get("since"), "endpoint": p["endpoint"]}
+                                       for p in PUSH.subs],
+                            "indices": alert_indices(), "log": PUSH.log[-10:][::-1], "live": not demo()})
         elif url.path == "/api/status":
             cid, _, src = keys()
             self.send(200, {"demo": demo(), "keys_from": src, "client_id": (cid[:2] + "…" + cid[-2:]) if cid else None,
@@ -485,6 +597,25 @@ class Handler(BaseHTTPRequestHandler):
                 BT[name].update(running=True, error=None, done=0, total=0, step="Starting")
             threading.Thread(target=backtest_job, args=(name, sessions), daemon=True).start()
             return self.send(200, {"ok": True})
+        if path == "/api/push/subscribe":
+            err = PUSH.subscribe(body.get("subscription"), body.get("device") or "")
+            if err:
+                return self.send(400, {"error": err})
+            PUSH.send("Options Lab alerts are on", "You'll get a notification when a NIFTY or BANK NIFTY plan enters "
+                      "or exits a trade, in market hours.", tag="welcome")
+            return self.send(200, {"ok": True})
+        if path == "/api/push/unsubscribe":
+            PUSH.unsubscribe(str(body.get("endpoint") or ""))
+            return self.send(200, {"ok": True})
+        if path == "/api/push/test":
+            if not PUSH.subs:
+                return self.send(400, {"error": "No phone has notifications on yet."})
+            PUSH.send("BANK NIFTY · test alert", "This is how a trade alert looks. Real ones come in market hours.", tag="test")
+            return self.send(200, {"ok": True})
+        if path == "/api/push/indices":
+            got = [n for n in (body.get("indices") or []) if n in INDICES]
+            save_settings(alert_indices=got)
+            return self.send(200, {"ok": True, "indices": got})
         if path == "/api/keys":
             cid, tok = str(body.get("client_id", "")).strip(), str(body.get("access_token", "")).strip()
             if not cid and not tok:                           # forget this app's keys: use Meridian's again
@@ -519,6 +650,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     if not FORCE_DEMO:
         threading.Thread(target=lots_loop, daemon=True).start()
+    threading.Thread(target=watch_loop, daemon=True).start()
     try:
         srv = ThreadingHTTPServer((HOST, PORT), Handler)
     except OSError as e:
