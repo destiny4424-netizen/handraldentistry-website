@@ -1,0 +1,111 @@
+"""The web server, in demo mode, as a separate process.  Run from _options/:  python3 -m unittest discover tests"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Server:
+    def __init__(self, **env):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.port = free_port()
+        e = dict(os.environ, OPT_DATA_DIR=self.tmp.name, OPT_PORT=str(self.port), OPT_DEMO="1",
+                 OPT_SHARED_SETTINGS=os.path.join(self.tmp.name, "none.json"), **env)
+        self.p = subprocess.Popen([sys.executable, os.path.join(HERE, "server.py")], env=e,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            try:
+                if self.get("/healthz", raw=True) == b"ok":
+                    return
+            except OSError:
+                time.sleep(0.1)
+        raise RuntimeError("server didn't start")
+
+    def req(self, path, body=None, cookie=None, raw=False):
+        r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=None if body is None else json.dumps(body).encode(),
+                                   headers={"Content-Type": "application/json", **({"Cookie": cookie} if cookie else {})},
+                                   method="GET" if body is None else "POST")
+        with urllib.request.urlopen(r, timeout=30) as resp:
+            data = resp.read()
+            self.last_headers = resp.headers
+            return data if raw else json.loads(data)
+
+    def get(self, path, **kw):
+        return self.req(path, **kw)
+
+    def close(self):
+        self.p.terminate()
+        self.p.wait(5)
+        self.tmp.cleanup()
+
+
+class Local(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.s = Server()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.s.close()
+
+    def test_both_indices(self):
+        n = self.s.get("/api/lab?index=NIFTY")
+        bn = self.s.get("/api/lab?index=BANKNIFTY")
+        self.assertEqual((n["step"], n["cycle"], n["demo"]), (50, "WEEK", True))
+        self.assertEqual((bn["step"], bn["cycle"]), (100, "MONTH"))
+        self.assertGreater(bn["t_days"], n["t_days"] - 7)
+        self.assertTrue(bn["summary"][0].startswith("BANK NIFTY"))
+        self.assertIn(bn["expiry"], bn["expiries"])
+
+    def test_backtest_job(self):
+        self.assertEqual(self.s.req("/api/backtest", {"index": "BANKNIFTY", "sessions": 30}), {"ok": True})
+        for _ in range(100):
+            st = self.s.get("/api/backtest?index=BANKNIFTY")
+            if not st["running"]:
+                break
+            time.sleep(0.2)
+        self.assertIsNone(st["error"])
+        self.assertEqual((st["report"]["index"], st["report"]["sessions"]), ("BANKNIFTY", 30))
+
+    def test_page_and_bad_requests(self):
+        self.assertIn(b"Options Lab", self.s.get("/", raw=True))
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            self.s.req("/api/keys", {"client_id": "abc", "access_token": "short"})
+        self.assertEqual(e.exception.code, 400)
+
+
+class Cloud(unittest.TestCase):
+    def test_password_sign_in(self):
+        s = Server(OPT_CLOUD="1", OPT_PASSWORD="right-horse-battery")
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                s.get("/api/lab?index=NIFTY")
+            self.assertEqual(e.exception.code, 401)
+            self.assertIn(b"password", s.get("/", raw=True))           # the sign-in page
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                s.req("/api/login", {"password": "wrong"})
+            self.assertEqual(e.exception.code, 403)
+            s.req("/api/login", {"password": "right-horse-battery"})
+            cookie = s.last_headers["Set-Cookie"].split(";")[0]
+            self.assertIn("HttpOnly", s.last_headers["Set-Cookie"])
+            self.assertEqual(s.get("/api/lab?index=NIFTY", cookie=cookie)["index"], "NIFTY")
+        finally:
+            s.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

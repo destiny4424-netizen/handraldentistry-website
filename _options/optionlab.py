@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta, timezone
 IST = timezone(timedelta(hours=5, minutes=30))
 R = 0.065                       # risk-free rate (Indian T-bill); barely matters for a weekly option
 YEAR = 365.0
-STEP = 50                       # NIFTY strike gap
+STEP = 50                       # NIFTY strike gap (BANK NIFTY: 100; functions take step=)
 
 
 # ── Black-Scholes ─────────────────────────────────────────────────────────────────────────────
@@ -162,11 +162,11 @@ def day_move(s, iv, hours, t_years=None):
     return sd
 
 
-def near_walls(strikes, s, reach):
+def near_walls(strikes, s, reach, step=STEP):
     """Intraday walls: the biggest call OI above NIFTY and put OI below it within `reach` points (one strike
     of slack). strikes: [(k, call OI, put OI)]. Returns (call wall, put wall, top call strikes, top put strikes)."""
-    up = [x for x in strikes if s <= x[0] <= s + reach + STEP and x[1] > 0]
-    dn = [x for x in strikes if s - reach - STEP <= x[0] <= s and x[2] > 0]
+    up = [x for x in strikes if s <= x[0] <= s + reach + step and x[1] > 0]
+    dn = [x for x in strikes if s - reach - step <= x[0] <= s and x[2] > 0]
     up = sorted(up, key=lambda x: -x[1])[:3] or sorted((x for x in strikes if x[0] >= s), key=lambda x: x[0])[:1]
     dn = sorted(dn, key=lambda x: -x[2])[:3] or sorted((x for x in strikes if x[0] <= s), key=lambda x: -x[0])[:1]
     if not up or not dn:
@@ -223,8 +223,16 @@ def max_pain_curve(rows):
     return out
 
 
-def analyse(chain, spot, expiry, now=None, lot=75, closes=None, gex_view=None):
-    """Everything on the Options Lab page for one expiry. chain = Dhan option chain `data`."""
+def strike_step(strikes):
+    """The usual gap between listed strikes (50 for NIFTY, 100 for BANK NIFTY)."""
+    ks = sorted(set(strikes))
+    gaps = sorted(b - a for a, b in zip(ks, ks[1:]) if b > a)
+    return gaps[len(gaps) // 2] if gaps else STEP
+
+
+def analyse(chain, spot, expiry, now=None, lot=75, closes=None, gex_view=None, name="NIFTY", step=None):
+    """Everything on the Options Lab page for one expiry. chain = Dhan option chain `data`.
+    name: the index, for the wording. step: strike gap (worked out from the chain when not given)."""
     oc = (chain or {}).get("oc") or {}
     s = _num((chain or {}).get("last_price")) or spot
     if not oc or not s:
@@ -243,6 +251,7 @@ def analyse(chain, spot, expiry, now=None, lot=75, closes=None, gex_view=None):
     if not rows:
         return None
     rows.sort(key=lambda r: r["k"])
+    step = step or strike_step([r["k"] for r in rows])
     for r in rows:
         r["ce"]["build"] = buildup(r["ce"]["chg"], r["ce"]["doi"])
         r["pe"]["build"] = buildup(r["pe"]["chg"], r["pe"]["doi"])
@@ -298,7 +307,7 @@ def analyse(chain, spot, expiry, now=None, lot=75, closes=None, gex_view=None):
                "p_touch_call": round(prob_touch(s, call_wall, t, atm_iv) * 100, 1) if call_wall > s else 100.0,
                "p_touch_put": round(prob_touch(s, put_wall, t, atm_iv) * 100, 1) if put_wall < s else 100.0,
                "room_up": round(call_wall - s, 1), "room_down": round(s - put_wall, 1)}
-    nw = near_walls([(r["k"], r["ce"]["oi"], r["pe"]["oi"]) for r in rows], s, day_sd)
+    nw = near_walls([(r["k"], r["ce"]["oi"], r["pe"]["oi"]) for r in rows], s, day_sd, step)
     if nw:
         sellers.update(day_call_wall=nw[0], day_put_wall=nw[1], day_call_walls=nw[2], day_put_walls=nw[3])
     if dce is not None and dpe is not None:
@@ -341,16 +350,35 @@ def analyse(chain, spot, expiry, now=None, lot=75, closes=None, gex_view=None):
                         "Calls cost as much as or more than puts: traders are chasing the upside." if pi - ci < -0.5 else
                         "Puts and calls are priced alike."}
 
-    near = [r for r in rows if abs(r["k"] - s) <= max(3.5 * sigma_pts, 12 * STEP)]
+    near = [r for r in rows if abs(r["k"] - s) <= max(3.5 * sigma_pts, 12 * step)]
+    if len(near) > 61:                                   # long expiries: keep the table to ±30 strikes
+        near = sorted(sorted(near, key=lambda r: abs(r["k"] - s))[:61], key=lambda r: r["k"])
     for r in near:
         r["ce"]["oi_l"] = round(r["ce"]["oi"] / lot) if lot else None
         r["pe"]["oi_l"] = round(r["pe"]["oi"] / lot) if lot else None
-    out = {"spot": round(s, 2), "expiry": expiry, "lot": lot, "t_days": round(t * YEAR, 3),
+    out = {"name": name, "step": step, "spot": round(s, 2), "expiry": expiry, "lot": lot, "t_days": round(t * YEAR, 3),
            "hours_left": round(t * YEAR * 24, 1), "vol": vol, "sellers": sellers, "money": money,
            "skew": skew, "gex": gex_view, "strikes": [_slim(r) for r in near]}
     out["plans"] = plans(out, rows, t)
     out["summary"] = summary(out)
+    if name != "NIFTY":                                  # the wording is written for NIFTY
+        label = display(name)
+        out["summary"] = [_rename(x, label) for x in out["summary"]]
+        for p in out["plans"]:
+            for key in ("why", "exit"):
+                if key in p:
+                    p[key] = _rename(p[key], label)
+        if "verdict" in vol:
+            vol["verdict"] = _rename(vol["verdict"], label)
     return out
+
+
+def display(name):
+    return {"BANKNIFTY": "BANK NIFTY", "FINNIFTY": "FIN NIFTY"}.get(name, name)
+
+
+def _rename(text, label):
+    return text.replace("NIFTY", label)
 
 
 def _slim(r):
@@ -359,8 +387,8 @@ def _slim(r):
 
 
 # ── Trade plans ───────────────────────────────────────────────────────────────────────────────
-def _round_strike(x):
-    return round(x / STEP) * STEP
+def _round_strike(x, step=STEP):
+    return round(x / step) * step
 
 
 def _row(rows, k):
@@ -372,14 +400,14 @@ def _iv_at(rows, k, kind, fallback):
     return r[kind.lower()]["iv"] or fallback
 
 
-def option_plan(name, why, kind, rows, s, t, atm_iv, entry_x, sl_x, tgt_x, lot, hold_hours=1.5):
+def option_plan(name, why, kind, rows, s, t, atm_iv, entry_x, sl_x, tgt_x, lot, hold_hours=1.5, step=STEP):
     """Buy one option: entry/SL/target are NIFTY levels; premiums repriced with Black-Scholes at each,
     with the time decay of `hold_hours` taken off (the stop is usually hit sooner, the target later)."""
-    k = _round_strike(entry_x)
+    k = _round_strike(entry_x, step)
     if kind == "CE" and k > entry_x:                    # one notch in the money: more delta, less theta share
-        k -= STEP
+        k -= step
     if kind == "PE" and k < entry_x:
-        k += STEP
+        k += step
     iv = _iv_at(rows, k, kind, atm_iv)
     t_later = max(t - hold_hours / (YEAR * 24), 1 / (YEAR * 96))
     p_entry = price(entry_x, k, t, iv, kind)
@@ -446,19 +474,20 @@ def spread_plan(name, why, legs, rows, s, t, atm_iv, rv, lot):
             "margin_note": "Hedged: needs far less margin than a naked sell, and the loss can't run past max loss."}
 
 
-def buffer_pts(move_1sd):
-    """How far past a wall counts as "broken": 12% of the expected move, at least 15 points."""
-    return max(15.0, round(0.12 * move_1sd))
+def buffer_pts(move_1sd, step=STEP):
+    """How far past a wall counts as "broken": 12% of the expected move, at least 30% of a strike gap
+    (15 points on NIFTY, 30 on BANK NIFTY)."""
+    return max(0.3 * step, round(0.12 * move_1sd))
 
 
-def buy_setups(s, cw, pw, pain, move_1sd, call_walls=(), put_walls=(), reach=None):
+def buy_setups(s, cw, pw, pain, move_1sd, call_walls=(), put_walls=(), reach=None, step=STEP):
     """The four wall setups as NIFTY levels. Shared by the live plans and the backtest so both use
     the same rules. call_walls / put_walls: other big-OI strikes (for the breakout targets).
     reach: NIFTY's expected move for the rest of the day. The buys are intraday, so with it the stop buffer is
     sized from the day's move and no target is further than one day's move from the entry."""
     span = reach or move_1sd
-    buf = buffer_pts(span)
-    stepped = 2 * max(STEP, round(span / 2 / STEP) * STEP)
+    buf = buffer_pts(span, step)
+    stepped = 2 * max(step, round(span / 2 / step) * step)
     out = {}
     if pw < s:    # 1. put writers defend their wall: buy a call on a bounce, stop just under it
         out["bounce"] = {"kind": "CE", "entry": pw + buf, "sl": pw - buf,
@@ -490,31 +519,31 @@ SETUP_NAMES = {"bounce": "Bounce off the put wall", "reject": "Rejection at the 
                "bearcall": "Bear call spread over resistance"}
 
 
-def wing_pts(move_1sd):
-    return max(2 * STEP, round(move_1sd / 2 / STEP) * STEP)
+def wing_pts(move_1sd, step=STEP):
+    return max(2 * step, round(move_1sd / 2 / step) * step)
 
 
-def short_strike(wall, kind, s, move_1sd, ltp):
+def short_strike(wall, kind, s, move_1sd, ltp, step=STEP):
     """Sell at the wall, moved toward NIFTY (never inside half a standard deviation) only when the wall
     pays less than 12% of the wing. ltp(strike, kind) -> option price. Returns (strike, moved?)."""
-    wing, half = wing_pts(move_1sd), 0.5 * move_1sd
+    wing, half = wing_pts(move_1sd, step), 0.5 * move_1sd
     k, sign = wall, (-1 if kind == "CE" else 1)
     for _ in range(40):
         far = k + (wing if kind == "CE" else -wing)
         a, b = ltp(k, kind), ltp(far, kind)
         credit = (a - b) if a is not None and b is not None else 0.0
-        nxt = k + sign * STEP
+        nxt = k + sign * step
         if credit >= 0.12 * wing or (nxt - s if kind == "CE" else s - nxt) < half:
             return k, k != wall
         k = nxt
     return k, True
 
 
-def spread_legs(s, cw, pw, move_1sd, ltp):
+def spread_legs(s, cw, pw, move_1sd, ltp, step=STEP):
     """Legs of the three hedged sells: {name: [(+1 buy / -1 sell, strike, kind)]}, and which moved in."""
-    wing = wing_pts(move_1sd)
-    kc, mc = short_strike(cw, "CE", s, move_1sd, ltp) if cw > s else (None, False)
-    kp, mp = short_strike(pw, "PE", s, move_1sd, ltp) if pw < s else (None, False)
+    wing = wing_pts(move_1sd, step)
+    kc, mc = short_strike(cw, "CE", s, move_1sd, ltp, step) if cw > s else (None, False)
+    kp, mp = short_strike(pw, "PE", s, move_1sd, ltp, step) if pw < s else (None, False)
     legs = {}
     if kc and kp:
         legs["condor"] = [(-1, kc, "CE"), (1, kc + wing, "CE"), (-1, kp, "PE"), (1, kp - wing, "PE")]
@@ -534,7 +563,7 @@ def plans(a, rows, t):
     day, hrs = v["day_1sd"], v["hours_today"]
     dcw, dpw = sel.get("day_call_wall", cw), sel.get("day_put_wall", pw)
     lv = buy_setups(s, dcw, dpw, pain, v["move_1sd"], sel.get("day_call_walls", [dcw]),
-                    sel.get("day_put_walls", [dpw]), reach=day)
+                    sel.get("day_put_walls", [dpw]), reach=day, step=a["step"])
     why = {"bounce": lambda L: f"Within today's reach the most put OI is at {int(dpw)}: put sellers defend it. Buy only on a "
                                f"5-min bounce near it; if NIFTY closes below {int(L['sl'])} they are wrong.",
            "reject": lambda L: f"Within today's reach the most call OI is at {int(dcw)}: call sellers cap it. Buy only on a "
@@ -549,7 +578,8 @@ def plans(a, rows, t):
         L = lv.get(key)
         if not L:
             continue
-        p = option_plan(SETUP_NAMES[key], why[key](L), L["kind"], rows, s, t, iv, L["entry"], L["sl"], L["target"], lot)
+        p = option_plan(SETUP_NAMES[key], why[key](L), L["kind"], rows, s, t, iv, L["entry"], L["sl"], L["target"], lot,
+                        step=a["step"])
         if p:
             p["key"] = key
             wall = dpw if key in ("bounce", "breakdown") else dcw
@@ -564,8 +594,8 @@ def plans(a, rows, t):
     def ltp(k, kind):
         r = min(rows, key=lambda r: abs(r["k"] - k))
         return r[kind.lower()]["ltp"] if abs(r["k"] - k) < 1 else None
-    legs, mc, mp = spread_legs(s, cw, pw, v["move_1sd"], ltp)
-    wing = wing_pts(v["move_1sd"])
+    legs, mc, mp = spread_legs(s, cw, pw, v["move_1sd"], ltp, a["step"])
+    wing = wing_pts(v["move_1sd"], a["step"])
     moved = " The wall itself pays too little this close to expiry, so the sold strike is moved closer."
     kc = legs["bearcall"][0][1] if "bearcall" in legs else None
     kp = legs["bullput"][0][1] if "bullput" in legs else None
@@ -588,14 +618,15 @@ def plans(a, rows, t):
 def summary(a):
     """Plain-English lines for the top of the page."""
     v, sel = a["vol"], a["sellers"]
-    lines = [f"NIFTY {a['spot']:.0f}, {a['hours_left']:.0f} hours to expiry. The market prices a one-standard-deviation "
+    left = f"{a['hours_left']:.0f} hours" if a["hours_left"] <= 30 else f"{a['t_days']:.0f} days"
+    lines = [f"NIFTY {a['spot']:.0f}, {left} to expiry. The market prices a one-standard-deviation "
              f"move of ±{v['move_1sd']:.0f} points ({v['range_1sd'][0]}–{v['range_1sd'][1]}).",
              f"Today NIFTY's typical move is about ±{v['day_1sd']:.0f} points ({v['day_range'][0]}–{v['day_range'][1]}), "
              f"so intraday plans use the walls inside that: put {int(sel.get('day_put_wall', sel['put_wall']))}, "
              f"call {int(sel.get('day_call_wall', sel['call_wall']))}.",
-             f"Weekly sellers' range (biggest OI): put wall {int(sel['put_wall'])} to call wall {int(sel['call_wall'])}, "
+             f"Sellers' range to expiry (biggest OI): put wall {int(sel['put_wall'])} to call wall {int(sel['call_wall'])}, "
              f"{int(sel['call_wall'] - sel['put_wall'])} points wide. Model chance NIFTY expires inside it: {sel['p_inside']}%. "
-             f"Max pain: {int(sel['max_pain'])}. This range is for weekly hedged sells, not intraday targets."]
+             f"Max pain: {int(sel['max_pain'])}. This range is for the hedged sells held to expiry, not intraday targets."]
     if v.get("edge") is not None:
         lines.append(f"ATM IV {v['atm_iv']}% vs NIFTY's 20-day realised volatility {v['rv20']}% "
                      f"(edge {v['edge']:+.1f}). {v.get('verdict', '')}")
@@ -610,40 +641,68 @@ def summary(a):
 
 
 # ── Demo chain (no Dhan keys) ─────────────────────────────────────────────────────────────────
+def _expiry_weekday(d):
+    """NSE moved every derivatives expiry to Tuesday from 1 Sep 2025 (Thursday before)."""
+    return 1 if d >= date(2025, 9, 1) else 3
+
+
+def calendar_expiry(d, cycle="WEEK"):
+    """Nearest expiry on or after d by the calendar (holidays not known here):
+    WEEK = NIFTY weekly; MONTH = BANK NIFTY monthly, the last expiry weekday of the month."""
+    if cycle == "WEEK":
+        thu = d + timedelta(days=(3 - d.weekday()) % 7)
+        if thu < date(2025, 9, 1):
+            return thu
+        return d + timedelta(days=(1 - d.weekday()) % 7)
+    y, m = d.year, d.month
+    for _ in range(3):
+        first = date(y, m, 1)
+        e = (date(y + (m == 12), m % 12 + 1, 1)) - timedelta(days=1)
+        wd = _expiry_weekday(first)
+        while e.weekday() != wd:
+            e -= timedelta(days=1)
+        if e >= d:
+            return e
+        y, m = y + (m == 12), m % 12 + 1
+    return e
+
+
 def next_weekly_expiry(today=None, weekday=1):
     """Next NIFTY weekly expiry (Tuesday since Sep 2025) on or after today."""
     today = today or datetime.now(IST).date()
     return today + timedelta(days=(weekday - today.weekday()) % 7)
 
 
-def demo_chain(spot, expiry, now=None, seed=7):
-    """Made-up but realistic NIFTY weekly chain: IV smile, walls, OI changes and yesterday's prices."""
+def demo_chain(spot, expiry, now=None, seed=7, step=STEP, lot=75):
+    """Made-up but realistic chain (NIFTY weekly or BANK NIFTY monthly): IV smile, walls, OI changes and
+    yesterday's prices. Distances scale with the strike step (50 for NIFTY)."""
     now = now or datetime.now(IST)
     rng = random.Random(seed)
     t = years_to_expiry(expiry, now)
     t0 = t + 1 / YEAR
-    atm = _round_strike(spot)
-    spot0 = spot - 60                                    # NIFTY was a bit lower yesterday
-    cw, pw = atm + 200, atm - 250
+    f = step / STEP
+    atm = _round_strike(spot, step)
+    spot0 = spot - 60 * f                                # the index was a bit lower yesterday
+    cw, pw = atm + 4 * step, atm - 5 * step
     oc = {}
     for i in range(-30, 31):
-        k = atm + STEP * i
+        k = atm + step * i
         m = math.log(k / spot)
         iv = 11.5 + 55 * m * m - 9 * m                   # smile with put skew
-        bell = math.exp(-((k - atm) / 700) ** 2)
+        bell = math.exp(-((k - atm) / (14 * step)) ** 2)
         ce_oi = 4e6 * bell * rng.uniform(0.7, 1.2) * (1.5 if k > spot else 0.6) + (9e6 if k == cw else 0) \
-            + (4e6 if k == cw + 300 else 0)
+            + (4e6 if k == cw + 6 * step else 0)
         pe_oi = 4e6 * bell * rng.uniform(0.7, 1.2) * (1.5 if k < spot else 0.6) + (8e6 if k == pw else 0) \
-            + (3.5e6 if k == pw - 250 else 0)
+            + (3.5e6 if k == pw - 5 * step else 0)
         side = {}
         for kind, oi, d in (("ce", ce_oi, 0.22 if k >= atm else -0.05), ("pe", pe_oi, 0.3 if k <= atm else -0.08)):
             kk = kind.upper()
             ltp = max(0.05, round(price(spot, k, t, iv, kk), 2))
             prev = max(0.05, round(price(spot0, k, t0, iv + 0.6, kk), 2))
             g = greeks(spot, k, t, iv, kk)
-            oi = int(oi / 75) * 75
+            oi = int(oi / lot) * lot
             side[kind] = {"last_price": ltp, "previous_close_price": prev, "oi": oi,
-                          "previous_oi": int(oi / (1 + d * bell + rng.uniform(-0.03, 0.03)) / 75) * 75,
+                          "previous_oi": int(oi / (1 + d * bell + rng.uniform(-0.03, 0.03)) / lot) * lot,
                           "volume": int(oi * rng.uniform(3, 9) * bell + 1000), "implied_volatility": round(iv, 2),
                           "greeks": {"delta": round(g["delta"], 4), "gamma": round(g["gamma"], 6),
                                      "theta": round(g["theta"], 2), "vega": round(g["vega"], 2)},

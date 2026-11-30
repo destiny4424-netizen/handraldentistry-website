@@ -1,0 +1,36 @@
+[Unit]
+Description=Index Options Lab (NIFTY and BANK NIFTY options)
+After=network-online.target
+Wants=network-online.target
+# Never give up restarting, however often it crashes.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# The scanner's user, so the app can read Meridian's saved Dhan keys (read-only) and share its daily token.
+User=scanner
+Group=scanner
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=OPT_CLOUD=1
+Environment=OPT_HOST=127.0.0.1
+# 3070: clinic 3030, Handral Books 3020, scanner 3040, trading desks 3050/3051.
+Environment=OPT_PORT=3070
+Environment=OPT_DATA_DIR=/var/lib/index-options
+Environment=OPT_SHARED_SETTINGS=/var/lib/orderblock-scanner/settings.json
+# OPT_PASSWORD and OPT_PUBLIC_URL are written here by web.sh; the file survives updates.
+EnvironmentFile=-/etc/default/index-options
+ExecStart=/usr/bin/python3 /opt/index-options/repo/_options/server.py
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+
+# Hardening: the app can only write to its data folder.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/index-options
+
+[Install]
+WantedBy=multi-user.target
