@@ -40,7 +40,7 @@ import screener                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "27 Nov 2026 · HTF-KLB list: good volume only, once a stock a day, intraday checks"
+VERSION = "30 Nov 2026 · option stops start 5% away, bigger steps, a safe price offered when the price moved"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -520,6 +520,7 @@ def positions_view(pos):
         p["_name"] = it["name"] if it else p.get("tradingSymbol")
         p["_lot"] = it["lot"] if it else 1
         p["_tick"] = it["tick"] if it else 0.05
+        p["_opt"] = bool(it and it.get("opt"))         # options get a wider first stop and bigger steps
         p["_mult"] = p.get("_mult") or ((it.get("mult") or 1) if it and it["seg"] == "MCX_COMM" else 1)
         if int(p.get("netQty") or 0):
             keys.append(k)
@@ -627,8 +628,10 @@ def move_stop(b):
     if not ltp:                                        # never send a stop without knowing which side of the price it is
         return 400, {"error": "Couldn't get the live price just now, so the stop wasn't sent. Try again in a moment."}
     bad = stop_side_ok(net, trigger, ltp)
-    if bad:
-        return 400, {"error": bad}
+    if bad:                                            # the price moved past it: suggest one safely on the right side
+        gap = 0.03 if it.get("opt") else 0.005
+        sug = round_tick(ltp * (1 - gap) if net > 0 else ltp * (1 + gap), it["tick"])
+        return 400, {"error": bad, "ltp": ltp, "suggest": sug}
     oid, kind = str(b.get("order_id") or ""), b.get("kind")
     is_opt = bool(it.get("opt"))
     if not oid:                                        # no stop yet: one for the whole position

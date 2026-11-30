@@ -329,6 +329,10 @@ stop-loss leg.
   trades, the order becomes a limit 1% past it (at least 2 ticks), e.g. trigger ₹1,003 → sells down to ₹992.95, so a
   sudden spike can't fill it far away. If price jumps straight through the limit it may not fill: watch fast falls.
   An older option SL-M becomes a stop-limit the next time it's moved. The card shows "limit, sells down to ₹X".
+- **Options start further away:** a new stop on an option starts 5% from the price (1% for stocks), and its −/+
+  step is about 0.5% of the price (0.2% for stocks): options move too fast for a 1% stop placed by hand.
+- **When the price ran past the stop** before it reached Dhan, the refusal comes with the price now and a safe stop
+  (3% the right side of it for options, 0.5% for stocks); **Place at ₹X** sends that one.
 - **No stop without a live price:** the stop's side is checked against the price from the live feed (under 15 s old)
   or, failing that, a fresh quote from Dhan; with neither, the stop isn't sent.
 - **Safety:** a tap that would move the stop past the price (it would fill at once) is refused on the phone, and the

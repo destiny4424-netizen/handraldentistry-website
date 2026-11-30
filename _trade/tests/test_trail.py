@@ -136,6 +136,27 @@ class Trail(unittest.TestCase):
         trade.RECENT.clear()
         self.assertEqual(trade.place({"key": k, "side": "SELL", "qty": lot, "product": "INTRADAY", "type": "MARKET"})[0], 200)
 
+    def test_refused_stop_offers_a_safe_price(self):
+        it = self.option(200.0, "nifty 26100 ce")
+        k, lot = it["key"], it["lot"]
+        self.assertEqual(trade.place({"key": k, "side": "BUY", "qty": lot, "product": "INTRADAY", "type": "MARKET"})[0], 200)
+        trade.RECENT.clear()
+        code, r = trade.move_stop({"key": k, "trigger": 201})                 # above the price: refused
+        self.assertEqual(code, 400)
+        self.assertEqual((r["ltp"], r["suggest"]), (200.0, 194.0))             # options: 3% under the price
+        self.assertTrue(self.opt_position(k)["_opt"])
+        code, r = trade.move_stop({"key": k, "trigger": r["suggest"]})          # the offered price goes through
+        self.assertEqual(code, 200, r)
+        trade.RECENT.clear()
+        self.assertEqual(trade.place({"key": k, "side": "SELL", "qty": lot, "product": "INTRADAY", "type": "MARKET"})[0], 200)
+        s = key_of("KOTAKBANK")                                                 # a stock no other test trades
+        self.pin("KOTAKBANK", 2000)
+        self.assertEqual(trade.place({"key": s, "side": "BUY", "qty": 1, "product": "INTRADAY", "type": "MARKET"})[0], 200)
+        code, r = trade.move_stop({"key": s, "trigger": 2001})
+        self.assertEqual(code, 400, r)
+        self.assertEqual(r["suggest"], 1990.0)                                  # stocks: 0.5% under
+        self.assertFalse(self.position("KOTAKBANK")["_opt"])
+
     def test_no_live_price_no_stop(self):
         k = key_of("ITC")
         self.pin("ITC", 415)
