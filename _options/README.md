@@ -45,10 +45,27 @@ Probabilities are model probabilities (lognormal), not predictions.
   - The walls are read from the 9:25 candle, so the app must be running from the open.
   - On a holiday the price doesn't move, so nothing fires.
 
+## Paper trading account
+The **Paper account** tab is a pretend account that takes every live trade alert, for NIFTY and BANK NIFTY, with fake money.
+Nothing is sent to Dhan.
+- **Trades:** on an entry alert it buys the option at that 5-minute close's real price; on the exit alert it sells.
+  The notification says what the account did ("Paper account: bought 2 lots (₹23,450)").
+- **Size:** risk % of current equity ÷ the trade's planned risk per lot. Never more than the cash or "max lots". A trade
+  whose single lot risks more than the budget is skipped and listed as skipped.
+- **Costs:** the backtest's, on the whole quantity: ₹20 an order + GST, 0.1% STT on the sell, exchange charges, stamp duty,
+  1 point of slippage.
+- **What it shows:** equity, total and today's P&L, cash, open positions marked to the latest price, every closed trade
+  with its costs, and an equity curve.
+- **Settings:** risk %, max lots, which indices to trade, and reset with any starting money (default ₹5,00,000, 1% a trade,
+  20 lots).
+- **Storage:** kept in `OPT_DATA_DIR/paper.json`, so it survives restarts and updates. A position whose exit was missed (server
+  down at 15:15) is closed at its last price the next morning.
+
 ## Files
 - `server.py`: web server (standard library only), Dhan calls, caching, sign-in, backtest jobs.
 - `optionlab.py`: pricing, greeks, IV, probabilities, walls, money flow, plans (strike step and index are parameters).
 - `optionbacktest.py`: fetch, cache and replay of the expired-options candles.
+- `paper.py`: the paper trading account.
 - `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).
 - `webpush.py`: phone notifications (a copy of `_trade/webpush.py`; needs python3-cryptography, which the installer adds).
 - `gex.py`: dealer gamma (a copy of `_scanner/gex.py`'s analysis, so this app stands alone).
