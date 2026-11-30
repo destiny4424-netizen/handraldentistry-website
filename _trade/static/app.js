@@ -942,8 +942,8 @@ function openModify(o) {
 
 // ---- trailing the stop-loss with − / + ---------------------------------------------------------------------
 const STEPS = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100, 250, 500];
-function defaultStep(ltp, tick) {
-  const want = Math.max(tick || 0.05, (ltp || 0) * 0.002);           // about 0.2% of the price
+function defaultStep(ltp, tick, opt) {
+  const want = Math.max(tick || 0.05, (ltp || 0) * (opt ? 0.005 : 0.002));   // about 0.2% of the price (0.5% for options)
   return STEPS.find(s => s >= want && s >= (tick || 0.05)) || STEPS[STEPS.length - 1];
 }
 function roundTo(v, tick) { return Math.round(Math.round(v / tick) * tick * 100) / 100; }
@@ -951,8 +951,9 @@ function trailState(p) {
   const k = p._key, net = +p.netQty, ltp = +(S.quotes[k]?.ltp || p._ltp || 0), tick = +p._tick || 0.05;
   const st = (p._stops || [])[0];
   let t = S.trail[k];
-  const base = st ? st.trigger : roundTo(ltp * (net > 0 ? 0.99 : 1.01), tick);
-  if (!t || (st && t.orderId !== st.order_id)) t = S.trail[k] = {value: base, step: defaultStep(ltp, tick), orderId: st ? st.order_id : ''};
+  const gap = p._opt ? 0.05 : 0.01;                            // options swing more: start the stop 5% away, not 1%
+  const base = st ? st.trigger : roundTo(ltp * (net > 0 ? 1 - gap : 1 + gap), tick);
+  if (!t || (st && t.orderId !== st.order_id)) t = S.trail[k] = {value: base, step: defaultStep(ltp, tick, p._opt), orderId: st ? st.order_id : ''};
   if (t.touched && st && !t.timer && !t.sending && Math.abs(st.trigger - t.value) < 1e-9) t.touched = false;
   if (!t.touched) t.value = base;                               // follow the live stop until the buttons are used
   return {t, st, ltp, tick, net};
@@ -967,7 +968,7 @@ function trailHtml(p) {
     t.status ? t.status : st ? '<span class="muted">each − / + tap moves it at Dhan</span>' : '';
   return `<div class="trail ${bad ? 'bad' : ''}">
     <div class="trail-top"><span class="small muted">${st ? `Stop-loss${st.kind === 'super' ? ' (super order)' : ''}${st.type === 'STOP_LOSS' && st.price ? ` · limit, ${net > 0 ? 'sells down to' : 'buys up to'} ₹${px(st.price)}` : st.type === 'STOP_LOSS_MARKET' ? ' · at market' : ''}` :
-      `<b class="down">No stop-loss</b>${(S.info[p._key] || {}).opt ? ' <span class="muted">· added as a stop-limit</span>' : ''}`}</span>
+      `<b class="down">No stop-loss</b>${p._opt || (S.info[p._key] || {}).opt ? ' <span class="muted">· added as a stop-limit</span>' : ''}`}</span>
       <button class="step" data-tstep="${esc(p._key)}" title="Step">step ₹${t.step}</button></div>
     <div class="tv"><label class="tin-w">₹<input class="tin" data-tin="${esc(p._key)}" type="text" inputmode="decimal" enterkeyhint="done" value="${Number(t.value).toFixed(2)}" aria-label="Stop-loss price"></label> <span class="small ${loss > 0 ? 'down' : 'up'}">${bad ? 'would fill at once' :
         (loss > 0 ? `₹${Math.round(loss).toLocaleString('en-IN')} at risk` : `locks ₹${Math.round(-loss).toLocaleString('en-IN')} profit`) + (away !== null ? ` · ${away.toFixed(1)}% away` : '')}</span></div>
@@ -993,7 +994,7 @@ async function sendTrail(k) {
     st.trigger = value;
   } catch (er) {
     toast(er.message, 'bad', 7000);
-    t.status = `<span class="down">Not moved: still ₹${px(st.trigger)}</span>`;
+    t.status = `<span class="down">Not moved: still ₹${px(st.trigger)}</span>` + offerHtml(k, er.data);
     t.value = st.trigger; t.touched = false;
   }
   t.sending = false;
@@ -1001,7 +1002,31 @@ async function sendTrail(k) {
   renderPositions();
   setTimeout(loadPositions, 800);
 }
+// The price ran past the stop before it reached Dhan: say so, and offer one on the right side of the price.
+function offerHtml(k, d, filled) {
+  if (!d || !d.suggest) return '';
+  return `<div class="trail-offer">Price is ₹${px(d.ltp)} now. ${filled ? `Stop moved to ₹${px(d.suggest)}:` : ''}
+    <button class="ghost sm" data-toffer="${esc(k)}" data-v="${d.suggest}">Place at ₹${px(d.suggest)}</button></div>`;
+}
 async function trailClick(e) {
+  const off = e.target.closest('[data-toffer]');
+  if (off) {                                                 // the offered safe price: send it
+    const k = off.dataset.toffer, v = +off.dataset.v, p = (S.positions || []).find(x => x._key === k); if (!p) return true;
+    const st = (p._stops || [])[0], t = S.trail[k] || {};
+    off.disabled = true; off.textContent = 'Sending…';
+    try {
+      await api('/api/stop/move', st ? {key: k, trigger: v, order_id: st.order_id, kind: st.kind, trail: st.trail || 0} : {key: k, trigger: v});
+      toast(`Stop at Dhan: ${p._name} ₹${px(v)}`, 'ok');
+      delete S.trail[k];
+      setTimeout(loadPositions, 600);
+    } catch (er) {
+      toast(er.message, 'bad', 7000);
+      t.status = offerHtml(k, er.data, !st);
+      if (!st && er.data && er.data.suggest) t.value = er.data.suggest;
+    }
+    renderPositions();
+    return true;
+  }
   const b = e.target.closest('[data-tm],[data-tp],[data-tstep],[data-tgo]'); if (!b) return false;
   const k = b.dataset.tm || b.dataset.tp || b.dataset.tstep || b.dataset.tgo;
   const p = (S.positions || []).find(x => x._key === k); if (!p) return true;
@@ -1024,7 +1049,10 @@ async function trailClick(e) {
       toast(`Stop placed: ${p._name} at ₹${px(t.value)}`, 'ok');
       delete S.trail[k];
       setTimeout(loadPositions, 600);
-    } catch (er) { toast(er.message, 'bad', 7000); }
+    } catch (er) {
+      toast(er.message, 'bad', 7000);
+      if (er.data && er.data.suggest) { t.value = er.data.suggest; t.touched = true; t.status = offerHtml(k, er.data, true); }
+    }
   }
   renderPositions();
   return true;
