@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1015">
 <link rel="icon" href="/icon.png">
-<title>NIFTY Options Lab</title>
+<title>Index Options Lab</title>
 <style>
   :root {
     --bg: #0d1015; --panel: #13171e; --card: #1a1f27; --line: #252b35; --line2: #2c3340;
@@ -93,19 +93,35 @@
     .legrow { grid-template-columns: 1fr 1fr 1fr; }
     .kpi .v { font-size: 18px; }
   }
+  .seg { display: inline-flex; background: var(--card); border: 1px solid var(--line2); border-radius: 10px; padding: 3px; gap: 2px; }
+  .seg button { background: none; color: var(--muted); padding: 6px 12px; border-radius: 7px; font-size: 13px; }
+  .seg button.on { background: linear-gradient(135deg, #d9b977, #b8924f); color: #1b1408; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: 16px; padding: 20px; width: min(420px, calc(100vw - 32px)); }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
   .foot { color: var(--muted); font-size: 12px; margin-top: 24px; }
 </style>
 </head>
 <body>
 <header>
-  <div class="brand">NIFTY Options Lab <small id="expLabel"></small></div>
-  <a class="chip" href="/" style="text-decoration:none">← Market Desk</a>
+  <div class="brand">Options Lab <small id="expLabel"></small></div>
+  <div class="seg" id="ixSwitch" role="group" aria-label="Index"><button data-ix="NIFTY">NIFTY</button><button data-ix="BANKNIFTY">BANK NIFTY</button></div>
   <span class="spacer"></span>
   <span id="demoChip" class="chip demo" hidden>Demo data</span>
   <span id="at" class="chip"></span>
   <select id="expiry" aria-label="Expiry"></select>
   <button class="ghost sm" id="refresh">Refresh</button>
+  <button class="ghost sm" id="setBtn" aria-label="Settings">⚙</button>
 </header>
+<dialog id="setDlg">
+  <h3 style="margin:0 0 6px">Settings</h3>
+  <p class="sub" id="keySrc"></p>
+  <label class="field">Dhan client ID<input id="kCid" autocomplete="off" inputmode="numeric"></label>
+  <label class="field" style="margin-top:8px">Dhan access token<input id="kTok" type="password" autocomplete="off"></label>
+  <p class="sub" style="margin-top:8px">Leave both empty and save to use Meridian's keys again (Meridian renews its token every day).</p>
+  <div class="row" style="justify-content:space-between;margin-top:10px"><button class="ghost sm" id="logout">Sign out</button>
+    <span><button class="ghost sm" id="setClose">Close</button> <button class="sm" id="keySave">Save keys</button></span></div>
+  <div class="neg" id="keyErr" style="font-size:13px;margin-top:6px"></div>
+</dialog>
 <nav class="tabs" id="tabs">
   <button class="tab on" data-p="live">Live map</button>
   <button class="tab" data-p="plans">Trade plans</button>
@@ -157,9 +173,9 @@
   <!-- PLANS -->
   <section class="page" id="p-plans">
     <div class="panel">
-      <h2>Weekly-expiry plans with a small stop-loss</h2>
+      <h2>Intraday plans with a small stop-loss</h2>
       <p class="sub">These are intraday trades, so they use <b>today's</b> walls: the biggest open interest within the move NIFTY
-        normally makes in the rest of the day (see "Today's move"), and no target is further than that move. The weekly walls are
+        normally makes in the rest of the day (see "Today's move"), and no target is further than that move. The walls to expiry (biggest open interest) are
         for the hedged sells below. The stop is placed just behind the wall the sellers are defending. If NIFTY closes past it the sellers are
         wrong, so you are out early and small. Option prices at each NIFTY level are worked out with Black-Scholes, with
         time decay taken off. Size every trade so one stop-loss costs only your fixed risk.</p>
@@ -192,7 +208,7 @@
   <section class="page" id="p-bt">
     <div class="panel">
       <h2>Backtest the setups on past sessions</h2>
-      <p class="sub">Replays the trade plans on Dhan's expired NIFTY weekly options: 5-minute candles of the 21 strikes around ATM, with
+      <p class="sub">Replays the trade plans on Dhan's expired options of the nearest expiry (NIFTY weekly, BANK NIFTY monthly): 5-minute candles of the 21 strikes around ATM, with
         their real prices, open interest and IV. Every morning at 9:30 the walls are read from open interest, exactly like the live page.
         The buys are traded on NIFTY's 5-minute closes and priced from the strike's real candles. The spreads are sold at 9:30 and followed to expiry.
         Results are per lot, after brokerage, STT, exchange charges, GST, stamp duty and 1 point of slippage. The first run downloads
@@ -223,7 +239,7 @@
       <div class="eq" id="labEq"></div>
     </div>
     <div class="grid g2" style="margin-top:14px">
-      <div class="panel"><h2>Time decay: why weekly premiums melt on the last days</h2>
+      <div class="panel"><h2>Time decay: why premiums melt in the last days</h2>
         <p class="sub">Price of the ATM option and two OTM options as expiry gets closer, NIFTY unchanged. Theta grows like 1/√t.</p>
         <div id="decayChart"></div></div>
       <div class="panel"><h2>Delta vs NIFTY: why expiry day is wild</h2>
@@ -274,7 +290,7 @@
         <p id="lrn1" class="mut"></p>
       </div>
       <div class="panel">
-        <h2>2 · How sellers "control" weekly options</h2>
+        <h2>2 · How sellers "control" index options</h2>
         <p>Sellers don't move NIFTY on their own. Their edge is mathematical, and it comes from three places:</p>
         <p><b>Volatility risk premium.</b> Most of the time IV is higher than the volatility NIFTY actually delivers (realised volatility, RV).
           Buyers overpay for insurance and lottery tickets; sellers collect the difference. That's the "EV at RV" number in the builder.</p>
@@ -321,6 +337,16 @@
           SEBI's study of FY22–FY24 found about 9 in 10 individual F&amp;O traders lost money.</p>
         <p>Two honest ways to have an edge: <b>sell volatility when IV is well above RV, with a hedge</b>, or <b>buy only at a level where the sellers are trapped</b> (a wall breaking with covering), with a stop small enough that your win-rate beats the number needed.</p>
         <p class="mut">This page measures; it doesn't predict. All probabilities are model probabilities (lognormal, no drift).</p>
+      </div>
+      <div class="panel">
+        <h2>7 · Weekly NIFTY vs monthly BANK NIFTY</h2>
+        <p>BANK NIFTY has had only a <b>monthly</b> expiry (the last Tuesday of the month) since NSE dropped its weekly in Nov 2024. NIFTY still expires every Tuesday.</p>
+        <p><b>Time.</b> Premium scales with √t. Three weeks out, a BANK NIFTY ATM option holds about √(21/3) ≈ 2.6× the time value it will have in expiry week,
+          and loses it slowly: theta is gentle early in the month and fierce in the last week. Intraday buyers pay little theta in the first half of the month.</p>
+        <p><b>Walls.</b> Open interest builds over the whole month, so BANK NIFTY's biggest strikes are far apart early in the series and tighten toward expiry.
+          The intraday plans therefore use only the walls inside today's move; the walls to expiry are for the spreads.</p>
+        <p><b>Spreads.</b> A monthly spread is held for weeks, so it meets more news and gaps. POP is lower for the same strikes, and the hedge matters more.</p>
+        <p><b>Size.</b> BANK NIFTY moves about 1.2–1.5× NIFTY in % terms and its strikes are 100 points apart; stops and buffers here scale with that.</p>
       </div>
     </div>
   </section>
@@ -381,14 +407,28 @@ function lineChart(box, series, o = {}) {
 }
 
 // ── State and loading ─────────────────────────────────────────────────────────────────────────
-let D = null, timer = null;
+let D = null, timer = null, IX = store.get("index", "NIFTY");
+const IXN = {NIFTY: "NIFTY", BANKNIFTY: "BANK NIFTY"};
+// The page's wording is written for NIFTY; on BANK NIFTY the text nodes are relabelled (originals kept).
+const ORIG = new WeakMap();
+function relabel() {
+  const name = IXN[IX], w = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    if (n.parentElement.closest("#summary, #buyPlans .why, #spreadPlans .why, script, style")) continue;   // server text is already named
+    if (!ORIG.has(n)) { if (!/NIFTY/.test(n.nodeValue)) continue; ORIG.set(n, n.nodeValue); }
+    n.nodeValue = ORIG.get(n).replace(/(?<!BANK )\bNIFTY\b/g, name);
+  }
+  document.querySelectorAll("#ixSwitch button").forEach(b => b.classList.toggle("on", b.dataset.ix === IX));
+}
+function stepOf() { return D ? D.step : (IX === "BANKNIFTY" ? 100 : 50); }
 function msg(t, err) { const m = $("msg"); m.textContent = t || ""; m.className = "msg" + (t ? " show" : "") + (err ? " err" : ""); }
 async function load() {
-  const exp = $("expiry").value || store.get("expiry", "");
+  const exp = $("expiry").value || store.get("expiry." + IX, ""), ix = IX;
   try {
-    const r = await fetch("/api/optionlab" + (exp ? "?expiry=" + encodeURIComponent(exp) : ""), {credentials: "same-origin"});
-    if (r.status === 401) { msg("Sign in on the Market Desk first, then come back.", true); return; }
+    const r = await fetch(`/api/lab?index=${ix}` + (exp ? "&expiry=" + encodeURIComponent(exp) : ""), {credentials: "same-origin"});
+    if (r.status === 401) { location.reload(); return; }
     const d = await r.json();
+    if (ix !== IX) return;                                  // switched index while loading
     fillExpiries(d.expiries || [], d.expiry);
     if (d.error) { msg(d.error, true); return; }
     D = d; msg(d.stale || ""); render();
@@ -404,10 +444,11 @@ function expLabel(e) { const d = new Date(e + "T00:00:00"); return d.toLocaleDat
 function render() {
   $("demoChip").hidden = !D.demo; $("at").textContent = D.at || "";
   $("expLabel").textContent = "· expiry " + expLabel(D.expiry) + " · " + (D.hours_left < 30 ? fmt(D.hours_left, 1) + " h left" : fmt(D.t_days, 1) + " days left");
-  $("lotSize").textContent = D.lot;
+  $("lotSize").textContent = D.lot + (D.demo || D.lot_known ? "" : " (not confirmed yet)");
+  $("lK").step = D.step;
   renderLive(); renderPlans(); seedLab(); renderLearn();
   if (!legs.length) preset("Iron condor");
-  renderBuilder();
+  renderBuilder(); relabel();
 }
 
 // ── Live map ──────────────────────────────────────────────────────────────────────────────────
@@ -416,14 +457,14 @@ function renderLive() {
   $("summary").innerHTML = D.summary.map(l => `<li>${esc(l)}</li>`).join("");
   const k = (l, val, sub, c = "") => `<div class="kpi"><div class="l">${l}</div><div class="v ${c}">${val}</div><div class="s">${sub || ""}</div></div>`;
   $("kpis").innerHTML = [
-    k("NIFTY", fmt(D.spot, 1), `ATM ${fmt(v.atm)} · lot ${D.lot}`),
+    k(IXN[IX], fmt(D.spot, 1), `ATM ${fmt(v.atm)} · lot ${D.lot} · ${D.cycle === "MONTH" ? "monthly" : "weekly"} expiry`),
     k("Today's move (1σ)", "±" + fmt(v.day_1sd), `${fmt(v.day_range[0])} – ${fmt(v.day_range[1])} · rest of today`),
     k("Move to expiry (1σ)", "±" + fmt(v.move_1sd), `${fmt(v.range_1sd[0])} – ${fmt(v.range_1sd[1])} · ${v.move_pct}%`),
     k("Intraday walls", `${fmt(s.day_put_wall)} – ${fmt(s.day_call_wall)}`, "Biggest OI within today's move: used by the buy plans"),
     k("ATM straddle", fmt(v.straddle, 1), `Break-evens ${fmt(v.straddle_be[0])} / ${fmt(v.straddle_be[1])}`),
     k("IV vs realised", `${fmt(v.atm_iv, 1)}% / ${v.rv20 == null ? "–" : fmt(v.rv20, 1) + "%"}`, v.edge == null ? "" : `Seller edge ${sgn(v.edge, 1)} vol pts`, v.edge > 1 ? "neg" : v.edge < -1 ? "pos" : ""),
     k("Theta per lot / day", rs(v.theta_lot), v.theta_hour != null ? `About ${rs(v.theta_hour * D.lot)} an hour today` : "ATM straddle, NIFTY unchanged"),
-    k("Weekly sellers' range", `${fmt(s.put_wall)} – ${fmt(s.call_wall)}`, `${fmt(s.call_wall - s.put_wall)} pts wide · ${s.p_inside}% chance NIFTY expires inside`),
+    k("Sellers' range to expiry", `${fmt(s.put_wall)} – ${fmt(s.call_wall)}`, `${fmt(s.call_wall - s.put_wall)} pts wide · ${s.p_inside}% chance it expires inside`),
     k("Max pain", fmt(s.max_pain), `${sgn(s.max_pain - D.spot)} pts from NIFTY`),
     k("PCR (OI)", s.pcr ?? "–", s.pcr_change != null ? `Today's change ${s.pcr_change}` : "", s.pcr > 1.2 ? "pos" : s.pcr < 0.8 ? "neg" : ""),
   ].join("");
@@ -550,21 +591,23 @@ function parseLegs(strs) { return strs.map(s => { const m = s.match(/(BUY|SELL) 
 let BT = null, btPoll = null, btVar = {buys: "base", spreads: "spreads"}, btFilter = "all";
 async function btLoad() {
   try {
-    const r = await fetch("/api/optionlab/backtest", {credentials: "same-origin"}); if (!r.ok) return;
+    const ix = IX, r = await fetch(`/api/backtest?index=${ix}`, {credentials: "same-origin"}); if (!r.ok) return;
     const d = await r.json(), bar = $("btBar");
+    if (ix !== IX) return;
     $("btRun").disabled = d.running;
     bar.style.display = d.running ? "flex" : "none";
     bar.firstElementChild.style.width = (d.total ? d.done / d.total * 100 : 3) + "%";
     $("btStatus").textContent = d.running ? `${d.step || "Working"}… ${d.total ? Math.round(d.done / d.total * 100) + "%" : ""}` : (d.error || "");
     $("btStatus").className = d.error && !d.running ? "neg" : "mut";
-    if (d.report && (!BT || BT.at !== d.report.at)) { BT = d.report; btRender(); }
+    if (d.report && (!BT || BT.at !== d.report.at || BT.index !== d.report.index)) { BT = d.report; btRender(); }
+    if (!d.report) { BT = null; $("btOut").innerHTML = ""; }
     clearTimeout(btPoll); if (d.running) btPoll = setTimeout(btLoad, 1500);
   } catch {}
 }
 async function btRun() {
   $("btRun").disabled = true;
-  const r = await fetch("/api/optionlab/backtest", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({sessions: +$("btN").value || 200})});
+  const r = await fetch("/api/backtest", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({index: IX, sessions: +$("btN").value || 200})});
   if (!r.ok) { const d = await r.json().catch(() => ({})); $("btStatus").textContent = d.error || "Couldn't start"; }
   btLoad();
 }
@@ -598,14 +641,15 @@ function btRender() {
     <div class="panel" style="margin-top:14px"><h2>Sell with the sellers, hedged</h2>
       <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-sv="spreads">Managed (exit past sold strike or at 65%)</button>
         <button class="ghost sm" data-sv="spreads_hold">Held to expiry</button><span class="mut" style="font-size:12px">Showing: ${btVar.spreads === "spreads" ? "managed" : "held to expiry"}</span></div>
-      <p class="sub">A new spread is sold every morning, so several weeks' positions overlap; each row is one spread, per lot.</p>
+      <p class="sub">A new spread is sold every morning, so positions overlap${R.cycle === "MONTH" ? " (up to a month of them on BANK NIFTY)" : ""}; each row is one spread, per lot.
+        Spreads whose protective wing was outside Dhan's ±10 strikes are skipped.</p>
       ${btTable(sp)}<div id="btEqS" style="margin-top:12px"></div></div>
     <div class="panel" style="margin-top:14px"><h2>Trades</h2>
       <div class="row" style="margin-bottom:8px"><label class="field" style="flex:0 1 240px">Setup<select id="btF">
         ${["all", "bounce", "reject", "breakout", "breakdown", "condor", "bullput", "bearcall"].map(k => `<option value="${k}" ${k === btFilter ? "selected" : ""}>${k === "all" ? "All" : esc(SETUP[k])}</option>`).join("")}</select></label>
         <span class="mut" style="font-size:12px">Newest first, up to 300. Spreads shown as managed.</span></div>
       <div class="tbl" style="max-height:520px"><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Setup</th><th style="text-align:left">Trade</th><th>In</th><th>Out</th>
-        <th>NIFTY in → out</th><th>Price in → out</th><th style="text-align:left">Exit</th><th>Net / lot</th><th>R</th></tr>
+        <th>${IXN[R.index || IX]} in → out</th><th>Price in → out</th><th style="text-align:left">Exit</th><th>Net / lot</th><th>R</th></tr>
       ${list.map(t => `<tr><td style="text-align:left">${t.date}</td><td style="text-align:left">${esc(SETUP[t.setup])}</td><td style="text-align:left">${esc(t.leg || t.legs)}</td>
         <td>${t.in || "09:30"}</td><td>${t.out}</td><td>${fmt(t.nifty_in)} → ${fmt(t.nifty_out)}</td>
         <td>${t.leg ? `${fmt(t.px_in, 1)} → ${fmt(t.px_out, 1)}` : `credit ${fmt(t.credit, 1)} → ${fmt(t.exit_value, 1)}`}</td>
@@ -616,7 +660,7 @@ function btRender() {
       <li>"Held to expiry" is the pure seller-edge test; "managed" is what you'd actually trade. If held wins but managed loses, the exits are too tight.</li>
       <li>Walls come only from the 21 strikes around ATM that Dhan keeps (about ±500 points), the live page sees the full chain.
         Lot size is today's for every date. Past results don't promise future ones.</li></ol></div>`;
-  btCurve($("btEqB"), buys); btCurve($("btEqS"), sp);
+  btCurve($("btEqB"), buys); btCurve($("btEqS"), sp); relabel();
   document.querySelectorAll("[data-bv]").forEach(b => b.onclick = () => { btVar.buys = b.dataset.bv; btRender(); });
   document.querySelectorAll("[data-sv]").forEach(b => b.onclick = () => { btVar.spreads = b.dataset.sv; btRender(); });
   $("btF").onchange = () => { btFilter = $("btF").value; btRender(); };
@@ -641,11 +685,11 @@ function labRender() {
     + st("P(ITM at expiry)", fmt(g.itm * 100, 1) + "%") + st("P(touch before)", fmt(touch * 100, 1) + "%") + st("1σ move", "±" + fmt(sd, 0)) + st("Seller keeps all", fmt((1 - g.itm) * 100, 1) + "%");
   $("labEq").innerHTML = `t = ${fmt(d, 2)} / 365 = ${t.toFixed(5)} yr,  σ√t = ${(iv / 100 * Math.sqrt(t)).toFixed(5)}<br>d1 = ${g.d1 != null ? g.d1.toFixed(4) : "–"},  d2 = ${g.d2 != null ? g.d2.toFixed(4) : "–"},  N(d1) = ${g.d1 != null ? N(g.d1).toFixed(4) : "–"},  N(d2) = ${g.d2 != null ? N(g.d2).toFixed(4) : "–"}`;
   // decay chart: ATM and two OTM strikes, days left from 7 to 0.02
-  const step = 50, otm = kind === "CE" ? 1 : -1, strikes = [K, K + otm * step * 2, K + otm * step * 4], cols = ["#c9a45c", "#6b9bd1", "#a88bd6"];
+  const step = stepOf(), otm = kind === "CE" ? 1 : -1, strikes = [K, K + otm * step * 2, K + otm * step * 4], cols = ["#c9a45c", "#6b9bd1", "#a88bd6"];
   const days = []; for (let x = Math.max(7, d); x >= 0.02; x -= Math.max(7, d) / 120) days.push(x);
   lineChart($("decayChart"), strikes.map((k, i) => ({name: `${k} ${kind}`, color: cols[i], pts: days.map(x => [x, bs(S, k, x / YEAR, iv, kind).p])})),
     {xRev: true, xlabel: "days to expiry →  0", vline: d, yfmt: y => fmt(y, 0), xfmt: x => fmt(x, 1), label: "Premium decay"});
-  const sp = []; for (let x = K - 400; x <= K + 400; x += 8) sp.push(x);
+  const span = 8 * stepOf(), sp = []; for (let x = K - span; x <= K + span; x += span / 100) sp.push(x);
   lineChart($("deltaChart"), [[5, "#6b9bd1"], [2, "#a88bd6"], [0.5, "#c9a45c"], [1 / 24 * 1.5, "#d9534f"]].map(([dd, c]) => ({name: dd < 0.1 ? "90 min left" : dd + " days left", color: c, pts: sp.map(x => [x, bs(x, K, dd / YEAR, iv, kind).delta])})),
     {xlabel: "NIFTY", vline: S, yfmt: y => fmt(y, 2), label: "Delta vs NIFTY"});
   whatIf();
@@ -664,9 +708,9 @@ let legs = [];
 function chainPx(k, kind) { if (!D) return null; const r = D.strikes.find(r => r.k === k); return r ? r[kind.toLowerCase()].ltp : null; }
 function ivAt(k, kind) { if (!D) return 12; const r = D.strikes.find(r => r.k === k); return (r && r[kind.toLowerCase()].iv) || D.vol.atm_iv; }
 function tYears() { return D ? D.t_days / YEAR : 3 / YEAR; }
-function legPx(L) { return L.px != null && L.px !== "" ? +L.px : (chainPx(L.k, L.kind) ?? bs(D ? D.spot : 26000, L.k, tYears(), ivAt(L.k, L.kind), L.kind).p); }
+function legPx(L) { return L.px != null && L.px !== "" ? +L.px : (chainPx(L.k, L.kind) ?? bs(D ? D.spot : 0, L.k, tYears(), ivAt(L.k, L.kind), L.kind).p); }
 function preset(name) {
-  if (!D) return; const s = D.sellers, a = D.vol.atm, w = Math.max(100, Math.round(D.vol.move_1sd / 2 / 50) * 50);
+  if (!D) return; const s = D.sellers, a = D.vol.atm, st = D.step, w = Math.max(2 * st, Math.round(D.vol.move_1sd / 2 / st) * st);
   const cw = s.call_wall > D.spot ? s.call_wall : a + 2 * w, pw = s.put_wall < D.spot ? s.put_wall : a - 2 * w;
   const P = {"Iron condor": [[-1, cw, "CE"], [1, cw + w, "CE"], [-1, pw, "PE"], [1, pw - w, "PE"]], "Short straddle": [[-1, a, "CE"], [-1, a, "PE"]],
     "Short strangle": [[-1, cw, "CE"], [-1, pw, "PE"]], "Iron fly": [[-1, a, "CE"], [-1, a, "PE"], [1, a + w, "CE"], [1, a - w, "PE"]],
@@ -744,14 +788,37 @@ function renderLearn() {
 // ── Wiring ────────────────────────────────────────────────────────────────────────────────────
 function go(p) { document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
 $("tabs").addEventListener("click", e => { const b = e.target.closest(".tab"); if (b) go(b.dataset.p); });
-$("expiry").onchange = () => { store.set("expiry", $("expiry").value); seeded = false; legs = []; load(); };
+$("expiry").onchange = () => { store.set("expiry." + IX, $("expiry").value); seeded = false; legs = []; load(); };
+$("ixSwitch").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || b.dataset.ix === IX) return;
+  IX = b.dataset.ix; store.set("index", IX); D = null; BT = null; seeded = false; legs = []; chainTable.done = false;
+  $("expiry").innerHTML = ""; $("btOut").innerHTML = ""; $("summary").innerHTML = '<li class="mut">Loading…</li>';
+  ["kpis", "oiChart", "painChart", "flowSplit", "flowTbl", "chainTbl", "buyPlans", "spreadPlans", "gexBox"].forEach(id => $(id).innerHTML = "");
+  relabel(); load(); btLoad();
+});
+async function status() {
+  try { const r = await fetch("/api/status", {credentials: "same-origin"}); if (!r.ok) return; const d = await r.json();
+    $("keySrc").textContent = d.demo ? (d.keys_from ? "Showing demo data (forced on the server)." : "No Dhan keys yet: showing demo data. Paste keys below, or install Meridian on this server and its keys are used.")
+      : `Using Dhan keys from ${d.keys_from} (client ${d.client_id}).`; } catch {}
+}
+$("setBtn").onclick = () => { status(); $("keyErr").textContent = ""; $("setDlg").showModal(); };
+$("setClose").onclick = () => $("setDlg").close();
+$("keySave").onclick = async () => {
+  const r = await fetch("/api/keys", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({client_id: $("kCid").value.trim(), access_token: $("kTok").value.trim()})});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { $("keyErr").textContent = d.error || "Couldn't save"; return; }
+  $("kTok").value = ""; status(); load();
+};
+$("logout").onclick = async () => { await fetch("/api/logout", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: "{}"}); location.reload(); };
+relabel();
 $("refresh").onclick = load;
 $("btRun").onclick = btRun;
 btLoad();
 ["lS", "lK", "lT", "lV", "lC"].forEach(id => $(id).addEventListener("input", labRender));
 ["wS", "wH", "wV", "wL"].forEach(id => $(id).addEventListener("input", whatIf));
 ["cap", "riskPct"].forEach(id => { $(id).value = store.get(id, $(id).value); $(id).addEventListener("input", () => { store.set(id, $(id).value); if (D) renderPlans(); }); });
-$("addLeg").onclick = () => { const k = D ? D.vol.atm : 26000; legs.push({side: -1, k, kind: "CE", lots: 1, px: chainPx(k, "CE")}); renderBuilder(); };
+$("addLeg").onclick = () => { if (!D) return; const k = D.vol.atm; legs.push({side: -1, k, kind: "CE", lots: 1, px: chainPx(k, "CE")}); renderBuilder(); };
 go(store.get("tab", "live"));
 load();
 timer = setInterval(() => { if (!document.hidden) load(); }, 60000);

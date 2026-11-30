@@ -48,8 +48,6 @@ import gex
 import intraday
 import journal
 import market
-import optionbacktest
-import optionlab
 import options
 import orb
 import picks
@@ -215,7 +213,6 @@ def fno_stocks():
     underlyings, equity, futures, names = set(), {}, {}, {}
     opts, lots, comm = {}, {}, {}
     exp_n = exp_s = None                               # nearest NIFTY / SENSEX option expiry
-    nifty_exps = set()
     today = datetime.now(IST).strftime("%Y-%m-%d")
     for row in rows:
         exch, inst = row.get("SEM_EXM_EXCH_ID"), row.get("SEM_INSTRUMENT_NAME")
@@ -290,8 +287,6 @@ def fno_stocks():
             expiry = (row.get("SEM_EXPIRY_DATE") or "")[:10]
             if expiry >= today and (exp_n is None or expiry < exp_n):
                 exp_n = expiry
-            if expiry >= today:
-                nifty_exps.add(expiry)                 # every NIFTY expiry, for the Options Lab
             try:
                 lots["NIFTY"] = int(float(row.get("SEM_LOT_UNITS") or 0)) or lots.get("NIFTY")
             except ValueError:
@@ -299,8 +294,6 @@ def fno_stocks():
     f.close()
     if exp_n:                                          # (re-worked out each time: yesterday's expiry is gone)
         EXPIRY["nifty"] = exp_n
-    if nifty_exps:
-        NIFTY_EXPIRIES[:] = sorted(nifty_exps)
     if exp_s:
         EXPIRY["sensex"] = exp_s
     stocks = {s: equity[s] for s in sorted(underlyings) if s in equity}
@@ -329,7 +322,6 @@ INDEXES = {"NIFTY": "13", "BANKNIFTY": "25", "INDIAVIX": "21", "SENSEX": "51"}
 BSE_IDS = {}                                           # BSE equity ids of the CAS feed stocks (for SENSEX)
 CAS_STOCKS = ("RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS", "BHARTIARTL", "LT", "ITC", "SBIN", "AXISBANK")
 EXPIRY = {}                                            # "nifty" -> nearest NIFTY option expiry, YYYY-MM-DD
-NIFTY_EXPIRIES = []                                    # all NIFTY option expiries ahead, YYYY-MM-DD
 OPTIONS = {}                                           # symbol -> {expiry: {(strike, "CE"/"PE"): security id}}
 LOTS = {}                                              # symbol -> F&O lot size
 NAMES = {}                                             # symbol -> company name (for its news)
@@ -941,118 +933,6 @@ def nifty_gex(demo, spot):
     GEX_CACHE["nifty"] = (time.time(), g)
     HEALTH["sources"]["gex"] = bool(g)
     return g
-
-
-LAB_CACHE = {}
-LAB_LOCK = threading.Lock()
-
-
-def lab_closes(demo, spot):
-    """NIFTY daily closes for realised volatility (fetched once a day)."""
-    if demo:
-        return optionlab.demo_closes(spot)
-    today = datetime.now(IST).date()
-    hit = DAILY.get("IDXN")
-    if not hit or hit[0] != today:
-        try:
-            DAILY["IDXN"] = (today, dhan_daily(INDEXES["NIFTY"], "IDX_I", "INDEX"))
-        except DhanError as e:
-            warn("NIFTY daily (Options Lab)", e)
-            return []
-    return [d["c"] for d in DAILY["IDXN"][1]]
-
-
-def option_lab(expiry=None):
-    """NIFTY Options Lab for one weekly expiry: seller walls, money flow, volatility edge, plans.
-    Refreshed at most once a minute per expiry (Dhan allows one option chain request every 3 seconds)."""
-    demo = DEMO
-    now = datetime.now(IST)
-    if demo:
-        exps = [(optionlab.next_weekly_expiry(now.date() + timedelta(days=7 * i))).isoformat() for i in range(3)]
-        if exps[0] == now.date().isoformat() and now.hour * 60 + now.minute > 930:
-            exps = exps[1:] + [optionlab.next_weekly_expiry(now.date() + timedelta(days=21)).isoformat()]
-    else:
-        exps = [e for e in NIFTY_EXPIRIES if e >= now.date().isoformat()][:6] or \
-            ([EXPIRY["nifty"]] if EXPIRY.get("nifty") else [])
-    if not exps:
-        return {"error": "NIFTY expiries aren't loaded yet. They appear after the first scan.", "expiries": []}
-    expiry = expiry if expiry in exps else exps[0]
-    with LAB_LOCK:
-        hit = LAB_CACHE.get(expiry)
-        if hit and time.time() - hit[0] < 60:
-            return hit[1]
-        try:
-            if demo:
-                c = demo_candles("NIFTY")              # demo candles are on a made-up scale
-                spot = round(26000 * c[-1]["c"] / c[0]["o"], 2)
-                chain = optionlab.demo_chain(spot, expiry, now)
-            else:
-                chain = option_chain(INDEXES["NIFTY"], expiry, ("IDX_I",))
-                spot = float((chain or {}).get("last_price") or 0)
-            if not chain:
-                raise ValueError("Dhan sent no option chain for this expiry.")
-            days = max(optionlab.years_to_expiry(expiry, now) * 365, 0.05)
-            gx = gex.analyse(chain, spot, days=days)
-            if gx:
-                gx = {k: gx[k] for k in ("net_gex", "flip", "regime", "note", "call_wall", "put_wall")}
-            lot = LOTS.get("NIFTY") or 75
-            out = optionlab.analyse(chain, spot, expiry, now, lot=lot, closes=lab_closes(demo, spot), gex_view=gx)
-            if not out:
-                raise ValueError("The option chain was empty.")
-            out.update(expiries=exps, demo=demo, at=now.strftime("%d %b %H:%M:%S"))
-        except Exception as e:                         # show the last good result if there is one
-            warn("Options Lab", e)
-            if hit:
-                return dict(hit[1], stale=f"Couldn't refresh: {e}")
-            return {"error": f"Couldn't load the option chain: {e}", "expiries": exps}
-        LAB_CACHE[expiry] = (time.time(), out)
-        return out
-
-
-OBT = {"running": False, "step": "", "done": 0, "total": 0, "error": None, "report": None}
-OBT_FILE = SETTINGS_DIR / "optionlab-backtest.json"
-
-
-def option_backtest_job(sessions):
-    """Options Lab backtest: fetch Dhan's expired-options candles (cached), then replay the setups."""
-    def prog(i, n, step):
-        OBT.update(done=i, total=n, step=step)
-    try:
-        lot = LOTS.get("NIFTY") or 75
-        if DEMO:
-            OBT.update(step="Making demo history")
-            days = optionbacktest.demo_days(sessions)
-        else:
-            def post(body):
-                time.sleep(0.25)                               # Dhan data APIs: a few requests a second
-                return dhan_post("/charts/rollingoption", body)
-            rows = optionbacktest.fetch(post, INDEXES["NIFTY"], sessions, datetime.now(IST).date(),
-                                        SETTINGS_DIR / "optionlab-history", prog)
-            days = optionbacktest.assemble(rows)
-            if not days:
-                raise ValueError("Dhan returned no expired-options candles for these dates.")
-        rep = optionbacktest.run(days, lot, sessions, prog)
-        rep.update(demo=DEMO, at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
-        OBT["report"] = rep
-        try:
-            OBT_FILE.write_text(json.dumps(rep))
-        except OSError as e:
-            warn("Options Lab backtest save", e)
-    except optionbacktest.FormatError as e:
-        OBT["error"] = f"Dhan's expired-options reply wasn't in the expected shape ({e}). Nothing was tested."
-    except Exception as e:
-        OBT["error"] = f"Backtest stopped: {e}"
-    finally:
-        OBT.update(running=False, step="")
-
-
-def option_backtest_state():
-    if OBT["report"] is None and OBT_FILE.exists():
-        try:
-            OBT["report"] = json.loads(OBT_FILE.read_text())
-        except (OSError, ValueError):
-            pass
-    return {k: OBT[k] for k in ("running", "step", "done", "total", "error", "report")}
 
 
 def option_plan(sym, sid, side, plan, spot, demo):
@@ -3151,12 +3031,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, page, "text/html; charset=utf-8")
         if url.path in ("/", "/index.html"):
             self.send(200, (HERE / "static" / "index.html").read_bytes(), "text/html; charset=utf-8")
-        elif url.path in ("/options", "/options.html"):
-            self.send(200, (HERE / "static" / "options.html").read_bytes(), "text/html; charset=utf-8")
-        elif url.path == "/api/optionlab/backtest":
-            self.send(200, option_backtest_state())
-        elif url.path == "/api/optionlab":
-            self.send(200, option_lab((q.get("expiry") or [None])[0]))
         elif url.path == "/api/state":
             with LOCK:
                 self.send(200, dict(STATE, local=self.is_local(), admin=self.can_admin(), cloud=CLOUD,
@@ -3255,13 +3129,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.exited_hook(body)
         if not self.signed_in():
             return self.send(401, {"error": "Sign in first."})
-        if path == "/api/optionlab/backtest":
-            if OBT["running"]:
-                return self.send(409, {"error": "A backtest is already running."})
-            sessions = max(20, min(int(body.get("sessions") or 200), 400))
-            OBT.update(running=True, error=None, done=0, total=0, step="Starting")
-            threading.Thread(target=option_backtest_job, args=(sessions,), daemon=True).start()
-            return self.send(200, {"ok": True})
         if path == "/api/scan":
             WAKE.set()
             return self.send(200, {"ok": True})

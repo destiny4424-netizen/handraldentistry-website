@@ -1,0 +1,533 @@
+"""Index Options Lab: NIFTY (weekly) and BANK NIFTY (monthly) options, as an app of its own.
+
+    python3 server.py                 http://localhost:3070 (demo data until it has Dhan keys)
+    python3 server.py --demo          always demo data
+
+It shows where option sellers sit (walls, max pain, OI change, money flow), the price of volatility
+(IV vs realised), Black-Scholes maths, intraday small-stop plans and hedged sells, and backtests those plans
+on Dhan's expired-options candles. Maths: optionlab.py; backtest: optionbacktest.py; page: static/index.html.
+
+Dhan keys. In order:
+  1. keys saved in this app (Settings in the page; stored in OPT_DATA_DIR/settings.json), else
+  2. Meridian's saved keys (OPT_SHARED_SETTINGS, default /var/lib/orderblock-scanner/settings.json or
+     ~/.orderblock-scanner/settings.json), read-only and re-read when the file changes, so the token Meridian
+     renews every day carries over by itself. No keys: demo data.
+
+Environment:
+  OPT_HOST / OPT_PORT       where to listen (127.0.0.1:3070)
+  OPT_DATA_DIR              settings, saved backtests, downloaded history (~/.index-options)
+  OPT_CLOUD=1               behind Caddy on the droplet: every visitor signs in with OPT_PASSWORD
+  OPT_PASSWORD              the sign-in password (with OPT_CLOUD=1)
+  OPT_DEMO=1                demo data even with keys
+Only Python's standard library is used.
+"""
+import hashlib
+import hmac
+import json
+import math
+import os
+import secrets
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import gex
+import optionbacktest
+import optionlab
+
+HERE = Path(__file__).resolve().parent
+IST = timezone(timedelta(hours=5, minutes=30))
+API = "https://api.dhan.co/v2"
+SCRIP_MASTER = "https://images.dhan.co/api-data/api-scrip-master.csv"
+
+HOST = os.environ.get("OPT_HOST", "127.0.0.1")
+PORT = int(os.environ.get("OPT_PORT", "3070"))
+DATA = Path(os.environ.get("OPT_DATA_DIR") or Path.home() / ".index-options")
+CLOUD = os.environ.get("OPT_CLOUD") == "1"
+PASSWORD = os.environ.get("OPT_PASSWORD", "")
+FORCE_DEMO = os.environ.get("OPT_DEMO", "").lower() in ("1", "true", "yes") or "--demo" in sys.argv
+SHARED = [Path(p) for p in (os.environ.get("OPT_SHARED_SETTINGS") or "").split(os.pathsep) if p] or \
+    [Path("/var/lib/orderblock-scanner/settings.json"), Path.home() / ".orderblock-scanner" / "settings.json"]
+
+# The two indices. cycle: Dhan's expiryFlag for expired options (NIFTY weekly, BANK NIFTY monthly since Nov 2024).
+INDICES = {
+    "NIFTY": {"sid": "13", "step": 50, "cycle": "WEEK", "lot": 75, "demo_spot": 26150.0, "demo_iv": (10, 15)},
+    "BANKNIFTY": {"sid": "25", "step": 100, "cycle": "MONTH", "lot": 35, "demo_spot": 59000.0, "demo_iv": (12, 17)},
+}
+
+
+# ── Settings and Dhan keys ────────────────────────────────────────────────────────────────────
+DATA.mkdir(parents=True, exist_ok=True)
+SETTINGS_FILE = DATA / "settings.json"
+SET_LOCK = threading.Lock()
+
+
+def load_settings():
+    try:
+        return json.loads(SETTINGS_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(**changes):
+    with SET_LOCK:
+        s = load_settings()
+        s.update(changes)
+        s = {k: v for k, v in s.items() if v is not None}
+        tmp = SETTINGS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(s, indent=1))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, SETTINGS_FILE)
+        return s
+
+
+SETTINGS = load_settings()
+if not SETTINGS.get("session_key"):
+    SETTINGS = save_settings(session_key=secrets.token_hex(32))
+
+_shared = {"path": None, "mtime": None, "keys": (None, None)}
+
+
+def keys():
+    """(client id, access token, where from). Own keys first, then Meridian's."""
+    own = load_settings()
+    if own.get("client_id") and own.get("access_token"):
+        return own["client_id"], own["access_token"], "this app"
+    for p in SHARED:
+        try:
+            m = p.stat().st_mtime
+        except OSError:
+            continue
+        if _shared["path"] != p or _shared["mtime"] != m:
+            try:
+                d = json.loads(p.read_text())
+                _shared.update(path=p, mtime=m, keys=(d.get("client_id"), d.get("access_token")))
+            except (OSError, ValueError):
+                continue
+        cid, tok = _shared["keys"]
+        if cid and tok:
+            return str(cid), tok, "Meridian"
+    return None, None, None
+
+
+def demo():
+    return FORCE_DEMO or not keys()[1]
+
+
+# ── Dhan ──────────────────────────────────────────────────────────────────────────────────────
+class DhanError(Exception):
+    def __init__(self, message, fatal=True):
+        super().__init__(message)
+        self.fatal = fatal
+
+
+def dhan_post(path, body, retries=3):
+    cid, tok, _ = keys()
+    if not tok:
+        raise DhanError("No Dhan keys.")
+    req = urllib.request.Request(API + path, data=json.dumps(body).encode(), method="POST",
+                                 headers={"access-token": tok, "client-id": str(cid),
+                                          "Content-Type": "application/json", "Accept": "application/json"})
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            text = e.read().decode(errors="replace")
+            if e.code == 429 or "DH-904" in text:
+                time.sleep(2 * (attempt + 1))
+                continue
+            if e.code in (401, 403) or "DH-901" in text:
+                raise DhanError("Dhan rejected the access token (it may have expired). Meridian renews its token "
+                                "daily; or paste a new one in Settings.") from None
+            if "DH-902" in text:
+                raise DhanError("This Dhan account has no Data API subscription.") from None
+            raise DhanError(f"Dhan error {e.code}: {text[:200]}", fatal=False) from None
+        except (urllib.error.URLError, TimeoutError) as e:
+            if attempt == retries - 1:
+                raise DhanError(f"Can't reach Dhan: {getattr(e, 'reason', e)}") from None
+            time.sleep(2)
+    raise DhanError("Dhan kept rate-limiting the requests", fatal=False)
+
+
+_chain_lock, _last_chain = threading.Lock(), [0.0]
+
+
+def chain_call(path, body):
+    """Option chain endpoints allow one request every 3 seconds, across both indices."""
+    with _chain_lock:
+        wait = 3.1 - (time.time() - _last_chain[0])
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            return dhan_post(path, body, retries=2)
+        finally:
+            _last_chain[0] = time.time()
+
+
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+def cached(key, ttl, fn):
+    with _cache_lock:
+        hit = _cache.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    val = fn()
+    with _cache_lock:
+        _cache[key] = (time.time(), val)
+    return val
+
+
+def expiries(name):
+    """Expiries still to come for the index (live from Dhan; worked out by the calendar in demo)."""
+    spec, now = INDICES[name], datetime.now(IST)
+    today = now.date()
+    if demo():
+        out, d = [], today
+        while len(out) < (4 if spec["cycle"] == "WEEK" else 3):
+            e = optionlab.calendar_expiry(d, spec["cycle"])
+            if not (e == today and now.hour * 60 + now.minute > 930):
+                out.append(e.isoformat())
+            d = e + timedelta(days=1)
+        return out
+
+    def fetch():
+        d = chain_call("/optionchain/expirylist", {"UnderlyingScrip": int(spec["sid"]), "UnderlyingSeg": "IDX_I"})
+        return [str(x)[:10] for x in ((d or {}).get("data") or [])]
+    exps = cached(("exp", name, today), 1800, fetch)
+    over = now.hour * 60 + now.minute > 930
+    return [e for e in exps if e > today.isoformat() or (e == today.isoformat() and not over)][:6]
+
+
+LOTS = {}
+
+
+def lot(name):
+    return LOTS.get(name) or INDICES[name]["lot"]
+
+
+def load_lots():
+    """Lot sizes of the nearest NIFTY / BANK NIFTY options, from Dhan's instrument list (once a day)."""
+    import csv
+    import io
+    cache = DATA / "scrip-master.csv"
+    if not cache.exists() or time.time() - cache.stat().st_mtime > 20 * 3600:
+        with urllib.request.urlopen(SCRIP_MASTER, timeout=90) as r:
+            tmp = cache.with_suffix(".tmp")
+            tmp.write_bytes(r.read())
+            os.replace(tmp, cache)
+    today, best = date.today().isoformat(), {}
+    with open(cache, newline="", encoding="utf-8", errors="replace") as f:
+        for row in csv.DictReader(f):
+            if row.get("SEM_INSTRUMENT_NAME") != "OPTIDX" or row.get("SEM_EXM_EXCH_ID") != "NSE":
+                continue
+            name = (row.get("SEM_TRADING_SYMBOL") or "").split("-")[0]
+            exp = (row.get("SEM_EXPIRY_DATE") or "")[:10]
+            if name in INDICES and exp >= today and (name not in best or exp < best[name][0]):
+                try:
+                    best[name] = (exp, int(float(row.get("SEM_LOT_UNITS") or 0)))
+                except ValueError:
+                    pass
+    LOTS.update({n: l for n, (_, l) in best.items() if l})
+
+
+def lots_loop():
+    while True:
+        try:
+            load_lots()
+        except Exception as e:                                # noqa: BLE001 - the defaults stay
+            print("Lot sizes:", e, flush=True)
+        time.sleep(6 * 3600)
+
+
+def daily_closes(name):
+    spec = INDICES[name]
+    if demo():
+        return optionlab.demo_closes(spec["demo_spot"], vol=sum(spec["demo_iv"]) / 2 - 2)
+
+    def fetch():
+        now = datetime.now(IST)
+        d = dhan_post("/charts/historical", {"securityId": spec["sid"], "exchangeSegment": "IDX_I", "instrument": "INDEX",
+                                            "expiryCode": 0, "oi": False,
+                                            "fromDate": (now - timedelta(days=60)).strftime("%Y-%m-%d"),
+                                            "toDate": (now + timedelta(days=1)).strftime("%Y-%m-%d")})
+        return [float(c) for c in (d or {}).get("close") or [] if c]
+    try:
+        return cached(("closes", name, date.today()), 6 * 3600, fetch)
+    except DhanError:
+        return []
+
+
+# ── The lab ───────────────────────────────────────────────────────────────────────────────────
+_lab_lock = threading.Lock()
+
+
+def lab(name, expiry=None):
+    spec = INDICES[name]
+    try:
+        exps = expiries(name)
+    except DhanError as e:
+        return {"error": str(e), "expiries": [], "index": name}
+    if not exps:
+        return {"error": "No expiries found for this index.", "expiries": [], "index": name}
+    expiry = expiry if expiry in exps else exps[0]
+    now = datetime.now(IST)
+    key = ("lab", name, expiry)
+    with _lab_lock:
+        hit = _cache.get(key)
+        if hit and time.time() - hit[0] < 60:
+            return hit[1]
+        try:
+            if demo():
+                wobble = 1 + 0.002 * math.sin(time.time() / 900)
+                spot = round(spec["demo_spot"] * wobble, 2)
+                chain = optionlab.demo_chain(spot, expiry, now, step=spec["step"], lot=lot(name))
+            else:
+                d = chain_call("/optionchain", {"UnderlyingScrip": int(spec["sid"]), "UnderlyingSeg": "IDX_I", "Expiry": expiry})
+                chain = (d or {}).get("data") or None
+                if not chain or not chain.get("oc"):
+                    raise ValueError("Dhan sent no option chain for this expiry.")
+                spot = float(chain.get("last_price") or 0)
+            days = max(optionlab.years_to_expiry(expiry, now) * 365, 0.05)
+            g = gex.analyse(chain, spot, days=days)
+            g = {k: g[k] for k in ("net_gex", "flip", "regime", "note", "call_wall", "put_wall")} if g else None
+            out = optionlab.analyse(chain, spot, expiry, now, lot=lot(name), closes=daily_closes(name), gex_view=g,
+                                    name=name, step=spec["step"])
+            if not out:
+                raise ValueError("The option chain was empty.")
+            out.update(expiries=exps, demo=demo(), index=name, cycle=spec["cycle"], at=now.strftime("%d %b %H:%M:%S"),
+                       lot_known=name in LOTS)
+        except Exception as e:                                # noqa: BLE001 - show the last good result
+            print(f"Lab {name} {expiry}:", e, flush=True)
+            if hit:
+                return dict(hit[1], stale=f"Couldn't refresh: {e}")
+            return {"error": f"Couldn't load the option chain: {e}", "expiries": exps, "index": name}
+        _cache[key] = (time.time(), out)
+        return out
+
+
+# ── Backtests (one at a time) ─────────────────────────────────────────────────────────────────
+BT = {n: {"running": False, "step": "", "done": 0, "total": 0, "error": None, "report": None, "failed": 0}
+      for n in INDICES}
+_bt_lock = threading.Lock()
+
+
+def bt_file(name):
+    return DATA / f"backtest-{name}.json"
+
+
+def backtest_job(name, sessions):
+    st, spec = BT[name], INDICES[name]
+
+    def prog(i, n, step):
+        st.update(done=i, total=n, step=step)
+    try:
+        if demo():
+            st.update(step="Making demo history")
+            days = optionbacktest.demo_days(sessions, spot=spec["demo_spot"], step=spec["step"], cycle=spec["cycle"],
+                                            iv_range=spec["demo_iv"])
+            failed = []
+        else:
+            failed = []
+
+            def post(body):
+                time.sleep(0.25)                              # Dhan data APIs: a few requests a second
+                return dhan_post("/charts/rollingoption", body)
+            rows = optionbacktest.fetch(post, spec["sid"], sessions, datetime.now(IST).date(), DATA / "history" / name,
+                                        prog, cycle=spec["cycle"], failed=failed)
+            days = optionbacktest.assemble(rows)
+            if not days:
+                raise ValueError("Dhan returned no expired-options candles for these dates"
+                                 + (f" ({len(failed)} requests refused, e.g. {failed[0]})" if failed else "") + ".")
+        rep = optionbacktest.run(days, lot(name), sessions, prog, step=spec["step"], cycle=spec["cycle"])
+        rep.update(demo=demo(), index=name, cycle=spec["cycle"], at=datetime.now(IST).strftime("%d %b %Y %H:%M"),
+                   failed=len(failed), failed_examples=failed[:5])
+        st["report"] = rep
+        try:
+            bt_file(name).write_text(json.dumps(rep))
+        except OSError as e:
+            print("Backtest save:", e, flush=True)
+    except optionbacktest.FormatError as e:
+        st["error"] = f"Dhan's expired-options reply wasn't in the expected shape ({e}). Nothing was tested."
+    except Exception as e:                                    # noqa: BLE001
+        st["error"] = f"Backtest stopped: {e}"
+    finally:
+        st.update(running=False, step="")
+
+
+def backtest_state(name):
+    st = BT[name]
+    if st["report"] is None and bt_file(name).exists():
+        try:
+            st["report"] = json.loads(bt_file(name).read_text())
+        except (OSError, ValueError):
+            pass
+    return {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
+
+
+# ── Web ───────────────────────────────────────────────────────────────────────────────────────
+def session_token():
+    if not CLOUD:
+        return None
+    if not PASSWORD:
+        return None
+    return hmac.new(bytes.fromhex(SETTINGS["session_key"]), b"opt:" + hashlib.sha256(PASSWORD.encode()).digest(),
+                    "sha256").hexdigest()
+
+
+FAILED = {}
+LOGIN_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Index Options Lab</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d1015;color:#e7e2d6;
+font:16px system-ui,-apple-system,Segoe UI,sans-serif}.box{background:#13171e;border:1px solid #252b35;border-radius:18px;padding:28px;
+width:min(360px,calc(100vw - 32px));text-align:center}h1{margin:0 0 4px;font-size:22px}p{color:#8d8a83;font-size:14px}
+input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #2c3340;background:#1a1f27;color:#e7e2d6;font-size:17px}
+button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:10px;font-weight:700;font-size:15px;color:#1b1408;
+background:linear-gradient(135deg,#d9b977,#b8924f)}.err{color:#f0b4b2;min-height:20px;margin-top:10px;font-size:14px}</style></head>
+<body><form class="box" id="f"><h1>Index Options Lab</h1><p>NIFTY &middot; BANK NIFTY. Enter the password.</p>
+<input id="pw" type="password" autocomplete="current-password" autocapitalize="off" autofocus><button>Open</button>
+<div class="err" id="e"></div></form><script>f.onsubmit=async ev=>{ev.preventDefault();const r=await fetch('/api/login',{method:'POST',
+headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw.value})});if(r.ok)location.reload();
+else{const d=await r.json();e.textContent=d.error;pw.value=''}}</script></body></html>""".encode()
+NO_PASSWORD_PAGE = b"<!doctype html><meta charset=utf-8><title>Index Options Lab</title><p style='font-family:system-ui;padding:24px'>" \
+    b"This server has no password set (OPT_PASSWORD), so it stays locked. Run deploy/web.sh on the droplet.</p>"
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "IndexOptionsLab"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def send(self, code, body, ctype="application/json", headers=()):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def signed_in(self):
+        if not CLOUD:
+            return self.client_address[0] in ("127.0.0.1", "::1")
+        tok = session_token()
+        c = SimpleCookie(self.headers.get("Cookie", "")).get("olab")
+        return bool(tok and c) and hmac.compare_digest(c.value, tok)
+
+    def client_ip(self):
+        return (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
+
+    def json_body(self):
+        if not self.headers.get("Content-Type", "").startswith("application/json"):
+            raise ValueError("JSON only")                     # other sites can't post JSON without asking first
+        body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 10000)) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError("bad body")
+        return body
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        q = parse_qs(url.query)
+        if url.path == "/healthz":
+            return self.send(200, b"ok", "text/plain")
+        if not self.signed_in():
+            if url.path.startswith("/api/"):
+                return self.send(401, {"error": "Sign in first."})
+            return self.send(200, LOGIN_PAGE if PASSWORD or not CLOUD else NO_PASSWORD_PAGE, "text/html; charset=utf-8")
+        name = (q.get("index") or ["NIFTY"])[0].upper()
+        if name not in INDICES:
+            name = "NIFTY"
+        if url.path in ("/", "/index.html"):
+            self.send(200, (HERE / "static" / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif url.path == "/api/lab":
+            self.send(200, lab(name, (q.get("expiry") or [None])[0]))
+        elif url.path == "/api/backtest":
+            self.send(200, backtest_state(name))
+        elif url.path == "/api/status":
+            cid, _, src = keys()
+            self.send(200, {"demo": demo(), "keys_from": src, "client_id": (cid[:2] + "…" + cid[-2:]) if cid else None,
+                            "indices": {n: {"cycle": s["cycle"], "step": s["step"], "lot": lot(n), "lot_known": n in LOTS}
+                                        for n, s in INDICES.items()}, "cloud": CLOUD})
+        else:
+            self.send(404, {"error": "not found"})
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        try:
+            body = self.json_body()
+        except ValueError:
+            return self.send(400, {"error": "Bad request"})
+        if path == "/api/login":
+            return self.login(body)
+        if not self.signed_in():
+            return self.send(401, {"error": "Sign in first."})
+        if path == "/api/logout":
+            return self.send(200, {"ok": True}, headers=[("Set-Cookie", "olab=; Path=/; Max-Age=0")])
+        if path == "/api/backtest":
+            name = str(body.get("index") or "NIFTY").upper()
+            if name not in INDICES:
+                return self.send(400, {"error": "Unknown index."})
+            with _bt_lock:
+                if any(s["running"] for s in BT.values()):
+                    return self.send(409, {"error": "A backtest is already running."})
+                sessions = max(20, min(int(body.get("sessions") or 200), 400))
+                BT[name].update(running=True, error=None, done=0, total=0, step="Starting")
+            threading.Thread(target=backtest_job, args=(name, sessions), daemon=True).start()
+            return self.send(200, {"ok": True})
+        if path == "/api/keys":
+            cid, tok = str(body.get("client_id", "")).strip(), str(body.get("access_token", "")).strip()
+            if not cid and not tok:                           # forget this app's keys: use Meridian's again
+                save_settings(client_id=None, access_token=None)
+            elif not cid.isdigit() or len(tok) < 20 or any(c.isspace() for c in tok):
+                return self.send(400, {"error": "That doesn't look like a Dhan client ID and access token."})
+            else:
+                save_settings(client_id=cid, access_token=tok)
+            with _cache_lock:
+                _cache.clear()
+            return self.send(200, {"ok": True})
+        self.send(404, {"error": "not found"})
+
+    def login(self, body):
+        ip, now = self.client_ip(), time.time()
+        count, until = FAILED.get(ip, (0, 0))
+        if until > now:
+            return self.send(429, {"error": f"Too many wrong passwords. Try again in {int(until - now) // 60 + 1} min."})
+        tok = session_token()
+        if not CLOUD:
+            return self.send(200, {"ok": True})
+        if not tok or not hmac.compare_digest(str(body.get("password") or ""), PASSWORD):
+            count += 1
+            FAILED[ip] = (count, now + 900 if count >= 5 else 0)
+            time.sleep(1)
+            return self.send(403, {"error": "Wrong password."})
+        FAILED.pop(ip, None)
+        cookie = f"olab={tok}; Path=/; Max-Age={60 * 86400}; HttpOnly; SameSite=Strict" + ("; Secure" if CLOUD else "")
+        self.send(200, {"ok": True}, headers=[("Set-Cookie", cookie)])
+
+
+def main():
+    if not FORCE_DEMO:
+        threading.Thread(target=lots_loop, daemon=True).start()
+    try:
+        srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    except OSError as e:
+        print(f"Can't listen on {HOST}:{PORT}: {e}")
+        sys.exit(1)
+    cid, _, src = keys()
+    print(f"Index Options Lab on http://{HOST}:{PORT}  ({'demo data' if demo() else 'Dhan keys from ' + src})", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

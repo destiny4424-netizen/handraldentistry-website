@@ -294,6 +294,16 @@ It sits next to Handral Books in the same Caddy web server and doesn't touch Boo
 If something ever looks wrong: `systemctl status orderblock-scanner` or
 `journalctl -u orderblock-scanner -u orderblock-scanner-update -n 50`.
 
+## Index Options Lab (NIFTY and BANK NIFTY options on the droplet)
+
+`_options/` is a separate app for NIFTY (weekly) and BANK NIFTY (monthly) options: seller walls, money flow, option-pricing
+maths, intraday small-stop plans, hedged sells and a backtest on Dhan's expired options. It never places orders and uses
+Meridian's Dhan keys when Meridian is on the same droplet. Details: `_options/README.md`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistry-website/main/_options/deploy/install.sh | sudo bash
+```
+
 ## Handral Trading Desk (trading app on the droplet)
 
 `_trade/` is a personal trading app on your Dhan account, in its own service, separate from the scanner.
