@@ -46,6 +46,11 @@ STOCK_BAD = ["downgrade", "target cut", "sebi", "probe", "raid", "fraud", "penal
              "stake sale", "profit falls", "loss widens", "misses estimates", "resigns", "pledge",
              "default", "ban", "fire at", "plant shut", "recall", "warning letter", "import alert"]
 RESULT_WORDS = ["q1", "q2", "q3", "q4", "quarter", "results", "earnings", "net profit"]
+# Big deals: block / bulk deals, stake changes, orders, takeovers, fund raising (tagged "deal" on a headline)
+DEAL_WORDS = ["block deal", "bulk deal", "stake", "acquire", "acquisition", "takeover", "merger", "demerger",
+              "order win", "bags order", "wins order", "bags contract", "wins contract", "contract worth",
+              "buyback", "qip", "fund raise", "fundraise", "preferential issue", "rights issue", "joint venture",
+              "open offer", "promoter"]
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 _CACHE = {}
@@ -208,9 +213,9 @@ def stock_flags(symbol, sector, side, crude, usdinr, events, results_on, today):
     return flags
 
 
-def stock_news(name, symbol, n=2):
-    """Latest headlines for one company, tagged good/bad/results."""
-    q = f'"{name}" OR "{symbol}" share when:3d'
+def stock_news(name, symbol, n=2, days=3):
+    """Latest headlines for one company, tagged good/bad/results/deal."""
+    q = f'"{name}" OR "{symbol}" share when:{int(days)}d'
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
         {"q": q, "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
     out = []
@@ -218,7 +223,44 @@ def stock_news(name, symbol, n=2):
         t = it["title"].lower()
         it["tone"] = "bad" if any(w in t for w in STOCK_BAD) else "good" if any(w in t for w in STOCK_GOOD) else ""
         it["results"] = any(re.search(r"\b" + re.escape(w) + r"\b", t) for w in RESULT_WORDS)
+        it["deal"] = any(w in t for w in DEAL_WORDS)
         out.append(it)
+    return out
+
+
+def event_calendar(days=30):
+    """{symbol: [{"date": 'YYYY-MM-DD', "purpose": text}, ...]} of upcoming corporate events (results, dividend,
+    bonus, split, fund raising, buyback...) in the next `days` days, from NSE's event calendar (the same
+    request as results_calendar). Cached 6 hours; {} if NSE can't be reached."""
+    hit = _CACHE.get("nse-events")
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return hit[1]
+    out = {}
+    today = date.today()
+    try:
+        import http.cookiejar
+        jar = http.cookiejar.CookieJar()
+        op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        hdr = {"User-Agent": UA, "Accept": "*/*", "Accept-Language": "en-US,en;q=0.9",
+               "Referer": "https://www.nseindia.com/companies-listing/corporate-filings-event-calendar"}
+        op.open(urllib.request.Request("https://www.nseindia.com/", headers=hdr), timeout=12).read()
+        raw = op.open(urllib.request.Request("https://www.nseindia.com/api/event-calendar?index=equities",
+                                             headers=hdr), timeout=12).read()
+        for row in json.loads(raw):
+            try:
+                d = datetime.strptime(row.get("date") or "", "%d-%b-%Y").date()
+            except ValueError:
+                continue
+            sym = row.get("symbol")
+            if not sym or not 0 <= (d - today).days <= days:
+                continue
+            purpose = re.sub(r"\s+", " ", (row.get("purpose") or row.get("bm_desc") or "Board meeting")).strip()[:120]
+            out.setdefault(sym, []).append({"date": d.isoformat(), "purpose": purpose})
+        for v in out.values():
+            v.sort(key=lambda e: e["date"])
+    except Exception:
+        out = hit[1] if hit else {}
+    _CACHE["nse-events"] = (time.time(), out)
     return out
 
 

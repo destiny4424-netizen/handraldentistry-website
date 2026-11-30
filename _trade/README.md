@@ -57,6 +57,16 @@ same droplet), compactly:
 - **When the scanner stops scanning:** if its last scan failed, it's still scanning, or (in market hours) it hasn't
   scanned for 25 minutes, a box at the top shows the scanner's own message and the problems from its health report
   (Dhan token, last scan, stocks that couldn't be fetched), with **Scan now**. Picks from an earlier day are labelled.
+- **News, deals and upcoming events** on every pick (Intraday, Swing, HTF-KLB), the stock check and every stock's
+  chart sheet ("News & events"), with the scanner's own helpers (`news.py` → `_scanner/events.py`): headlines from
+  Google News for the last 7 days, tagged good / bad / results / **deal** (block or bulk deal, stake, order win,
+  takeover, merger, buyback, QIP, rights issue, open offer…), and the company's upcoming corporate events in the next
+  30 days from NSE's event calendar (results, dividend, bonus, split, fund raising…). A list row shows the next
+  event, the scanner's warning flags (results soon, RBI day, crude / rupee) and the top headline (a deal first).
+  Cached 30 minutes a stock; a source that can't be reached just leaves it empty. `--demo` shows a "(demo)" sample.
+- **Options on Intraday and Swing picks:** tap a pick for its chart (15m intraday, Day swing) with the option chain
+  and news; **Trade stock** opens the stock ticket as before; the scanner's **option plan** (strike, CE/PE, entry,
+  SL, T1, lot) is shown on the pick, and **Buy <option>** opens that contract's ticket with its SL and T1 filled in.
 - **Check a stock:** type any NSE stock at the top and press **Check**. It runs the scanner's own rules
   (`_scanner/intraday.py`, `_scanner/swing.py`) on that stock right away, with the desk's Dhan connection:
   - **Intraday:** if a key level broke today, the scanner's entry, stop-loss and targets, and which of its 5 checks

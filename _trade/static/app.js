@@ -440,6 +440,7 @@ async function openInstrument(key, tf0 = '5') {
     <div class="chart" id="chart"></div>
     <div id="klb"></div>
     <div id="miniChain"></div>
+    ${it.kind === 'EQUITY' ? '<div class="section-title">News &amp; events</div><div id="shNews"></div>' : ''}
     <div class="ord-actions" style="margin-top:12px"><button id="shWl">${inWl(key) ? '✓ In watchlist' : '＋ Watchlist'}</button></div>
     ${tradable ? `<div class="bs"><button class="b-buy" id="shBuy">BUY</button><button class="b-sell" id="shSell">SELL</button></div>` : ''}`);
   updateSheetQuote();
@@ -449,6 +450,10 @@ async function openInstrument(key, tf0 = '5') {
   $('#tf').insertAdjacentHTML('beforeend', `<button id="klbBtn" class="klb-btn ${S.klbOn ? 'on' : ''}" title="HTF Key Level Breakout">HTF-KLB</button>`);
   $('#klbBtn').onclick = () => { S.klbOn = !S.klbOn; setPref('klb', S.klbOn); $('#klbBtn').classList.toggle('on', S.klbOn); drawChart(key, S.chartTf || '5'); };
   drawChart(key, tf0);
+  if (it.kind === 'EQUITY' && $('#shNews')) {               // headlines, deals and upcoming events
+    const sym = it.sym, paint = () => { if (S.sheetKey === key && $('#shNews')) $('#shNews').innerHTML = newsBlock(sym); };
+    paint(); loadNews([sym], paint);
+  }
   pollQuotes();
   S.mini = {key, ul, expiry: it.opt ? it.expiry : ''};
   loadMiniChain(key);
@@ -1686,7 +1691,48 @@ function scRows(rows, empty) {
   if (!rows.length) return `<div class="muted small sc-empty">${empty}</div>`;
   return `<div class="list sc-list">${rows.map((x, i) => `<div class="item sc-row" data-sci="${i}">
       <div class="sc-top"><b>${esc(x.sym)}</b> <span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side}</span>${scStatus(x)}</div>
-      ${scLevels(x)}</div>`).join('')}</div>`;
+      ${scLevels(x)}
+      ${x.opt ? `<div class="sc-opt">Option <b>${esc(x.opt.label)}</b> · entry ${px(x.opt.entry)} · SL <span class="down">${px(x.opt.sl)}</span> · T1 <span class="up">${px(x.opt.t1)}</span>${x.opt.lot ? ` · lot ${x.opt.lot}` : ''}</div>` : ''}
+      ${newsLine(x.sym, x.news, x.flags)}
+      <div class="sc-btns"><button class="ghost sm" data-scs="${i}">Trade stock</button>${x.opt && x.opt.key ? `<button class="ghost sm" data-sco="${i}">Buy ${esc(x.opt.label)}</button>` : ''}<span class="muted small">tap for chart &amp; options</span></div>
+    </div>`).join('')}</div>`;
+}
+// ---- news, deals and upcoming events on a stock (the scanner's own helpers, via /api/news) ----------------
+S.news = {};
+function ago(ts) {
+  if (!ts) return '';
+  const m = Math.max(1, Math.round((Date.now() / 1000 - ts) / 60));
+  return m < 60 ? m + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd';
+}
+function evDate(d) { return new Date(d + 'T00:00').toLocaleDateString('en-IN', {day: 'numeric', month: 'short'}); }
+function newsLine(sym, fallback, flags) {                   // one compact line on a list row
+  const n = S.news[sym] || {}, items = (n.news && n.news.length ? n.news : fallback) || [], up = n.upcoming || [];
+  const bits = [];
+  for (const e of up.slice(0, 1)) bits.push(`<span class="nw-up">📅 ${esc(evDate(e.date))} ${esc(e.purpose)}</span>`);
+  for (const f of (flags || []).filter(f => !f.ok).slice(0, 1)) bits.push(`<span class="down">⚠ ${esc(f.text)}</span>`);
+  const deal = items.find(x => x.deal), top = deal || items[0];
+  if (top) bits.push(`<span class="nw-h ${top.tone === 'bad' ? 'down' : top.tone === 'good' ? 'up' : ''}">${top.deal ? '🤝' : '📰'} ${esc(top.title)}${top.ts ? ` <span class="muted">· ${ago(top.ts)}</span>` : ''}</span>`);
+  return bits.length ? `<div class="sc-news">${bits.join('')}</div>` : '';
+}
+function newsBlock(sym) {                                   // the full list, on a stock's sheet and the stock check
+  const n = S.news[sym];
+  if (!n) return '<div class="muted small">Loading news…</div>';
+  const up = n.upcoming || [], items = n.news || [];
+  if (!up.length && !items.length) return '<div class="muted small">No news in the last 7 days and nothing scheduled in the next 30.</div>';
+  return `${up.map(e => `<div class="nw-row"><span class="nw-up">📅 ${esc(evDate(e.date))}</span> ${esc(e.purpose)}</div>`).join('')}
+    ${items.map(x => `<a class="nw-row" href="${esc(x.link || '#')}" target="_blank" rel="noopener noreferrer">
+      <span class="${x.tone === 'bad' ? 'down' : x.tone === 'good' ? 'up' : ''}">${x.deal ? '🤝 ' : x.results ? '📊 ' : ''}${esc(x.title)}</span>
+      <span class="muted small"> · ${esc(x.source || '')} ${ago(x.ts)}</span></a>`).join('')}`;
+}
+async function loadNews(syms, done) {
+  const need = [...new Set(syms)].filter(s => s && !S.news[s]).slice(0, 20);
+  if (!need.length) return;
+  need.forEach(s => { S.news[s] = S.news[s] || null; });
+  let r;
+  try { r = await api('/api/news?syms=' + encodeURIComponent(need.join(','))); } catch (e) { return; }
+  for (const x of r.stocks || []) S.news[x.sym] = x;
+  need.forEach(s => { if (!S.news[s]) S.news[s] = {news: [], upcoming: []}; });
+  if (done) done();
 }
 function scStats(live, bt) {
   const f = (a, k, sfx = '') => (!a || a[k] === null || a[k] === undefined ? '–' : a[k] + sfx);
@@ -1724,7 +1770,7 @@ function renderKlbScan(el) {
         ${r.signal ? res(r) : '<span class="sc-st">crossed</span>'}</div>
       ${r.signal ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>TP <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>`
         : `<div class="sc-lv"><span>Closed <b>${px(r.close)}</b> ${r.side === 'BUY' ? 'above the green' : 'below the red'} line <b class="${r.side === 'BUY' ? 'up' : 'down'}">${px(r.level)}</b></span></div>
-           <div class="muted small">Not a signal: ${esc(r.why || '')}</div>`}${chk(r)}</div>`).join('')}</div>`
+           <div class="muted small">Not a signal: ${esc(r.why || '')}</div>`}${chk(r)}${newsLine(r.sym)}</div>`).join('')}</div>`
       : `<div class="muted small sc-empty">${only ? 'No HTF-KLB signals today yet.' : 'No stock has crossed its green or red line today yet.'}</div>`}
     <div class="muted small sc-day">Good-volume stocks only (₹${(v.liq || {}).min_turnover_cr || 200} cr and ${(v.liq || {}).min_avg_lakh || 5} lakh shares a day on average, today at ${(v.liq || {}).min_rvol || 0.8}× the usual pace or more), each stock once a day.
       A crossing = a 15-minute candle closing beyond the previous 4-hour candle's high (green) or low (red).
@@ -1734,6 +1780,11 @@ function renderKlbScan(el) {
 }
 function renderScreener() {
   const v = S.sc, seg = S.scSeg, el = $('#scBody');
+  setTimeout(() => {                                        // news for the stocks on screen, once
+    const syms = seg === 'klb' ? (S.klbList || []).map(x => x.sym) : (S.scList || []).map(x => x.sym);
+    const missing = syms.filter(s => !(s in S.news));
+    if (missing.length) loadNews(missing, () => { if (S.tab === 'screener') renderScreener(); });
+  }, 0);
   $$('#scSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === seg));
   if (seg === 'klb') { if (!S.klbScan) loadKlbScan(); return renderKlbScan(el); }
   if (!v) return;
@@ -1798,6 +1849,7 @@ function renderLookup(r) {
       <button class="lk-close" aria-label="Close">✕</button></div>
     <div class="section-title">Intraday</div>${intra}
     <div class="section-title">Swing</div>${sw}
+    <div class="section-title">News &amp; events</div><div id="lkNews">${newsBlock(r.sym)}</div>
     <div class="muted small" style="margin-top:6px">By the Meridian scanner's rules. Entry is a trigger: wait for price to cross it.</div></div>`;
 }
 async function runLookup() {
@@ -1809,6 +1861,7 @@ async function runLookup() {
   try { r = await api('/api/lookup?sym=' + encodeURIComponent(sym)); } catch (e) { r = {error: e.message}; }
   btn.disabled = false; btn.textContent = 'Check';
   renderLookup(r);
+  if (r && r.ok) loadNews([r.sym], () => { if ($('#lkNews')) $('#lkNews').innerHTML = newsBlock(r.sym); });
 }
 $('#scLook').onsubmit = e => { e.preventDefault(); $('#scSym').blur(); runLookup(); };
 $('#scSym').addEventListener('change', () => { if ($('#scUls').querySelector(`option[value="${CSS.escape($('#scSym').value.trim().toUpperCase())}"]`)) runLookup(); });
@@ -1837,9 +1890,18 @@ $('#scBody').onclick = async e => {
   }
   const kr = e.target.closest('[data-kli]');
   if (kr) { const x = (S.klbList || [])[+kr.dataset.kli]; if (x) openInstrument(x.key, '15'); return; }
+  if (e.target.closest('a')) return;                        // a headline opens in the browser
+  const ob = e.target.closest('[data-sco]');
+  if (ob) {                                                 // the scanner's option plan: that option's ticket
+    const x = (S.scList || [])[+ob.dataset.sco]; if (!x || !x.opt || !x.opt.key) return;
+    const o = x.opt;
+    return openTicket(o.key, 'BUY', {sl: String(o.sl), target: String(o.t1),
+      note: `Screener option for ${x.sym} ${x.side === 'BUY' ? 'buy' : 'sell'}: ${o.label} · entry ₹${px(o.entry)} (when ${x.sym} crosses ₹${px(x.entry)}) · SL ₹${px(o.sl)} · T1 ₹${px(o.t1)}${o.t2 ? ' / T2 ₹' + px(o.t2) : ''}. Stop-loss and target 1 are filled in.`});
+  }
   const r = e.target.closest('.sc-row'); if (!r) return;
   const x = (S.scList || [])[+r.dataset.sci]; if (!x) return;
   if (!x.key) return toast(`${x.sym} isn't in Dhan's list`, 'bad');
+  if (!e.target.closest('[data-scs]')) return openInstrument(x.key, S.scSeg === 'swing' ? 'D' : '15');   // chart + option chain
   const t = x.t2 && x.t2 !== x.t1 ? `₹${px(x.t1)} / ₹${px(x.t2)}` : `₹${px(x.t1)}`;
   openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.t1),
     note: `Screener: ${x.side === 'BUY' ? 'buy above' : 'sell below'} ₹${px(x.entry)} · SL ₹${px(x.sl)} · exit ${t}. Stop-loss and target 1 are filled in.`});

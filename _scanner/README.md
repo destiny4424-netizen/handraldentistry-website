@@ -90,6 +90,12 @@ there are about 200 stocks.
 - Your keys stay in `.env` on your computer. They are only sent to api.dhan.co. Don't share that
   file or upload it anywhere.
 
+## News helpers used by the trading desk
+`events.stock_news(name, symbol, n, days)` also tags a headline **deal** (block or bulk deal, stake, order win,
+takeover, merger, buyback, QIP, rights issue, open offer…). `events.event_calendar(days=30)` gives every stock's
+upcoming corporate events (results, dividend, bonus, split, fund raising…) from the same NSE event calendar request as
+`results_calendar`. The trading desk's Screener shows both on each pick.
+
 ## One Dhan token with the trading desk
 On the droplet, the trading desk (`_trade/`) hands the scanner its own Dhan token: whenever the scanner's differs
 (checked every 5 minutes, and right after the desk renews it or gets a new one), through `POST /api/keys/shared`.

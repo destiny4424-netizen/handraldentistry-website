@@ -18,7 +18,11 @@ HEALTH = {"checks": [{"name": "Server", "level": "ok", "text": "Running"},
                      {"name": "Last scan", "level": "warn", "text": "should have scanned again by now"}]}
 STATE = {"status": "live", "demo": False, "last_scan": "10:15", "next_scan": "10:30", "message": "",
          "trades": {"rows": [{"symbol": "SBIN", "side": "bull", "entry": 870.5, "sl": 864.0, "t1": 880.25, "t2": 889.0,
-                              "status": "T1 hit", "result_r": None, "basis": "PDH breakout", "exit_at": None},
+                              "status": "T1 hit", "result_r": None, "basis": "PDH breakout", "exit_at": None,
+                              "option": {"kind": "CE", "strike": 870, "expiry": "2026-12-29", "lot": 750, "label": "29 DEC 870 CE",
+                                         "entry": 21.5, "sl": 18.2, "t1": 27.0, "t2": 31.4},
+                              "card": {"flags": [{"ok": False, "text": "Results tomorrow: expect a big move/gap"}],
+                                       "news": [{"title": "SBIN raises ₹10,000 crore", "source": "ET", "ts": 5, "tone": "good"}]}},
                              {"symbol": "TCS", "side": "bear", "entry": 3400, "sl": 3420, "t1": 3370, "t2": 3350,
                               "status": "SL hit", "result_r": -1.0}],
                     "summary": {"day": "2026-11-25", "count": 2, "triggered": 2, "wins": 0, "losses": 1, "total_r": -1.0}},
@@ -129,6 +133,21 @@ class Screener(unittest.TestCase):
             self.assertIn("hasn't installed", sc.share_token("1100000009", "c" * 44))
         finally:
             SEEN["shared_404"] = False
+
+    def test_option_plan_flags_and_news_on_a_pick(self):
+        seen = []
+
+        def opt_key(sym, o):
+            seen.append((sym, o["strike"], o["kind"], o["expiry"]))
+            return "NSE_FNO:99"
+        v = screener.Scanner(URL, PW, key_of=lambda s: f"NSE_EQ:{s}", opt_key_of=opt_key).view()
+        sbin = v["intraday"]["rows"][0]
+        self.assertEqual(sbin["opt"]["label"], "29 DEC 870 CE")
+        self.assertEqual((sbin["opt"]["entry"], sbin["opt"]["sl"], sbin["opt"]["t1"], sbin["opt"]["key"]), (21.5, 18.2, 27.0, "NSE_FNO:99"))
+        self.assertIn(("SBIN", 870, "CE", "2026-12-29"), seen)
+        self.assertEqual(sbin["flags"], [{"ok": False, "text": "Results tomorrow: expect a big move/gap"}])
+        self.assertEqual(sbin["news"][0]["title"], "SBIN raises ₹10,000 crore")
+        self.assertIsNone(v["intraday"]["rows"][1]["opt"])                      # TCS: no option plan, no button
 
     def test_signs_in_again_when_the_session_ends(self):
         sc = screener.Scanner(URL, PW)
