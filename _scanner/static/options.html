@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1015">
+<link rel="icon" href="/icon.png">
+<title>NIFTY Options Lab</title>
+<style>
+  :root {
+    --bg: #0d1015; --panel: #13171e; --card: #1a1f27; --line: #252b35; --line2: #2c3340;
+    --text: #e7e2d6; --muted: #8d8a83; --bull: #2fa37d; --bear: #d9534f; --gold: #c9a45c; --gold-hi: #e3c98f;
+    --blue: #6b9bd1; --violet: #a88bd6;
+  }
+  * { box-sizing: border-box; }
+  html, body { overflow-x: hidden; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--gold-hi); }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line);
+           padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+  .brand { display: flex; align-items: baseline; gap: 10px; font-weight: 800; font-size: 18px; letter-spacing: -.01em; }
+  .brand small { font-weight: 500; color: var(--muted); font-size: 12px; }
+  .brand a { text-decoration: none; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .spacer { flex: 1; }
+  select, input { background: var(--card); color: var(--text); border: 1px solid var(--line2); border-radius: 9px;
+                  padding: 7px 10px; font: 14px inherit; font-family: inherit; min-width: 0; }
+  input[type=number] { width: 100%; }
+  button { font: 600 14px inherit; font-family: inherit; color: #1b1408; border: 0; border-radius: 9px; padding: 8px 14px;
+           cursor: pointer; background: linear-gradient(135deg, #d9b977, #b8924f); }
+  button.ghost { background: var(--card); color: var(--text); border: 1px solid var(--line2); }
+  button.sm { padding: 5px 10px; font-size: 13px; }
+  .chip { display: inline-block; font: 600 11px/1.6 inherit; padding: 1px 8px; border-radius: 6px; background: #1d232c; color: var(--muted); }
+  .chip.demo { background: rgba(201,164,92,.16); color: var(--gold); }
+  .chip.bull { background: rgba(47,163,125,.16); color: #5cc79f; } .chip.bear { background: rgba(217,83,79,.16); color: #ee8a87; }
+  .chip.gold { background: rgba(201,164,92,.16); color: var(--gold-hi); }
+  nav.tabs { display: flex; gap: 4px; overflow-x: auto; padding: 8px 16px; border-bottom: 1px solid var(--line);
+             scrollbar-width: none; }
+  nav.tabs::-webkit-scrollbar { display: none; }
+  .tab { background: none; color: var(--muted); border-radius: 8px; white-space: nowrap; padding: 7px 12px; }
+  .tab.on { background: var(--card); color: var(--text); }
+  main { max-width: 1180px; margin: 0 auto; padding: 16px 16px 60px; }
+  section.page { display: none; } section.page.on { display: block; }
+  .grid { display: grid; gap: 14px; }
+  .g2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+  .g3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; min-width: 0; }
+  .panel h2 { margin: 0 0 4px; font-size: 15px; }
+  .panel h3 { margin: 14px 0 6px; font-size: 14px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; min-width: 0; }
+  .kpi .l { color: var(--muted); font-size: 12px; }
+  .kpi .v { font-size: 21px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  .kpi .s { color: var(--muted); font-size: 12px; }
+  .summary { margin: 0; padding-left: 18px; } .summary li { margin: 4px 0; }
+  .msg { padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--muted); margin-bottom: 14px; display: none; }
+  .msg.show { display: block; } .msg.err { color: #f0b4b2; border-color: rgba(217,83,79,.4); }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--muted); font: 11px Inter, system-ui, sans-serif; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .hover { min-height: 22px; font-size: 13px; color: var(--text); margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .tbl { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 7px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+  td.k { text-align: center; font-weight: 700; background: #171c24; }
+  tr.atm td { background: rgba(201,164,92,.08); } tr.atm td.k { color: var(--gold-hi); }
+  td.itm { background: rgba(255,255,255,.025); }
+  .pos { color: #5cc79f; } .neg { color: #ee8a87; } .mut { color: var(--muted); }
+  .b-writing { color: #ee8a87; } .b-buying { color: #5cc79f; } .b-covering { color: var(--gold-hi); } .b-unwinding { color: var(--blue); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); flex: 1 1 110px; min-width: 0; }
+  .plan { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; min-width: 0; }
+  .plan.near { border-color: rgba(201,164,92,.55); }
+  .plan h3 { margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .plan .why { color: var(--muted); font-size: 13px; margin: 6px 0 10px; }
+  .lv { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); gap: 4px 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .lv b { font-weight: 600; } .lv .h { color: var(--muted); font-size: 11px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-top: 10px; }
+  .stat { background: var(--card); border-radius: 10px; padding: 7px 10px; } .stat .l { font-size: 11px; color: var(--muted); }
+  .stat .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .legs { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; margin: 6px 0; }
+  .rules { margin: 0; padding-left: 18px; font-size: 14px; } .rules li { margin: 5px 0; }
+  .eq { background: var(--card); border-radius: 10px; padding: 10px 12px; font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; margin: 8px 0; color: var(--gold-hi); }
+  .learn p { margin: 8px 0; } .learn .panel { line-height: 1.6; }
+  .bar { height: 8px; border-radius: 4px; background: var(--card); overflow: hidden; display: flex; }
+  .bar span { display: block; height: 100%; }
+  .legrow { display: grid; grid-template-columns: 90px 70px minmax(0, 1fr) 70px 70px 36px; gap: 6px; align-items: center; margin: 6px 0; }
+  .legrow select, .legrow input { padding: 6px 6px; font-size: 13px; width: 100%; }
+  @media (max-width: 560px) {
+    .legrow { grid-template-columns: 1fr 1fr 1fr; }
+    .kpi .v { font-size: 18px; }
+  }
+  .foot { color: var(--muted); font-size: 12px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">NIFTY Options Lab <small id="expLabel"></small></div>
+  <a class="chip" href="/" style="text-decoration:none">← Market Desk</a>
+  <span class="spacer"></span>
+  <span id="demoChip" class="chip demo" hidden>Demo data</span>
+  <span id="at" class="chip"></span>
+  <select id="expiry" aria-label="Expiry"></select>
+  <button class="ghost sm" id="refresh">Refresh</button>
+</header>
+<nav class="tabs" id="tabs">
+  <button class="tab on" data-p="live">Live map</button>
+  <button class="tab" data-p="plans">Trade plans</button>
+  <button class="tab" data-p="lab">Price lab</button>
+  <button class="tab" data-p="build">Strategy builder</button>
+  <button class="tab" data-p="learn">The math</button>
+</nav>
+<main>
+  <div class="msg" id="msg"></div>
+
+  <!-- LIVE MAP -->
+  <section class="page on" id="p-live">
+    <div class="panel"><h2>What the option chain says right now</h2><ul class="summary" id="summary"><li class="mut">Loading…</li></ul></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="panel">
+      <h2>Where the sellers sit</h2>
+      <p class="sub">Open interest per strike. Calls written above NIFTY are a ceiling, puts written below are a floor.
+        The bright top of each bar is today's new OI; a dashed outline is OI closed today. The shaded band is the market's one-standard-deviation range.</p>
+      <div id="oiChart"></div>
+      <div class="legend"><span><i style="background:var(--bear)"></i>Call OI (resistance)</span><span><i style="background:var(--bull)"></i>Put OI (support)</span>
+        <span><i style="background:var(--gold)"></i>NIFTY</span><span><i style="background:var(--violet)"></i>Max pain</span><span><i style="background:rgba(107,155,209,.35)"></i>±1σ range</span></div>
+      <div class="hover" id="oiHover">Tap or hover a strike for its numbers.</div>
+    </div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="panel">
+        <h2>Where the money went today</h2>
+        <p class="sub">₹ crore of premium behind today's OI change (OI change × option price), by who is acting.</p>
+        <div id="flowSplit"></div>
+        <h3>Biggest moves</h3>
+        <div class="tbl"><table id="flowTbl"></table></div>
+      </div>
+      <div class="panel">
+        <h2>Max pain: what sellers would pay at each settlement</h2>
+        <p class="sub">₹ crore paid out to option buyers if NIFTY settles at that level. Sellers pay least at the bottom of the curve.</p>
+        <div id="painChart"></div>
+        <div id="gexBox" style="margin-top:10px"></div>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:14px">
+      <h2>Option chain with greeks</h2>
+      <p class="sub">OI in lots. Build = what OI and price together say: <span class="b-writing">writing</span> (sellers adding),
+        <span class="b-buying">buying</span>, <span class="b-covering">covering</span> (sellers exiting), <span class="b-unwinding">unwinding</span> (buyers exiting).
+        P(ITM) = model chance the option finishes in the money.</p>
+      <div class="tbl" style="max-height:560px"><table id="chainTbl"></table></div>
+    </div>
+  </section>
+
+  <!-- PLANS -->
+  <section class="page" id="p-plans">
+    <div class="panel">
+      <h2>Weekly-expiry plans with a small stop-loss</h2>
+      <p class="sub">The stop is placed just behind the wall the sellers are defending. If NIFTY closes past it the sellers are
+        wrong, so you are out early and small. Option prices at each NIFTY level are worked out with Black-Scholes, with
+        time decay taken off. Size every trade so one stop-loss costs only your fixed risk.</p>
+      <div class="row">
+        <label class="field">Capital (₹)<input type="number" id="cap" min="0" step="10000" value="300000"></label>
+        <label class="field">Risk per trade (%)<input type="number" id="riskPct" min="0.1" max="5" step="0.1" value="1"></label>
+        <div class="field">Lot size<b id="lotSize" style="color:var(--text);font-size:15px">–</b></div>
+      </div>
+    </div>
+    <h3 style="margin:18px 0 8px">Buy an option, stop behind the wall</h3>
+    <div class="grid g2" id="buyPlans"></div>
+    <h3 style="margin:18px 0 8px">Sell with the sellers, hedged (loss capped)</h3>
+    <div class="grid g2" id="spreadPlans"></div>
+    <div class="panel" style="margin-top:14px">
+      <h2>Rules that keep the stop small</h2>
+      <ol class="rules">
+        <li>Skip the first 15 minutes. Act only on a <b>5-minute candle close</b> at the level, not on a touch.</li>
+        <li>The stop is a NIFTY level, not a premium. Exit at once on a 5-minute close past it. Never average a losing option.</li>
+        <li>Risk at most 1% of capital per trade and stop after <b>two losses in a day</b>.</li>
+        <li>Time stop: on expiry day an ATM option loses a lot every hour. If NIFTY hasn't moved your way in 15–20 minutes, get out.</li>
+        <li>Book half at twice your risk, move the stop to cost, and trail the rest behind the next 5-minute swing.</li>
+        <li>No fresh option buys in the last 45 minutes of expiry unless it's a wall breakout: gamma makes premiums jump both ways.</li>
+        <li>The model win-rate assumes NIFTY has no direction. Your edge has to come from the setup (the wall holding or breaking with volume).
+          If your real win-rate is under the "needed" number, the plan loses money.</li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- PRICE LAB -->
+  <section class="page" id="p-lab">
+    <div class="panel">
+      <h2>How one option is priced</h2>
+      <p class="sub">Black-Scholes with NIFTY's numbers. Starts from the live chain; change anything to see what moves the price.</p>
+      <div class="row">
+        <label class="field">NIFTY<input type="number" id="lS" step="10"></label>
+        <label class="field">Strike<input type="number" id="lK" step="50"></label>
+        <label class="field">Days left<input type="number" id="lT" step="0.25" min="0.01"></label>
+        <label class="field">IV %<input type="number" id="lV" step="0.5" min="1"></label>
+        <label class="field">Type<select id="lC"><option>CE</option><option>PE</option></select></label>
+      </div>
+      <div class="stats" id="labOut"></div>
+      <div class="eq" id="labEq"></div>
+    </div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="panel"><h2>Time decay: why weekly premiums melt on the last days</h2>
+        <p class="sub">Price of the ATM option and two OTM options as expiry gets closer, NIFTY unchanged. Theta grows like 1/√t.</p>
+        <div id="decayChart"></div></div>
+      <div class="panel"><h2>Delta vs NIFTY: why expiry day is wild</h2>
+        <p class="sub">The same strike's delta at different times left. Near expiry it flips from 0 to 1 within a few points: that's gamma.</p>
+        <div id="deltaChart"></div></div>
+    </div>
+    <div class="panel" style="margin-top:14px">
+      <h2>What-if: NIFTY moves, time passes, IV changes</h2>
+      <p class="sub">The option's P&amp;L split into the part from each greek, next to the exact Black-Scholes reprice.</p>
+      <div class="row">
+        <label class="field">NIFTY move (pts)<input type="number" id="wS" step="10" value="50"></label>
+        <label class="field">Hours pass<input type="number" id="wH" step="0.5" min="0" value="1"></label>
+        <label class="field">IV change (pts)<input type="number" id="wV" step="0.5" value="0"></label>
+        <label class="field">Lots<input type="number" id="wL" step="1" min="1" value="1"></label>
+      </div>
+      <div class="stats" id="whatOut"></div>
+    </div>
+  </section>
+
+  <!-- BUILDER -->
+  <section class="page" id="p-build">
+    <div class="panel">
+      <h2>Strategy builder</h2>
+      <p class="sub">Add legs, or start from a preset at today's walls. Premiums come from the live chain. The solid line is P&amp;L at expiry,
+        the dashed line is P&amp;L now (Black-Scholes), and the blue band is the ±1σ range.</p>
+      <div class="row" style="margin-bottom:10px" id="presets"></div>
+      <div id="legs"></div>
+      <button class="ghost sm" id="addLeg" style="margin-top:6px">+ Add leg</button>
+      <div id="payChart" style="margin-top:12px"></div>
+      <div class="stats" id="buildOut"></div>
+      <p class="sub" style="margin-top:10px">EV at IV = average result if NIFTY moves as much as option prices imply (≈ 0: options are fairly priced).
+        EV at RV = average result if NIFTY moves as it has over the last 20 days. The gap is the volatility edge, before costs.</p>
+    </div>
+  </section>
+
+  <!-- LEARN -->
+  <section class="page learn" id="p-learn">
+    <div class="grid g2">
+      <div class="panel">
+        <h2>1 · What an option price is made of</h2>
+        <p>Premium = <b>intrinsic value</b> (how far in the money) + <b>time value</b> (the chance it gets further in the money before expiry).
+          Black-Scholes prices that chance from five inputs: NIFTY (S), strike (K), time left (t), interest rate (r) and implied volatility (σ).</p>
+        <div class="eq">Call = S·N(d1) − K·e^(−rt)·N(d2)<br>Put&nbsp; = K·e^(−rt)·N(−d2) − S·N(−d1)<br>d1 = [ln(S/K) + (r + σ²/2)t] / (σ√t),  d2 = d1 − σ√t</div>
+        <p>Only σ isn't known. The market sets the premium and we work σ backwards from it: that's <b>implied volatility</b>.
+          IV is the price tag on an option, and it is what option sellers are really selling.</p>
+        <p>Shortcut for the ATM straddle (call + put at the money):</p>
+        <div class="eq">ATM straddle ≈ 0.8 × S × σ × √t   (t in years)</div>
+        <p id="lrn1" class="mut"></p>
+      </div>
+      <div class="panel">
+        <h2>2 · How sellers "control" weekly options</h2>
+        <p>Sellers don't move NIFTY on their own. Their edge is mathematical, and it comes from three places:</p>
+        <p><b>Volatility risk premium.</b> Most of the time IV is higher than the volatility NIFTY actually delivers (realised volatility, RV).
+          Buyers overpay for insurance and lottery tickets; sellers collect the difference. That's the "EV at RV" number in the builder.</p>
+        <p><b>Theta.</b> Time value goes to zero at expiry and decays faster as t shrinks (θ ∝ 1/√t). Weekly options spend their whole life in the fast part.</p>
+        <p><b>Probability.</b> An OTM option one standard deviation away finishes worthless about 84% of the time. Sellers win often and small; the risk is the rare big loss, which is why serious sellers hedge.</p>
+        <p><b>Pinning.</b> Big OI at a strike makes market-makers hedge around it. When they are long gamma they sell rallies and buy dips, which pulls NIFTY toward the big strikes near expiry.
+          Max pain is a rough guide to where that pull points; it is not a target that must be hit.</p>
+        <p id="lrn2" class="mut"></p>
+      </div>
+      <div class="panel">
+        <h2>3 · Reading open interest: who is acting</h2>
+        <div class="tbl"><table>
+          <tr><th style="text-align:left">Price</th><th style="text-align:left">OI</th><th style="text-align:left">Meaning</th><th style="text-align:left">For NIFTY</th></tr>
+          <tr><td style="text-align:left">Call ↓</td><td style="text-align:left">↑</td><td style="text-align:left" class="b-writing">Call writing</td><td style="text-align:left">Ceiling being built</td></tr>
+          <tr><td style="text-align:left">Put ↓</td><td style="text-align:left">↑</td><td style="text-align:left" class="b-writing">Put writing</td><td style="text-align:left">Floor being built</td></tr>
+          <tr><td style="text-align:left">Call ↑</td><td style="text-align:left">↓</td><td style="text-align:left" class="b-covering">Call short covering</td><td style="text-align:left">Ceiling breaking: bullish fuel</td></tr>
+          <tr><td style="text-align:left">Put ↑</td><td style="text-align:left">↓</td><td style="text-align:left" class="b-covering">Put short covering</td><td style="text-align:left">Floor breaking: bearish fuel</td></tr>
+          <tr><td style="text-align:left">↑</td><td style="text-align:left">↑</td><td style="text-align:left" class="b-buying">Fresh buying</td><td style="text-align:left">Directional bets</td></tr>
+          <tr><td style="text-align:left">↓</td><td style="text-align:left">↓</td><td style="text-align:left" class="b-unwinding">Long unwinding</td><td style="text-align:left">Buyers giving up</td></tr>
+        </table></div>
+        <p><b>PCR</b> (put OI ÷ call OI) above 1 means more puts written than calls: sellers are leaning bullish. Watch the <b>change</b> in PCR during the day, not just the level.</p>
+      </div>
+      <div class="panel">
+        <h2>4 · "Smart money": what you can and can't see</h2>
+        <p>The chain shows <b>where</b> money is committed (OI × premium) and <b>which way</b> (the build), but not <b>who</b>. Big writing at one strike,
+          growing all day, with the premium falling, is the clearest footprint of large sellers.</p>
+        <p>Signals worth more together than alone: fresh writing at a wall + NIFTY rejecting it on a 5-minute close + PCR change in the same direction.
+          Covering at a wall + NIFTY closing through it is the reverse: the sellers are wrong and buying back.</p>
+        <p>What isn't in the chain: who holds the OI. NSE's daily participant-wise OI report (FII / Pro / Client) shows how foreign institutions sit in index options; check it after market.</p>
+      </div>
+      <div class="panel">
+        <h2>5 · The math of a small stop-loss</h2>
+        <p>An option's move for a NIFTY move of ΔS points, over Δt days, with an IV change of Δσ:</p>
+        <div class="eq">ΔP ≈ Δ·ΔS + ½·Γ·ΔS² + θ·Δt + Vega·Δσ</div>
+        <p>A stop 20 NIFTY points away on a 0.55-delta option is only about 11 premium points, plus the theta you pay while waiting.
+          That's how a NIFTY-level stop becomes a small rupee stop. Gamma works in your favour on the way to the target and against you on the way to the stop.</p>
+        <div class="eq">Lots = (Capital × Risk%) ÷ (Premium risk × Lot size)<br>Win-rate needed = Risk ÷ (Risk + Reward)</div>
+        <p>With a 1:3 plan you only need to be right more than 25% of the time, before costs. With no edge NIFTY reaches a target 3× further away than the stop only
+          about 25% of the time, so the edge has to come from the entry (the wall).</p>
+      </div>
+      <div class="panel">
+        <h2>6 · Why most buyers lose, and what that means</h2>
+        <p>Priced at IV, every option has an expected value of about zero. Buyers then pay brokerage, STT, exchange fees and the bid/ask spread, and on top of that IV is usually above RV. So a random option buyer loses slowly.
+          SEBI's study of FY22–FY24 found about 9 in 10 individual F&amp;O traders lost money.</p>
+        <p>Two honest ways to have an edge: <b>sell volatility when IV is well above RV, with a hedge</b>, or <b>buy only at a level where the sellers are trapped</b> (a wall breaking with covering), with a stop small enough that your win-rate beats the number needed.</p>
+        <p class="mut">This page measures; it doesn't predict. All probabilities are model probabilities (lognormal, no drift).</p>
+      </div>
+    </div>
+  </section>
+  <p class="foot">Educational tool. Not investment advice. Option prices from Dhan; probabilities from Black-Scholes assumptions, which understate big moves.</p>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const fmt = (x, d = 0) => x == null || isNaN(x) ? "–" : Number(x).toLocaleString("en-IN", {minimumFractionDigits: d, maximumFractionDigits: d});
+const rs = x => x == null || isNaN(x) ? "–" : (x < 0 ? "−₹" : "₹") + fmt(Math.abs(x));
+const sgn = (x, d = 0) => x == null ? "–" : (x > 0 ? "+" : x < 0 ? "−" : "") + fmt(Math.abs(x), d);
+const cls = x => x > 0 ? "pos" : x < 0 ? "neg" : "mut";
+const store = {get(k, d) { try { const v = localStorage.getItem("olab." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+               set(k, v) { try { localStorage.setItem("olab." + k, JSON.stringify(v)); } catch {} }};
+
+// ── Black-Scholes (same maths as the server) ──────────────────────────────────────────────────
+const R = 0.065, YEAR = 365;
+function erf(x) { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return s * y; }
+const N = x => 0.5 * (1 + erf(x / Math.SQRT2));
+const pdf = x => Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI);
+function bs(S, K, tY, ivPct, kind) {
+  const v = Math.max(ivPct, 0.01) / 100;
+  if (tY <= 0) return {p: kind === "CE" ? Math.max(0, S - K) : Math.max(0, K - S), delta: kind === "CE" ? (S > K ? 1 : 0) : (S < K ? -1 : 0), gamma: 0, theta: 0, vega: 0, itm: kind === "CE" ? +(S > K) : +(S < K)};
+  const sq = v * Math.sqrt(tY), d1 = (Math.log(S / K) + (R + v * v / 2) * tY) / sq, d2 = d1 - sq, disc = Math.exp(-R * tY);
+  const g = pdf(d1) / (S * sq), vega = S * pdf(d1) * Math.sqrt(tY) / 100, com = -S * pdf(d1) * v / (2 * Math.sqrt(tY));
+  if (kind === "CE") return {p: S * N(d1) - K * disc * N(d2), delta: N(d1), gamma: g, theta: (com - R * K * disc * N(d2)) / YEAR, vega, itm: N(d2), d1, d2};
+  return {p: K * disc * N(-d2) - S * N(-d1), delta: N(d1) - 1, gamma: g, theta: (com + R * K * disc * N(-d2)) / YEAR, vega, itm: N(-d2), d1, d2};
+}
+function probBelow(S, x, tY, iv) { const v = iv / 100; return N((Math.log(x / S) + v * v * tY / 2) / (v * Math.sqrt(tY))); }
+function lognormalAvg(f, S, tY, iv, n = 500, disc = true) {   // risk-neutral, like Black-Scholes
+  const v = iv / 100 * Math.sqrt(tY), mu = Math.log(S) + R * tY - v * v / 2; let t = 0, w = 0;
+  for (let i = 0; i <= n; i++) { const z = -6 + 12 * i / n, wt = pdf(z); t += wt * f(Math.exp(mu + v * z)); w += wt; } return t / w * (disc ? Math.exp(-R * tY) : 1);
+}
+
+// ── SVG helpers ───────────────────────────────────────────────────────────────────────────────
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs = {}, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function txt(parent, x, y, s, attrs = {}) { const t = el("text", Object.assign({x, y}, attrs), parent); t.textContent = s; return t; }
+function niceTicks(lo, hi, n = 5) { const span = hi - lo || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= step0) || mag * 10; const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10)); return out; }
+function lineChart(box, series, o = {}) {
+  box.innerHTML = ""; const W = 640, H = o.h || 260, L = 54, Rr = 24, T = 12, B = 34;
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": o.label || "chart"}, box);
+  const xs = series.flatMap(s => s.pts.map(p => p[0])), ys = series.flatMap(s => s.pts.map(p => p[1])).concat(o.yIncl || []);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); if (y0 === y1) { y0 -= 1; y1 += 1; }
+  const pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
+  const X = x => L + (o.xRev ? (x1 - x) : (x - x0)) / (x1 - x0) * (W - L - Rr), Y = y => T + (y1 - y) / (y1 - y0) * (H - T - B);
+  for (const t of niceTicks(y0, y1, 5)) { el("line", {x1: L, x2: W - Rr, y1: Y(t), y2: Y(t), stroke: "#252b35"}, svg); txt(svg, L - 6, Y(t) + 4, (o.yfmt || fmt)(t), {"text-anchor": "end"}); }
+  for (const t of niceTicks(x0, x1, 6)) txt(svg, X(t), H - B + 16, (o.xfmt || fmt)(t), {"text-anchor": "middle"});
+  if (o.xlabel) txt(svg, (L + W) / 2, H - 4, o.xlabel, {"text-anchor": "middle"});
+  if (o.vline != null && o.vline >= x0 && o.vline <= x1) el("line", {x1: X(o.vline), x2: X(o.vline), y1: T, y2: H - B, stroke: "#c9a45c", "stroke-dasharray": "3 3"}, svg);
+  for (const s of series) el("polyline", {points: s.pts.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" "), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-dasharray": s.dash || ""}, svg);
+  const lg = document.createElement("div"); lg.className = "legend";
+  lg.innerHTML = series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join(""); box.appendChild(lg);
+}
+
+// ── State and loading ─────────────────────────────────────────────────────────────────────────
+let D = null, timer = null;
+function msg(t, err) { const m = $("msg"); m.textContent = t || ""; m.className = "msg" + (t ? " show" : "") + (err ? " err" : ""); }
+async function load() {
+  const exp = $("expiry").value || store.get("expiry", "");
+  try {
+    const r = await fetch("/api/optionlab" + (exp ? "?expiry=" + encodeURIComponent(exp) : ""), {credentials: "same-origin"});
+    if (r.status === 401) { msg("Sign in on the Market Desk first, then come back.", true); return; }
+    const d = await r.json();
+    fillExpiries(d.expiries || [], d.expiry);
+    if (d.error) { msg(d.error, true); return; }
+    D = d; msg(d.stale || ""); render();
+  } catch (e) { msg("Couldn't reach the server: " + e.message, true); }
+}
+function fillExpiries(list, cur) {
+  const s = $("expiry"), have = [...s.options].map(o => o.value).join();
+  if (have !== list.join()) s.innerHTML = list.map(e => `<option value="${e}">${expLabel(e)}</option>`).join("");
+  if (cur) s.value = cur;
+}
+function expLabel(e) { const d = new Date(e + "T00:00:00"); return d.toLocaleDateString("en-IN", {weekday: "short", day: "2-digit", month: "short"}); }
+
+function render() {
+  $("demoChip").hidden = !D.demo; $("at").textContent = D.at || "";
+  $("expLabel").textContent = "· expiry " + expLabel(D.expiry) + " · " + (D.hours_left < 30 ? fmt(D.hours_left, 1) + " h left" : fmt(D.t_days, 1) + " days left");
+  $("lotSize").textContent = D.lot;
+  renderLive(); renderPlans(); seedLab(); renderLearn();
+  if (!legs.length) preset("Iron condor");
+  renderBuilder();
+}
+
+// ── Live map ──────────────────────────────────────────────────────────────────────────────────
+function renderLive() {
+  const v = D.vol, s = D.sellers;
+  $("summary").innerHTML = D.summary.map(l => `<li>${esc(l)}</li>`).join("");
+  const k = (l, val, sub, c = "") => `<div class="kpi"><div class="l">${l}</div><div class="v ${c}">${val}</div><div class="s">${sub || ""}</div></div>`;
+  $("kpis").innerHTML = [
+    k("NIFTY", fmt(D.spot, 1), `ATM ${fmt(v.atm)} · lot ${D.lot}`),
+    k("Expected move (1σ)", "±" + fmt(v.move_1sd), `${fmt(v.range_1sd[0])} – ${fmt(v.range_1sd[1])} · ${v.move_pct}%`),
+    k("ATM straddle", fmt(v.straddle, 1), `Break-evens ${fmt(v.straddle_be[0])} / ${fmt(v.straddle_be[1])}`),
+    k("IV vs realised", `${fmt(v.atm_iv, 1)}% / ${v.rv20 == null ? "–" : fmt(v.rv20, 1) + "%"}`, v.edge == null ? "" : `Seller edge ${sgn(v.edge, 1)} vol pts`, v.edge > 1 ? "neg" : v.edge < -1 ? "pos" : ""),
+    k("Theta per lot / day", rs(v.theta_lot), v.theta_hour != null ? `About ${rs(v.theta_hour * D.lot)} an hour today` : "ATM straddle, NIFTY unchanged"),
+    k("Sellers' range", `${fmt(s.put_wall)} – ${fmt(s.call_wall)}`, `${s.p_inside}% chance NIFTY expires inside`),
+    k("Max pain", fmt(s.max_pain), `${sgn(s.max_pain - D.spot)} pts from NIFTY`),
+    k("PCR (OI)", s.pcr ?? "–", s.pcr_change != null ? `Today's change ${s.pcr_change}` : "", s.pcr > 1.2 ? "pos" : s.pcr < 0.8 ? "neg" : ""),
+  ].join("");
+  oiChart(); flows(); painChart(); gexBox(); chainTable();
+}
+
+function oiChart() {
+  const box = $("oiChart"); box.innerHTML = "";
+  const rows = D.strikes, W = 900, H = 300, L = 46, Rr = 8, T = 18, B = 34, n = rows.length, cw = (W - L - Rr) / n;
+  const max = Math.max(...rows.flatMap(r => [r.ce.oi, r.pe.oi, r.ce.oi - (r.ce.doi || 0), r.pe.oi - (r.pe.doi || 0)])) || 1;
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Open interest by strike"}, box);
+  const X = k => L + (k - rows[0].k) / ((rows[n - 1].k - rows[0].k) || 1) * (W - L - Rr - cw) + cw / 2, Y = x => T + (1 - x / max) * (H - T - B);
+  const [lo1, hi1] = D.vol.range_1sd;
+  el("rect", {x: X(Math.max(lo1, rows[0].k)), y: T, width: Math.max(0, X(Math.min(hi1, rows[n - 1].k)) - X(Math.max(lo1, rows[0].k))), height: H - T - B, fill: "rgba(107,155,209,.10)"}, svg);
+  for (const t of niceTicks(0, max, 4)) { el("line", {x1: L, x2: W - Rr, y1: Y(t), y2: Y(t), stroke: "#1f252e"}, svg); txt(svg, L - 6, Y(t) + 4, t >= 1e7 ? fmt(t / 1e7, 1) + "Cr" : fmt(t / 1e5, 0) + "L", {"text-anchor": "end"}); }
+  const bw = Math.max(2, cw * 0.36);
+  rows.forEach((r, i) => {
+    [["ce", -bw - 1, "#d9534f", "#ff8e8a"], ["pe", 1, "#2fa37d", "#6fe0b5"]].forEach(([side, off, c, bright]) => {
+      const o = r[side], x = X(r.k) + off, prev = o.oi - (o.doi || 0), base = Math.min(o.oi, prev);
+      el("rect", {x, y: Y(base), width: bw, height: Y(0) - Y(base), fill: c, opacity: .78}, svg);
+      if (o.doi > 0) el("rect", {x, y: Y(o.oi), width: bw, height: Y(base) - Y(o.oi), fill: bright}, svg);
+      if (o.doi < 0) el("rect", {x: x + .5, y: Y(prev), width: bw - 1, height: Y(o.oi) - Y(prev), fill: "none", stroke: c, "stroke-dasharray": "2 2"}, svg);
+    });
+    if (i % Math.ceil(n / 12) === 0) txt(svg, X(r.k), H - B + 15, fmt(r.k), {"text-anchor": "middle"});
+    const hit = el("rect", {x: X(r.k) - cw / 2, y: T, width: cw, height: H - T - B, fill: "transparent", style: "cursor:pointer"}, svg);
+    const show = () => { const c = r.ce, p = r.pe;
+      $("oiHover").innerHTML = `<b>${fmt(r.k)}</b> · Call OI ${fmt(c.oi / D.lot)} lots (${sgn((c.doi || 0) / D.lot)}) <span class="b-${c.build || ""}">${c.build || ""}</span> · `
+        + `Put OI ${fmt(p.oi / D.lot)} lots (${sgn((p.doi || 0) / D.lot)}) <span class="b-${p.build || ""}">${p.build || ""}</span> · CE ${fmt(c.ltp, 1)} / PE ${fmt(p.ltp, 1)}`; };
+    hit.addEventListener("pointerenter", show); hit.addEventListener("click", show);
+  });
+  const right = D.sellers.max_pain >= D.spot;          // labels go on opposite sides so they never overlap
+  const mark = (k, color, label, side) => { if (k < rows[0].k || k > rows[n - 1].k) return;
+    el("line", {x1: X(k), x2: X(k), y1: T - 4, y2: H - B, stroke: color, "stroke-width": 1.5, "stroke-dasharray": label === "NIFTY" ? "" : "4 3"}, svg);
+    txt(svg, X(k) + side * 4, T + 2, label, {"text-anchor": side > 0 ? "start" : "end", style: `fill:${color};font-weight:600`}); };
+  mark(D.sellers.max_pain, "#a88bd6", "Max pain", right ? 1 : -1);
+  mark(D.spot, "#c9a45c", "NIFTY", right ? -1 : 1);
+}
+
+function flows() {
+  const m = D.money, keys = [["writing", "Writing (sellers adding)"], ["covering", "Covering (sellers exiting)"], ["buying", "Buying"], ["unwinding", "Unwinding"]];
+  const tot = Math.max(1e-9, ...keys.map(([b]) => m[b].CE + m[b].PE));
+  $("flowSplit").innerHTML = keys.map(([b, l]) => `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;font-size:13px"><span class="b-${b}">${l}</span>
+      <span class="mut">Calls ₹${fmt(m[b].CE, 1)} Cr · Puts ₹${fmt(m[b].PE, 1)} Cr</span></div>
+      <div class="bar"><span style="width:${m[b].CE / tot * 100}%;background:#d9534f"></span><span style="width:${m[b].PE / tot * 100}%;background:#2fa37d"></span></div></div>`).join("")
+    + (D.sellers.bias_note ? `<p style="margin:10px 0 0"><span class="chip ${D.sellers.bias === "bullish" ? "bull" : D.sellers.bias === "bearish" ? "bear" : ""}">${D.sellers.bias}</span> ${esc(D.sellers.bias_note)}</p>` : "");
+  $("flowTbl").innerHTML = `<tr><th style="text-align:left">Strike</th><th style="text-align:left">Who</th><th>OI chg (lots)</th><th>Price chg</th><th>₹ Cr</th></tr>`
+    + (m.top.length ? m.top.map(f => `<tr><td style="text-align:left">${fmt(f.k)} ${f.kind}</td><td style="text-align:left" class="b-${f.build}">${f.build}</td>
+      <td class="${cls(f.doi)}">${sgn(f.doi / D.lot)}</td><td class="${cls(f.chg)}">${sgn(f.chg, 1)}</td><td>${fmt(f.cr, 1)}</td></tr>`).join("")
+      : `<tr><td colspan="5" class="mut" style="text-align:left">No OI change data yet (it starts after the open).</td></tr>`);
+}
+
+function painChart() {
+  const c = D.sellers.pain_curve;
+  lineChart($("painChart"), [{name: "Payout to buyers (₹ Cr)", color: "#a88bd6", pts: c}], {h: 220, vline: D.spot, xfmt: x => fmt(x), yfmt: y => fmt(y, 0), label: "Max pain curve"});
+}
+function gexBox() {
+  const g = D.gex; if (!g) { $("gexBox").innerHTML = ""; return; }
+  $("gexBox").innerHTML = `<div class="stat"><div class="l">Dealer gamma</div><div class="v ${g.regime === "pos" ? "pos" : "neg"}">${g.regime === "pos" ? "Positive: range / pin" : "Negative: trending"}</div>
+    <div class="l" style="margin-top:4px">${esc(g.note)}${g.flip ? ` Gamma flip ≈ ${fmt(g.flip)}.` : ""}</div></div>`;
+}
+
+function chainTable() {
+  const s = D.sellers, lot = D.lot;
+  const side = (o, itm) => [`<td class="${itm ? "itm" : ""}">${fmt(o.oi / lot)}</td>`, `<td class="${cls(o.doi)} ${itm ? "itm" : ""}">${o.doi == null ? "–" : sgn(o.doi / lot)}</td>`,
+    `<td class="b-${o.build || ""} ${itm ? "itm" : ""}" style="text-align:center">${o.build || ""}</td>`, `<td class="${itm ? "itm" : ""}">${fmt(o.iv, 1)}</td>`,
+    `<td class="${itm ? "itm" : ""}">${fmt(o.delta, 2)}</td>`, `<td class="${itm ? "itm" : ""}">${fmt(o.theta, 1)}</td>`, `<td class="${itm ? "itm" : ""}">${fmt(o.p_itm * 100, 0)}%</td>`,
+    `<td class="${itm ? "itm" : ""}"><b>${fmt(o.ltp, 1)}</b> <span class="${cls(o.chg)}" style="font-size:11px">${o.chg == null ? "" : sgn(o.chg, 1)}</span></td>`];
+  const head = ["OI", "OI chg", "Build", "IV", "Δ", "θ/day", "P(ITM)", "Price"];
+  let h = `<thead><tr>${head.map(x => `<th>${x}</th>`).join("")}<th style="text-align:center">CALL · Strike · PUT</th>${[...head].reverse().map(x => `<th>${x}</th>`).join("")}</tr></thead><tbody>`;
+  for (const r of D.strikes) {
+    const tag = r.k === s.call_wall ? " 🧱" : r.k === s.put_wall ? " 🧱" : r.k === s.max_pain ? " ◎" : "";
+    h += `<tr class="${r.k === D.vol.atm ? "atm" : ""}">${side(r.ce, r.k < D.spot).join("")}<td class="k">${fmt(r.k)}${tag}</td>${side(r.pe, r.k > D.spot).reverse().join("")}</tr>`;
+  }
+  $("chainTbl").innerHTML = h + "</tbody>";
+  const atmRow = $("chainTbl").querySelector("tr.atm");
+  if (atmRow && !chainTable.done) { const box = $("chainTbl").parentElement; box.scrollTop = atmRow.offsetTop - box.clientHeight / 2; chainTable.done = true; }
+}
+
+// ── Plans ─────────────────────────────────────────────────────────────────────────────────────
+function budget() { return (+$("cap").value || 0) * (+$("riskPct").value || 0) / 100; }
+function renderPlans() {
+  const b = budget(), buys = D.plans.filter(p => p.type === "buy"), sp = D.plans.filter(p => p.type === "spread");
+  $("buyPlans").innerHTML = buys.map(p => {
+    const lots = Math.floor(b / p.risk_lot), edgeOk = p.p_win >= p.p_need;
+    return `<div class="plan ${p.status}"><h3>${esc(p.name)} <span class="chip ${p.kind === "CE" ? "bull" : "bear"}">${p.leg}</span>
+        <span class="chip ${p.status === "near" ? "gold" : ""}">${p.status === "near" ? "NIFTY is near: watch now" : `Waiting: ${fmt(p.distance)} pts away`}</span></h3>
+      <div class="why">${esc(p.why)}</div>
+      <div class="lv"><span class="h"></span><span class="h">Entry</span><span class="h">Stop</span><span class="h">Target</span>
+        <span class="h">NIFTY</span><b>${fmt(p.nifty.entry)}</b><b class="neg">${fmt(p.nifty.sl)}</b><b class="pos">${fmt(p.nifty.target)}</b>
+        <span class="h">Option</span><b>${fmt(p.premium.entry, 1)}</b><b class="neg">${fmt(p.premium.sl, 1)}</b><b class="pos">${fmt(p.premium.target, 1)}</b></div>
+      <div class="stats">
+        <div class="stat"><div class="l">Risk / lot</div><div class="v neg">${rs(p.risk_lot)}</div></div>
+        <div class="stat"><div class="l">Reward / lot</div><div class="v pos">${rs(p.reward_lot)}</div></div>
+        <div class="stat"><div class="l">Reward : risk</div><div class="v">1 : ${fmt(p.rr, 1)}</div></div>
+        <div class="stat"><div class="l">Lots for your risk</div><div class="v">${lots > 0 ? lots : "0 (risk too small)"}</div></div>
+        <div class="stat"><div class="l">Win-rate needed</div><div class="v">${p.p_need}%</div></div>
+        <div class="stat"><div class="l">No-edge win-rate</div><div class="v ${edgeOk ? "pos" : "neg"}">${p.p_win}%</div></div>
+        <div class="stat"><div class="l">Delta · θ per hour</div><div class="v">${fmt(p.delta, 2)} · ${fmt(p.theta_hour, 1)}</div></div>
+        <div class="stat"><div class="l">Price now</div><div class="v">${fmt(p.premium.now, 1)}</div></div>
+      </div></div>`;
+  }).join("") || `<p class="mut">No buy plans for this chain.</p>`;
+  $("spreadPlans").innerHTML = sp.map((p, i) => {
+    const lots = Math.floor(b / p.max_loss_lot);
+    return `<div class="plan"><h3>${esc(p.name)} <span class="chip gold">POP ${p.pop}%</span></h3><div class="why">${esc(p.why)}</div>
+      <div class="legs">${p.legs.map(esc).join("<br>")}</div><div id="spc${i}"></div>
+      <div class="stats">
+        <div class="stat"><div class="l">Credit / lot</div><div class="v pos">${rs(p.credit_lot)}</div></div>
+        <div class="stat"><div class="l">Max loss / lot</div><div class="v neg">${rs(p.max_loss_lot)}</div></div>
+        <div class="stat"><div class="l">Break-even</div><div class="v">${p.breakevens.map(x => fmt(x)).join(" / ")}</div></div>
+        <div class="stat"><div class="l">Lots for your risk</div><div class="v">${lots > 0 ? lots : 0}</div></div>
+        <div class="stat"><div class="l">EV / lot at IV</div><div class="v ${cls(p.ev_iv_lot)}">${rs(p.ev_iv_lot)}</div></div>
+        <div class="stat"><div class="l">EV / lot at RV</div><div class="v ${cls(p.ev_rv_lot)}">${rs(p.ev_rv_lot)}</div></div>
+      </div><p class="why" style="margin:10px 0 0">${esc(p.exit)} ${esc(p.margin_note)}</p>
+      <button class="ghost sm" data-load="${i}" style="margin-top:8px">Open in builder</button></div>`;
+  }).join("") || `<p class="mut">No hedged sells available.</p>`;
+  sp.forEach((p, i) => { const L = parseLegs(p.legs); payoff($(`spc${i}`), L, 160, false); });
+  document.querySelectorAll("[data-load]").forEach(b => b.onclick = () => { legs = parseLegs(sp[+b.dataset.load].legs); renderBuilder(); go("build"); });
+}
+function parseLegs(strs) { return strs.map(s => { const m = s.match(/(BUY|SELL) (\d+) (CE|PE) @ ([\d.]+)/); return {side: m[1] === "BUY" ? 1 : -1, k: +m[2], kind: m[3], lots: 1, px: +m[4]}; }); }
+
+// ── Price lab ─────────────────────────────────────────────────────────────────────────────────
+let seeded = false;
+function seedLab() {
+  if (seeded) return; seeded = true;
+  $("lS").value = Math.round(D.spot); $("lK").value = D.vol.atm; $("lT").value = Math.max(0.05, +D.t_days.toFixed(2)); $("lV").value = D.vol.atm_iv; labRender();
+}
+function labIn() { return {S: +$("lS").value, K: +$("lK").value, d: Math.max(+$("lT").value, 0.01), iv: +$("lV").value, kind: $("lC").value}; }
+function labRender() {
+  const {S, K, d, iv, kind} = labIn(); if (!S || !K || !iv) return;
+  const t = d / YEAR, g = bs(S, K, t, iv, kind), intr = kind === "CE" ? Math.max(0, S - K) : Math.max(0, K - S), lot = D ? D.lot : 75;
+  const sd = S * iv / 100 * Math.sqrt(t), touch = Math.min(1, 2 * (kind === "CE" ? 1 - probBelow(S, K, t, iv) : probBelow(S, K, t, iv)));
+  const st = (l, v, c = "") => `<div class="stat"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`;
+  $("labOut").innerHTML = st("Price", fmt(g.p, 2)) + st("Intrinsic", fmt(intr, 2)) + st("Time value", fmt(g.p - intr, 2)) + st("Per lot", rs(g.p * lot))
+    + st("Delta", fmt(g.delta, 3)) + st("Gamma", fmt(g.gamma, 5)) + st("Theta / day", fmt(g.theta, 2), "neg") + st("Vega / 1% IV", fmt(g.vega, 2))
+    + st("P(ITM at expiry)", fmt(g.itm * 100, 1) + "%") + st("P(touch before)", fmt(touch * 100, 1) + "%") + st("1σ move", "±" + fmt(sd, 0)) + st("Seller keeps all", fmt((1 - g.itm) * 100, 1) + "%");
+  $("labEq").innerHTML = `t = ${fmt(d, 2)} / 365 = ${t.toFixed(5)} yr,  σ√t = ${(iv / 100 * Math.sqrt(t)).toFixed(5)}<br>d1 = ${g.d1 != null ? g.d1.toFixed(4) : "–"},  d2 = ${g.d2 != null ? g.d2.toFixed(4) : "–"},  N(d1) = ${g.d1 != null ? N(g.d1).toFixed(4) : "–"},  N(d2) = ${g.d2 != null ? N(g.d2).toFixed(4) : "–"}`;
+  // decay chart: ATM and two OTM strikes, days left from 7 to 0.02
+  const step = 50, otm = kind === "CE" ? 1 : -1, strikes = [K, K + otm * step * 2, K + otm * step * 4], cols = ["#c9a45c", "#6b9bd1", "#a88bd6"];
+  const days = []; for (let x = Math.max(7, d); x >= 0.02; x -= Math.max(7, d) / 120) days.push(x);
+  lineChart($("decayChart"), strikes.map((k, i) => ({name: `${k} ${kind}`, color: cols[i], pts: days.map(x => [x, bs(S, k, x / YEAR, iv, kind).p])})),
+    {xRev: true, xlabel: "days to expiry →  0", vline: d, yfmt: y => fmt(y, 0), xfmt: x => fmt(x, 1), label: "Premium decay"});
+  const sp = []; for (let x = K - 400; x <= K + 400; x += 8) sp.push(x);
+  lineChart($("deltaChart"), [[5, "#6b9bd1"], [2, "#a88bd6"], [0.5, "#c9a45c"], [1 / 24 * 1.5, "#d9534f"]].map(([dd, c]) => ({name: dd < 0.1 ? "90 min left" : dd + " days left", color: c, pts: sp.map(x => [x, bs(x, K, dd / YEAR, iv, kind).delta])})),
+    {xlabel: "NIFTY", vline: S, yfmt: y => fmt(y, 2), label: "Delta vs NIFTY"});
+  whatIf();
+}
+function whatIf() {
+  const {S, K, d, iv, kind} = labIn(), dS = +$("wS").value || 0, hrs = +$("wH").value || 0, dv = +$("wV").value || 0, lots = Math.max(1, +$("wL").value || 1), lot = D ? D.lot : 75, q = lots * lot;
+  const t = d / YEAR, t2 = Math.max(d - hrs / 24, 0) / YEAR, g = bs(S, K, t, iv, kind), g2 = bs(S + dS, K, t2, iv + dv, kind);
+  const parts = {Delta: g.delta * dS, Gamma: 0.5 * g.gamma * dS * dS, Theta: g.theta * hrs / 24, Vega: g.vega * dv}, approx = Object.values(parts).reduce((a, b) => a + b, 0);
+  const st = (l, v, c = "") => `<div class="stat"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`;
+  $("whatOut").innerHTML = Object.entries(parts).map(([k, v]) => st(`${k} part`, `${sgn(v, 1)} · ${rs(v * q)}`, cls(v))).join("")
+    + st("Greeks total", `${sgn(approx, 1)} · ${rs(approx * q)}`, cls(approx)) + st("Exact reprice", `${fmt(g.p, 1)} → ${fmt(g2.p, 1)}`) + st("Exact P&L", rs((g2.p - g.p) * q), cls(g2.p - g.p));
+}
+
+// ── Builder ───────────────────────────────────────────────────────────────────────────────────
+let legs = [];
+function chainPx(k, kind) { if (!D) return null; const r = D.strikes.find(r => r.k === k); return r ? r[kind.toLowerCase()].ltp : null; }
+function ivAt(k, kind) { if (!D) return 12; const r = D.strikes.find(r => r.k === k); return (r && r[kind.toLowerCase()].iv) || D.vol.atm_iv; }
+function tYears() { return D ? D.t_days / YEAR : 3 / YEAR; }
+function legPx(L) { return L.px != null && L.px !== "" ? +L.px : (chainPx(L.k, L.kind) ?? bs(D ? D.spot : 26000, L.k, tYears(), ivAt(L.k, L.kind), L.kind).p); }
+function preset(name) {
+  if (!D) return; const s = D.sellers, a = D.vol.atm, w = Math.max(100, Math.round(D.vol.move_1sd / 2 / 50) * 50);
+  const cw = s.call_wall > D.spot ? s.call_wall : a + 2 * w, pw = s.put_wall < D.spot ? s.put_wall : a - 2 * w;
+  const P = {"Iron condor": [[-1, cw, "CE"], [1, cw + w, "CE"], [-1, pw, "PE"], [1, pw - w, "PE"]], "Short straddle": [[-1, a, "CE"], [-1, a, "PE"]],
+    "Short strangle": [[-1, cw, "CE"], [-1, pw, "PE"]], "Iron fly": [[-1, a, "CE"], [-1, a, "PE"], [1, a + w, "CE"], [1, a - w, "PE"]],
+    "Bull call spread": [[1, a, "CE"], [-1, a + w, "CE"]], "Bear put spread": [[1, a, "PE"], [-1, a - w, "PE"]], "Long straddle": [[1, a, "CE"], [1, a, "PE"]]}[name];
+  legs = P.map(([side, k, kind]) => ({side, k, kind, lots: 1, px: chainPx(k, kind)}));
+}
+function renderBuilder() {
+  $("presets").innerHTML = ["Iron condor", "Short straddle", "Short strangle", "Iron fly", "Bull call spread", "Bear put spread", "Long straddle"].map(p => `<button class="ghost sm" data-pre="${p}">${p}</button>`).join("");
+  document.querySelectorAll("[data-pre]").forEach(b => b.onclick = () => { preset(b.dataset.pre); renderBuilder(); });
+  const strikes = D ? D.strikes.map(r => r.k) : [];
+  $("legs").innerHTML = legs.map((L, i) => `<div class="legrow" data-i="${i}">
+      <select data-f="side"><option value="1" ${L.side > 0 ? "selected" : ""}>Buy</option><option value="-1" ${L.side < 0 ? "selected" : ""}>Sell</option></select>
+      <select data-f="kind"><option ${L.kind === "CE" ? "selected" : ""}>CE</option><option ${L.kind === "PE" ? "selected" : ""}>PE</option></select>
+      <select data-f="k">${(strikes.includes(L.k) ? strikes : [...strikes, L.k].sort((a, b) => a - b)).map(k => `<option ${k === L.k ? "selected" : ""}>${k}</option>`).join("")}</select>
+      <input data-f="lots" type="number" min="1" step="1" value="${L.lots}" aria-label="Lots">
+      <input data-f="px" type="number" step="0.05" value="${legPx(L).toFixed(2)}" aria-label="Price">
+      <button class="ghost sm" data-del="${i}" aria-label="Remove leg">✕</button></div>`).join("") || `<p class="mut">No legs yet.</p>`;
+  document.querySelectorAll(".legrow").forEach(row => {
+    const L = legs[+row.dataset.i];
+    row.querySelectorAll("[data-f]").forEach(inp => inp.onchange = () => {
+      const f = inp.dataset.f; L[f] = f === "kind" ? inp.value : +inp.value;
+      if (f === "k" || f === "kind") L.px = chainPx(L.k, L.kind);
+      renderBuilder(); });
+  });
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { legs.splice(+b.dataset.del, 1); renderBuilder(); });
+  if (!D || !legs.length) { $("payChart").innerHTML = ""; $("buildOut").innerHTML = ""; return; }
+  const r = payoff($("payChart"), legs, 300, true), st = (l, v, c = "") => `<div class="stat"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`;
+  $("buildOut").innerHTML = st(r.net >= 0 ? "Credit received" : "Debit paid", rs(Math.abs(r.net)), r.net >= 0 ? "pos" : "neg")
+    + st("Max profit", r.maxP > 1e8 ? "Unlimited" : rs(r.maxP), "pos") + st("Max loss", r.maxL < -1e8 ? "Unlimited" : rs(r.maxL), "neg")
+    + st("Break-even", r.bes.map(x => fmt(x)).join(" / ") || "–") + st("Chance of profit", fmt(r.pop * 100, 1) + "%")
+    + st("EV at IV", rs(r.evIV), cls(r.evIV)) + st("EV at RV", r.evRV == null ? "–" : rs(r.evRV), cls(r.evRV))
+    + st("Net delta", fmt(r.g.delta, 1)) + st("Net theta / day", rs(r.g.theta), cls(r.g.theta)) + st("Net vega / 1%", rs(r.g.vega), cls(r.g.vega));
+}
+function payoff(box, L, h, full) {
+  const lot = D.lot, S = D.spot, t = tYears(), sd = D.vol.move_1sd;
+  const ks = L.map(l => l.k), lo = Math.min(S - 3 * sd, ...ks) - 100, hi = Math.max(S + 3 * sd, ...ks) + 100;
+  const net = L.reduce((a, l) => a - l.side * legPx(l) * l.lots * lot, 0);
+  const atExp = x => L.reduce((a, l) => a + l.side * l.lots * lot * (l.kind === "CE" ? Math.max(0, x - l.k) : Math.max(0, l.k - x)), net);
+  const now = x => L.reduce((a, l) => a + l.side * l.lots * lot * (bs(x, l.k, t, ivAt(l.k, l.kind), l.kind).p - legPx(l)), 0);
+  const xs = []; for (let i = 0; i <= 240; i++) xs.push(lo + (hi - lo) * i / 240);
+  xs.push(...ks); xs.sort((a, b) => a - b);             // exact max profit/loss sit on the strikes
+  const e = xs.map(x => [x, atExp(x)]), n = xs.map(x => [x, now(x)]);
+  // chart
+  box.innerHTML = ""; const W = 640, H = h, Lm = 58, Rm = 10, T = 10, B = 26;
+  const ys = e.map(p => p[1]).concat(n.map(p => p[1]), [0]); let y0 = Math.min(...ys), y1 = Math.max(...ys); const pad = (y1 - y0) * .08 || 1; y0 -= pad; y1 += pad;
+  const X = x => Lm + (x - lo) / (hi - lo) * (W - Lm - Rm), Y = y => T + (y1 - y) / (y1 - y0) * (H - T - B);
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Payoff"}, box);
+  el("rect", {x: X(S - sd), y: T, width: X(S + sd) - X(S - sd), height: H - T - B, fill: "rgba(107,155,209,.10)"}, svg);
+  for (const tk of niceTicks(y0, y1, 4)) { el("line", {x1: Lm, x2: W - Rm, y1: Y(tk), y2: Y(tk), stroke: tk === 0 ? "#4a5260" : "#1f252e"}, svg); txt(svg, Lm - 6, Y(tk) + 4, rs(tk), {"text-anchor": "end"}); }
+  for (const tk of niceTicks(lo, hi, 6)) txt(svg, X(tk), H - 8, fmt(tk), {"text-anchor": "middle"});
+  const id = "c" + Math.random().toString(36).slice(2), defs = el("defs", {}, svg);
+  el("rect", {x: 0, y: 0, width: W, height: Y(0)}, el("clipPath", {id: id + "u"}, defs)); el("rect", {x: 0, y: Y(0), width: W, height: H}, el("clipPath", {id: id + "d"}, defs));
+  const area = "M" + X(lo) + "," + Y(0) + " " + e.map(p => "L" + X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ") + " L" + X(hi) + "," + Y(0) + "Z";
+  el("path", {d: area, fill: "rgba(47,163,125,.22)", "clip-path": `url(#${id}u)`}, svg); el("path", {d: area, fill: "rgba(217,83,79,.22)", "clip-path": `url(#${id}d)`}, svg);
+  el("polyline", {points: e.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" "), fill: "none", stroke: "#e7e2d6", "stroke-width": 2}, svg);
+  if (full) el("polyline", {points: n.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" "), fill: "none", stroke: "#c9a45c", "stroke-width": 1.6, "stroke-dasharray": "5 4"}, svg);
+  el("line", {x1: X(S), x2: X(S), y1: T, y2: H - B, stroke: "#c9a45c"}, svg);
+  if (!full) return {};
+  const bes = []; for (let i = 1; i < e.length; i++) if ((e[i - 1][1] < 0) !== (e[i][1] < 0)) { const [a, b] = [e[i - 1], e[i]]; bes.push(Math.round(a[0] + (b[0] - a[0]) * (-a[1]) / (b[1] - a[1]))); }
+  const slopeHi = atExp(hi + 1000) - atExp(hi), slopeLo = atExp(lo - 1000) - atExp(lo);
+  const vals = e.map(p => p[1]), maxP = (slopeHi > 1 || slopeLo > 1) ? Infinity : Math.max(...vals), maxL = (slopeHi < -1 || slopeLo < -1) ? -Infinity : Math.min(...vals);
+  const iv = D.vol.atm_iv, rv = D.vol.rv20;
+  const pop = lognormalAvg(x => atExp(x) > 0 ? 1 : 0, S, t, iv, 800, false);
+  const g = L.reduce((a, l) => { const q = l.side * l.lots * lot, b = bs(S, l.k, t, ivAt(l.k, l.kind), l.kind); a.delta += q * b.delta; a.theta += q * b.theta; a.vega += q * b.vega; return a; }, {delta: 0, theta: 0, vega: 0});
+  return {net, bes, maxP, maxL, pop, g, evIV: lognormalAvg(atExp, S, t, iv), evRV: rv ? lognormalAvg(atExp, S, t, rv) : null};
+}
+
+// ── Learn (live numbers) ──────────────────────────────────────────────────────────────────────
+function renderLearn() {
+  const v = D.vol, t = D.t_days / YEAR, approx = 0.8 * D.spot * v.atm_iv / 100 * Math.sqrt(t);
+  $("lrn1").innerHTML = `Right now: 0.8 × ${fmt(D.spot)} × ${v.atm_iv}% × √(${fmt(D.t_days, 2)}/365) ≈ <b>${fmt(approx, 1)}</b>. The market's straddle is <b>${fmt(v.straddle, 1)}</b>.`;
+  $("lrn2").innerHTML = v.rv20 == null ? "" : `This week: IV ${v.atm_iv}% vs realised ${v.rv20}%. At realised volatility the ATM straddle would be worth about ${fmt(v.fair_straddle, 1)} instead of ${fmt(v.straddle, 1)}. ${esc(v.verdict || "")}`;
+}
+
+// ── Wiring ────────────────────────────────────────────────────────────────────────────────────
+function go(p) { document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
+$("tabs").addEventListener("click", e => { const b = e.target.closest(".tab"); if (b) go(b.dataset.p); });
+$("expiry").onchange = () => { store.set("expiry", $("expiry").value); seeded = false; legs = []; load(); };
+$("refresh").onclick = load;
+["lS", "lK", "lT", "lV", "lC"].forEach(id => $(id).addEventListener("input", labRender));
+["wS", "wH", "wV", "wL"].forEach(id => $(id).addEventListener("input", whatIf));
+["cap", "riskPct"].forEach(id => { $(id).value = store.get(id, $(id).value); $(id).addEventListener("input", () => { store.set(id, $(id).value); if (D) renderPlans(); }); });
+$("addLeg").onclick = () => { const k = D ? D.vol.atm : 26000; legs.push({side: -1, k, kind: "CE", lots: 1, px: chainPx(k, "CE")}); renderBuilder(); };
+go(store.get("tab", "live"));
+load();
+timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+</script>
+</body>
+</html>

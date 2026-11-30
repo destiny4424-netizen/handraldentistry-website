@@ -69,6 +69,28 @@ your Dhan account, and ranks the strongest bullish and bearish setups.
 Gold & Silver, Bank Nifty options, Expiry CAS, the scan funnel and extra market charts, and the backtest /
 compare / journal tools. While they are hidden, the Bank Nifty and CAS alerts are muted, and the Gold & Silver
 and CAS jobs don't use Dhan requests.
+## NIFTY Options Lab (`/options`)
+
+**Options Lab** in the tab bar opens a separate page for NIFTY weekly options (any of the next six expiries).
+It reads Dhan's NIFTY option chain at most once a minute. The maths is in `optionlab.py`, the page is `static/options.html`.
+
+- **Live map:** where the sellers sit (call wall, put wall, max pain, PCR, a chart of OI by strike with today's change),
+  the market's expected move (±1σ from ATM IV, ATM straddle), **IV vs NIFTY's 20-day realised volatility** (the
+  sellers' edge), theta per lot, and the chance NIFTY expires inside the sellers' range. Also **where the money went**:
+  OI change × premium per strike, sorted into writing, buying, short covering and long unwinding. Then the dealer-gamma
+  regime and an option chain with IV, delta, theta and P(ITM) per strike.
+- **Trade plans:** four option buys whose stop is a NIFTY level just behind a sellers' wall (bounce or rejection at
+  a wall, or a breakout or breakdown through it). Each is priced with Black-Scholes at entry, stop and target, with lots
+  sized to your capital and risk %. Each shows the win-rate the plan needs next to the no-edge win-rate. Plus three
+  hedged sells (iron condor, bull put spread, bear call spread) with max loss, break-evens, chance of profit, and
+  expected value at IV (about zero) and at realised volatility (the edge).
+- **Price lab:** Black-Scholes for one option with every intermediate number, a time-decay curve, delta vs NIFTY at
+  different times left (expiry-day gamma), and a what-if that splits P&L into delta, gamma, theta and vega.
+- **Strategy builder:** legs or presets at today's walls, payoff at expiry and now, net greeks, and EV at IV vs RV.
+- **The math:** plain-English notes on pricing, how sellers make money, reading OI, and the maths of a small stop-loss.
+
+Probabilities are model probabilities (lognormal), not predictions. Tests: `python3 -m unittest discover tests`.
+
 ## Setup (Windows)
 Unzip the folder and double-click **start.bat**. It does the rest:
 1. If Python isn't installed, it installs it, which takes a few minutes the first time.
