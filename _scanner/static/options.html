@@ -109,6 +109,7 @@
 <nav class="tabs" id="tabs">
   <button class="tab on" data-p="live">Live map</button>
   <button class="tab" data-p="plans">Trade plans</button>
+  <button class="tab" data-p="bt">Backtest</button>
   <button class="tab" data-p="lab">Price lab</button>
   <button class="tab" data-p="build">Strategy builder</button>
   <button class="tab" data-p="learn">The math</button>
@@ -183,6 +184,25 @@
           If your real win-rate is under the "needed" number, the plan loses money.</li>
       </ol>
     </div>
+  </section>
+
+  <!-- BACKTEST -->
+  <section class="page" id="p-bt">
+    <div class="panel">
+      <h2>Backtest the setups on past sessions</h2>
+      <p class="sub">Replays the trade plans on Dhan's expired NIFTY weekly options: 5-minute candles of the 21 strikes around ATM, with
+        their real prices, open interest and IV. Every morning at 9:30 the walls are read from open interest, exactly like the live page.
+        The buys are traded on NIFTY's 5-minute closes and priced from the strike's real candles. The spreads are sold at 9:30 and followed to expiry.
+        Results are per lot, after brokerage, STT, exchange charges, GST, stamp duty and 1 point of slippage. The first run downloads
+        about 500 small files from Dhan (a few minutes); later runs reuse them.</p>
+      <div class="row">
+        <label class="field" style="flex:0 1 160px">Trading sessions<input type="number" id="btN" min="20" max="400" step="10" value="200"></label>
+        <button id="btRun">Run backtest</button>
+        <span class="mut" id="btStatus" style="font-size:13px"></span>
+      </div>
+      <div class="bar" id="btBar" style="margin-top:10px;display:none"><span style="width:0;background:var(--gold)"></span></div>
+    </div>
+    <div id="btOut"></div>
   </section>
 
   <!-- PRICE LAB -->
@@ -520,6 +540,84 @@ function renderPlans() {
 }
 function parseLegs(strs) { return strs.map(s => { const m = s.match(/(BUY|SELL) (\d+) (CE|PE) @ ([\d.]+)/); return {side: m[1] === "BUY" ? 1 : -1, k: +m[2], kind: m[3], lots: 1, px: +m[4]}; }); }
 
+// ── Backtest ──────────────────────────────────────────────────────────────────────────────────
+let BT = null, btPoll = null, btVar = {buys: "base", spreads: "spreads"}, btFilter = "all";
+async function btLoad() {
+  try {
+    const r = await fetch("/api/optionlab/backtest", {credentials: "same-origin"}); if (!r.ok) return;
+    const d = await r.json(), bar = $("btBar");
+    $("btRun").disabled = d.running;
+    bar.style.display = d.running ? "flex" : "none";
+    bar.firstElementChild.style.width = (d.total ? d.done / d.total * 100 : 3) + "%";
+    $("btStatus").textContent = d.running ? `${d.step || "Working"}… ${d.total ? Math.round(d.done / d.total * 100) + "%" : ""}` : (d.error || "");
+    $("btStatus").className = d.error && !d.running ? "neg" : "mut";
+    if (d.report && (!BT || BT.at !== d.report.at)) { BT = d.report; btRender(); }
+    clearTimeout(btPoll); if (d.running) btPoll = setTimeout(btLoad, 1500);
+  } catch {}
+}
+async function btRun() {
+  $("btRun").disabled = true;
+  const r = await fetch("/api/optionlab/backtest", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({sessions: +$("btN").value || 200})});
+  if (!r.ok) { const d = await r.json().catch(() => ({})); $("btStatus").textContent = d.error || "Couldn't start"; }
+  btLoad();
+}
+function btTable(rows) {
+  return `<div class="tbl"><table><tr><th style="text-align:left">Setup</th><th>Trades</th><th>Win %</th><th>Avg win</th><th>Avg loss</th><th>Avg R</th>
+    <th>Profit factor</th><th>Net / lot</th><th>Per trade</th><th>Max drawdown</th></tr>` + rows.map(r => `<tr style="${r.key === "all" ? "font-weight:700" : ""}">
+    <td style="text-align:left">${esc(r.name)}</td><td>${r.trades}</td><td>${r.win_rate ?? "–"}</td><td class="pos">${rs(r.avg_win)}</td><td class="neg">${rs(r.avg_loss)}</td>
+    <td class="${cls(r.avg_r)}">${r.avg_r ?? "–"}</td><td>${r.pf ?? "–"}</td><td class="${cls(r.net)}">${rs(r.net)}</td><td class="${cls(r.per_trade)}">${rs(r.per_trade)}</td>
+    <td class="neg">${rs(r.max_dd)}</td></tr>`).join("") + `</table></div>`;
+}
+function btCurve(box, rows) {
+  const cols = ["#2fa37d", "#d9534f", "#6b9bd1", "#a88bd6", "#c9a45c"], day = s => Date.parse(s + "T00:00:00Z") / 864e5;
+  const series = rows.filter(r => r.curve.length).map((r, i) => ({name: r.name, color: r.key === "all" ? "#e7e2d6" : cols[i % cols.length],
+    pts: [[day(r.curve[0][0]) - 1, 0], ...r.curve.map(([d, v]) => [day(d), v])]}));
+  if (!series.length) { box.innerHTML = `<p class="mut">No trades.</p>`; return; }
+  lineChart(box, series, {h: 280, yIncl: [0], yfmt: y => (y < 0 ? "−" : "") + "₹" + fmt(Math.abs(y) / 1000, 0) + "k",
+    xfmt: x => new Date(x * 864e5).toLocaleDateString("en-IN", {day: "2-digit", month: "short"}), label: "Equity curve"});
+}
+function btRender() {
+  const R = BT, buys = R.buys[btVar.buys], sp = R[btVar.spreads];
+  const list = (btVar.buys === "time" ? R.trades_time.concat(R.trades.filter(t => t.legs)) : R.trades)
+    .filter(t => btFilter === "all" || t.setup === btFilter).slice().reverse().slice(0, 300);
+  $("btOut").innerHTML = `
+    <div class="panel" style="margin-top:14px"><h2>Result ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
+      <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}${R.skipped ? ` (${R.skipped} skipped: no usable chain at 9:30)` : ""}. Lot ${R.lot}. Run ${esc(R.at)}.</p>
+      <ul class="summary">${R.verdict.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div>
+    <div class="panel" style="margin-top:14px"><h2>Buy an option, stop behind the wall</h2>
+      <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-bv="base">Plan as written</button>
+        <button class="ghost sm" data-bv="time">With 20-minute time stop</button><span class="mut" style="font-size:12px">Showing: ${btVar.buys === "base" ? "plan as written" : "with time stop"}</span></div>
+      ${btTable(buys)}<div id="btEqB" style="margin-top:12px"></div></div>
+    <div class="panel" style="margin-top:14px"><h2>Sell with the sellers, hedged</h2>
+      <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-sv="spreads">Managed (exit past sold strike or at 65%)</button>
+        <button class="ghost sm" data-sv="spreads_hold">Held to expiry</button><span class="mut" style="font-size:12px">Showing: ${btVar.spreads === "spreads" ? "managed" : "held to expiry"}</span></div>
+      <p class="sub">A new spread is sold every morning, so several weeks' positions overlap; each row is one spread, per lot.</p>
+      ${btTable(sp)}<div id="btEqS" style="margin-top:12px"></div></div>
+    <div class="panel" style="margin-top:14px"><h2>Trades</h2>
+      <div class="row" style="margin-bottom:8px"><label class="field" style="flex:0 1 240px">Setup<select id="btF">
+        ${["all", "bounce", "reject", "breakout", "breakdown", "condor", "bullput", "bearcall"].map(k => `<option value="${k}" ${k === btFilter ? "selected" : ""}>${k === "all" ? "All" : esc(SETUP[k])}</option>`).join("")}</select></label>
+        <span class="mut" style="font-size:12px">Newest first, up to 300. Spreads shown as managed.</span></div>
+      <div class="tbl" style="max-height:520px"><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Setup</th><th style="text-align:left">Trade</th><th>In</th><th>Out</th>
+        <th>NIFTY in → out</th><th>Price in → out</th><th style="text-align:left">Exit</th><th>Net / lot</th><th>R</th></tr>
+      ${list.map(t => `<tr><td style="text-align:left">${t.date}</td><td style="text-align:left">${esc(SETUP[t.setup])}</td><td style="text-align:left">${esc(t.leg || t.legs)}</td>
+        <td>${t.in || "09:30"}</td><td>${t.out}</td><td>${fmt(t.nifty_in)} → ${fmt(t.nifty_out)}</td>
+        <td>${t.leg ? `${fmt(t.px_in, 1)} → ${fmt(t.px_out, 1)}` : `credit ${fmt(t.credit, 1)} → ${fmt(t.exit_value, 1)}`}</td>
+        <td style="text-align:left">${esc(t.why)}</td><td class="${cls(t.net)}">${rs(t.net)}</td><td class="${cls(t.r)}">${t.r}</td></tr>`).join("") || `<tr><td colspan="10" class="mut">No trades.</td></tr>`}</table></div></div>
+    <div class="panel" style="margin-top:14px"><h2>How to read this</h2><ol class="rules">
+      <li>Judge a setup on <b>net per lot and profit factor</b> over at least 30 trades, not on win rate. A 35% win rate is fine at 1:3.</li>
+      <li>"Plan as written" vs "time stop" shows whether cutting slow trades after 20 minutes helps on real data.</li>
+      <li>"Held to expiry" is the pure seller-edge test; "managed" is what you'd actually trade. If held wins but managed loses, the exits are too tight.</li>
+      <li>Walls come only from the 21 strikes around ATM that Dhan keeps (about ±500 points), the live page sees the full chain.
+        Lot size is today's for every date. Past results don't promise future ones.</li></ol></div>`;
+  btCurve($("btEqB"), buys); btCurve($("btEqS"), sp);
+  document.querySelectorAll("[data-bv]").forEach(b => b.onclick = () => { btVar.buys = b.dataset.bv; btRender(); });
+  document.querySelectorAll("[data-sv]").forEach(b => b.onclick = () => { btVar.spreads = b.dataset.sv; btRender(); });
+  $("btF").onchange = () => { btFilter = $("btF").value; btRender(); };
+}
+const SETUP = {bounce: "Bounce off the put wall", reject: "Rejection at the call wall", breakout: "Short-covering breakout", breakdown: "Put-wall breakdown",
+  condor: "Iron condor at the walls", bullput: "Bull put spread under support", bearcall: "Bear call spread over resistance"};
+
 // ── Price lab ─────────────────────────────────────────────────────────────────────────────────
 let seeded = false;
 function seedLab() {
@@ -642,6 +740,8 @@ function go(p) { document.querySelectorAll(".tab").forEach(t => t.classList.togg
 $("tabs").addEventListener("click", e => { const b = e.target.closest(".tab"); if (b) go(b.dataset.p); });
 $("expiry").onchange = () => { store.set("expiry", $("expiry").value); seeded = false; legs = []; load(); };
 $("refresh").onclick = load;
+$("btRun").onclick = btRun;
+btLoad();
 ["lS", "lK", "lT", "lV", "lC"].forEach(id => $(id).addEventListener("input", labRender));
 ["wS", "wH", "wV", "wL"].forEach(id => $(id).addEventListener("input", whatIf));
 ["cap", "riskPct"].forEach(id => { $(id).value = store.get(id, $(id).value); $(id).addEventListener("input", () => { store.set(id, $(id).value); if (D) renderPlans(); }); });

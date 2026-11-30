@@ -89,6 +89,17 @@ It reads Dhan's NIFTY option chain at most once a minute. The maths is in `optio
 - **Strategy builder:** legs or presets at today's walls, payoff at expiry and now, net greeks, and EV at IV vs RV.
 - **The math:** plain-English notes on pricing, how sellers make money, reading OI, and the maths of a small stop-loss.
 
+- **Backtest:** replays the plans over the last 200 trading days (20–400) on Dhan's expired NIFTY weekly options
+  (`/charts/rollingoption`: 5-minute candles of ATM−10 … ATM+10, calls and puts, with OI, IV and spot).
+  - Each morning at 9:30 the walls are read from open interest.
+  - The four buys trade on NIFTY's 5-minute closes, priced from their strike's real candles.
+  - The three spreads are sold at 9:30 and followed to expiry.
+  - It shows per-setup trades, win %, average R, profit factor, net ₹ per lot after costs, max drawdown, equity
+    curves and every trade. Buys are shown as written and with a 20-minute time stop; spreads are shown managed
+    and held to expiry.
+  - The first run downloads about 500 small requests (a few minutes) into `optionlab-history/` next to the saved
+    settings; later runs only fetch new days. Code: `optionbacktest.py`.
+
 Probabilities are model probabilities (lognormal), not predictions. Tests: `python3 -m unittest discover tests`.
 
 ## Setup (Windows)
