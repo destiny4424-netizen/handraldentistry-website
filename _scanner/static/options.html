@@ -158,7 +158,9 @@
   <section class="page" id="p-plans">
     <div class="panel">
       <h2>Weekly-expiry plans with a small stop-loss</h2>
-      <p class="sub">The stop is placed just behind the wall the sellers are defending. If NIFTY closes past it the sellers are
+      <p class="sub">These are intraday trades, so they use <b>today's</b> walls: the biggest open interest within the move NIFTY
+        normally makes in the rest of the day (see "Today's move"), and no target is further than that move. The weekly walls are
+        for the hedged sells below. The stop is placed just behind the wall the sellers are defending. If NIFTY closes past it the sellers are
         wrong, so you are out early and small. Option prices at each NIFTY level are worked out with Black-Scholes, with
         time decay taken off. Size every trade so one stop-loss costs only your fixed risk.</p>
       <div class="row">
@@ -415,11 +417,13 @@ function renderLive() {
   const k = (l, val, sub, c = "") => `<div class="kpi"><div class="l">${l}</div><div class="v ${c}">${val}</div><div class="s">${sub || ""}</div></div>`;
   $("kpis").innerHTML = [
     k("NIFTY", fmt(D.spot, 1), `ATM ${fmt(v.atm)} · lot ${D.lot}`),
-    k("Expected move (1σ)", "±" + fmt(v.move_1sd), `${fmt(v.range_1sd[0])} – ${fmt(v.range_1sd[1])} · ${v.move_pct}%`),
+    k("Today's move (1σ)", "±" + fmt(v.day_1sd), `${fmt(v.day_range[0])} – ${fmt(v.day_range[1])} · rest of today`),
+    k("Move to expiry (1σ)", "±" + fmt(v.move_1sd), `${fmt(v.range_1sd[0])} – ${fmt(v.range_1sd[1])} · ${v.move_pct}%`),
+    k("Intraday walls", `${fmt(s.day_put_wall)} – ${fmt(s.day_call_wall)}`, "Biggest OI within today's move: used by the buy plans"),
     k("ATM straddle", fmt(v.straddle, 1), `Break-evens ${fmt(v.straddle_be[0])} / ${fmt(v.straddle_be[1])}`),
     k("IV vs realised", `${fmt(v.atm_iv, 1)}% / ${v.rv20 == null ? "–" : fmt(v.rv20, 1) + "%"}`, v.edge == null ? "" : `Seller edge ${sgn(v.edge, 1)} vol pts`, v.edge > 1 ? "neg" : v.edge < -1 ? "pos" : ""),
     k("Theta per lot / day", rs(v.theta_lot), v.theta_hour != null ? `About ${rs(v.theta_hour * D.lot)} an hour today` : "ATM straddle, NIFTY unchanged"),
-    k("Sellers' range", `${fmt(s.put_wall)} – ${fmt(s.call_wall)}`, `${s.p_inside}% chance NIFTY expires inside`),
+    k("Weekly sellers' range", `${fmt(s.put_wall)} – ${fmt(s.call_wall)}`, `${fmt(s.call_wall - s.put_wall)} pts wide · ${s.p_inside}% chance NIFTY expires inside`),
     k("Max pain", fmt(s.max_pain), `${sgn(s.max_pain - D.spot)} pts from NIFTY`),
     k("PCR (OI)", s.pcr ?? "–", s.pcr_change != null ? `Today's change ${s.pcr_change}` : "", s.pcr > 1.2 ? "pos" : s.pcr < 0.8 ? "neg" : ""),
   ].join("");
@@ -505,7 +509,8 @@ function renderPlans() {
   $("buyPlans").innerHTML = buys.map(p => {
     const lots = Math.floor(b / p.risk_lot), edgeOk = p.p_win >= p.p_need;
     return `<div class="plan ${p.status}"><h3>${esc(p.name)} <span class="chip ${p.kind === "CE" ? "bull" : "bear"}">${p.leg}</span>
-        <span class="chip ${p.status === "near" ? "gold" : ""}">${p.status === "near" ? "NIFTY is near: watch now" : `Waiting: ${fmt(p.distance)} pts away`}</span></h3>
+        <span class="chip ${p.status === "near" ? "gold" : p.status === "unlikely" ? "bear" : ""}">${p.status === "near" ? "NIFTY is near: watch now" : p.status === "unlikely" ? `Unlikely today: ${fmt(p.distance)} pts away` : `Waiting: ${fmt(p.distance)} pts away`}</span>
+        ${p.weak ? '<span class="chip bear">Reward under 1.5× risk: skip</span>' : ""}</h3>
       <div class="why">${esc(p.why)}</div>
       <div class="lv"><span class="h"></span><span class="h">Entry</span><span class="h">Stop</span><span class="h">Target</span>
         <span class="h">NIFTY</span><b>${fmt(p.nifty.entry)}</b><b class="neg">${fmt(p.nifty.sl)}</b><b class="pos">${fmt(p.nifty.target)}</b>
@@ -518,6 +523,7 @@ function renderPlans() {
         <div class="stat"><div class="l">Win-rate needed</div><div class="v">${p.p_need}%</div></div>
         <div class="stat"><div class="l">No-edge win-rate</div><div class="v ${edgeOk ? "pos" : "neg"}">${p.p_win}%</div></div>
         <div class="stat"><div class="l">Delta · θ per hour</div><div class="v">${fmt(p.delta, 2)} · ${fmt(p.theta_hour, 1)}</div></div>
+        <div class="stat"><div class="l">Chance NIFTY gets there today</div><div class="v">${p.p_reach}%</div></div>
         <div class="stat"><div class="l">Price now</div><div class="v">${fmt(p.premium.now, 1)}</div></div>
       </div></div>`;
   }).join("") || `<p class="mut">No buy plans for this chain.</p>`;

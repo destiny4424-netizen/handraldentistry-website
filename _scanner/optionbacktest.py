@@ -9,7 +9,9 @@ IV and NIFTY spot. Rebuilt into one small option chain per 5-minute bar, that is
     would and pricing entry and exit from that strike's real candles;
   - sell the three hedged spreads each morning and follow them to expiry.
 
-Rules replayed (same functions as the live plans, optionlab.buy_setups / spread_legs):
+Rules replayed (same functions as the live plans, optionlab.buy_setups / spread_legs). The buys use the
+intraday walls (biggest OI within one day's expected move of NIFTY at 9:30) and targets no further than
+that move; the spreads use the weekly walls (biggest OI anywhere in the window).
   Buys, from 9:30 to 14:30, at most one trade per setup per day, closed by 15:15:
     bounce     NIFTY closes inside the put-wall zone (wall ± buffer), then closes back above wall + buffer -> buy CE
     reject     mirror at the call wall -> buy PE
@@ -162,8 +164,14 @@ def levels(spot, chain, t_years):
     atm = min(ks, key=lambda k: abs(k - spot))
     ivs = [v for v in ((chain[atm].get("CE") or {}).get("iv"), (chain[atm].get("PE") or {}).get("iv")) if v]
     iv = sum(ivs) / len(ivs) if ivs else 12.0
+    # intraday walls: inside the move NIFTY can make in the rest of the session (from 9:30: 6 hours)
+    day = ol.day_move(spot, iv, 6.0, t_years)
+    nw = ol.near_walls([(k, ce[k], pe[k]) for k in ks], spot, day)
+    if not nw:
+        return None
     return {"cw": cws[0], "pw": pws[0], "cws": cws, "pws": pws, "pain": pain, "iv": iv,
-            "move": spot * iv / 100 * math.sqrt(t_years)}
+            "move": spot * iv / 100 * math.sqrt(t_years), "day": day,
+            "dcw": nw[0], "dpw": nw[1], "dcws": nw[2], "dpws": nw[3]}
 
 
 def t_years(day, minute, expiry):
@@ -204,11 +212,11 @@ def replay_buys(day, bars, expiry, lot, time_stop=False):
     lv = levels(s0, ch0, t_years(day, m0, expiry))
     if not lv:
         return [], None
-    setups = ol.buy_setups(s0, lv["cw"], lv["pw"], lv["pain"], lv["move"], lv["cws"], lv["pws"])
+    setups = ol.buy_setups(s0, lv["dcw"], lv["dpw"], lv["pain"], lv["move"], lv["dcws"], lv["dpws"], reach=lv["day"])
     trades = []
     for key, L in setups.items():
         up = L["kind"] == "CE"
-        wall = lv["pw"] if key in ("bounce", "breakdown") else lv["cw"]
+        wall = lv["dpw"] if key in ("bounce", "breakdown") else lv["dcw"]
         armed, pos = False, None
         prev = s0
         for m, s, ch in bars[at + 1:]:
@@ -273,7 +281,7 @@ def _close(day, key, L, lv, pos, m, s, px, why, lot):
     return {"date": day.isoformat(), "setup": key, "leg": f"BUY {int(pos['k'])} {L['kind']}",
             "in": f"{pos['m'] // 60:02d}:{pos['m'] % 60:02d}", "out": f"{m // 60:02d}:{m % 60:02d}",
             "nifty_in": round(pos["s"], 1), "nifty_out": round(s, 1), "px_in": round(pos["px"], 2), "px_out": round(px, 2),
-            "sl": round(L["sl"]), "target": round(L["target"]), "wall_c": lv["cw"], "wall_p": lv["pw"],
+            "sl": round(L["sl"]), "target": round(L["target"]), "wall_c": lv["dcw"], "wall_p": lv["dpw"],
             "why": why, "net": round(net), "r": round((px - pos["px"]) / pos["risk"], 2), "mins": m - pos["m"]}
 
 

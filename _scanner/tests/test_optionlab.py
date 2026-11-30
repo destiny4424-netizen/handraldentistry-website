@@ -98,6 +98,28 @@ class ChainAnalysis(unittest.TestCase):
             self.assertLess(abs(p["nifty"]["entry"] - p["nifty"]["sl"]), 100)     # tight NIFTY stop
             self.assertAlmostEqual(p["p_need"], 100 / (1 + p["rr"]), delta=1)
 
+    def test_intraday_plans_stay_within_a_days_move(self):
+        v, sel = self.a["vol"], self.a["sellers"]
+        self.assertLess(v["day_1sd"], v["move_1sd"])
+        self.assertLessEqual(sel["day_call_wall"] - self.a["spot"], v["day_1sd"] + o.STEP)
+        self.assertLessEqual(self.a["spot"] - sel["day_put_wall"], v["day_1sd"] + o.STEP)
+        for p in (p for p in self.a["plans"] if p["type"] == "buy"):
+            self.assertLessEqual(abs(p["nifty"]["target"] - p["nifty"]["entry"]), v["day_1sd"] + 1)
+            self.assertTrue(0 <= p["p_reach"] <= 100)
+
+    def test_far_weekly_walls_dont_set_intraday_targets(self):
+        c = o.demo_chain(26150, EXP, NOW)
+        for k, row in c["oc"].items():                       # huge OI on far round strikes, like a real chain
+            if float(k) == 26700:
+                row["ce"]["oi"] *= 20
+            if float(k) == 25600:
+                row["pe"]["oi"] *= 20
+        a = o.analyse(c, 26150, EXP, NOW, lot=65, closes=o.demo_closes(26150))
+        self.assertEqual((a["sellers"]["put_wall"], a["sellers"]["call_wall"]), (25600, 26700))
+        for p in (p for p in a["plans"] if p["type"] == "buy"):
+            self.assertLess(abs(p["nifty"]["entry"] - 26150), 260)
+            self.assertLess(abs(p["nifty"]["target"] - p["nifty"]["entry"]), 260)
+
     def test_spreads_are_fair_at_iv_and_capped(self):
         spreads = [p for p in self.a["plans"] if p["type"] == "spread"]
         self.assertTrue(spreads)
