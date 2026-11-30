@@ -47,6 +47,7 @@ import gex
 import livewatch
 import optionbacktest
 import optionlab
+import paper
 import webpush
 
 HERE = Path(__file__).resolve().parent
@@ -386,6 +387,7 @@ PUSH = webpush.Push(str(DATA), load_settings, save_settings, os.environ.get("OPT
 if PUSH.available():
     PUSH.public_key()                                         # make the server's push key now, so no alert waits on it
 WATCH = {n: livewatch.Watcher(n, str(DATA / "live"), s["step"]) for n, s in INDICES.items()}
+PAPER = paper.Paper(str(DATA / "paper.json"))
 ALERT_FILE = DATA / "alerts.json"
 ALERT_LOCK = threading.Lock()
 WATCH_STATE = {"last": None, "error": None}
@@ -423,14 +425,19 @@ def snapshot(name, day, minute):
     spot = float(chain.get("last_price") or 0)
     if not spot or not chain.get("oc"):
         raise ValueError(f"no option chain for {name} {exps[0]}")
+    PAPER.close_stale(day.isoformat())
     alerts = WATCH[name].on_bar(day, minute, spot, livewatch.slim_chain(chain, spot, spec["step"]), exps[0], lot(name))
     for a in alerts:
+        line = PAPER.on_alert(name, a, lot(name))            # the pretend account takes the same trade
+        if line:
+            a = dict(a, body=f"{a['body']} {line}")
         on = name in alert_indices()
         if on:
             PUSH.send(a["title"], a["body"], tag=f"{name}-{a['trade']['setup']}-{a['trade']['in']}",
                       url=f"/?index={name}&tab=plans")
         record_alert(name, a, on and bool(PUSH.subs))
         print(f"Alert {name}: {a['title']}", flush=True)
+    PAPER.mark(name, WATCH[name].trades)
 
 
 def watch_loop():
@@ -566,6 +573,8 @@ class Handler(BaseHTTPRequestHandler):
                             "phones": [{"device": p.get("device"), "since": p.get("since"), "endpoint": p["endpoint"]}
                                        for p in PUSH.subs],
                             "indices": alert_indices(), "log": PUSH.log[-10:][::-1], "live": not demo()})
+        elif url.path == "/api/paper":
+            self.send(200, dict(PAPER.report(), live=not demo(), market=market_now()))
         elif url.path == "/api/status":
             cid, _, src = keys()
             self.send(200, {"demo": demo(), "keys_from": src, "client_id": (cid[:2] + "…" + cid[-2:]) if cid else None,
@@ -616,6 +625,26 @@ class Handler(BaseHTTPRequestHandler):
             got = [n for n in (body.get("indices") or []) if n in INDICES]
             save_settings(alert_indices=got)
             return self.send(200, {"ok": True, "indices": got})
+        if path in ("/api/paper/reset", "/api/paper/settings"):
+            try:
+                risk = float(body["risk_pct"]) if body.get("risk_pct") not in (None, "") else None
+                mx = int(body["max_lots"]) if body.get("max_lots") not in (None, "") else None
+                cap = float(body["capital"]) if body.get("capital") not in (None, "") else None
+                ixs = [n for n in body["indices"] if n in INDICES] if isinstance(body.get("indices"), list) else None
+            except (TypeError, ValueError):
+                return self.send(400, {"error": "Numbers only, please."})
+            if risk is not None and not 0.1 <= risk <= 10:
+                return self.send(400, {"error": "Risk per trade must be between 0.1% and 10%."})
+            if mx is not None and not 1 <= mx <= 200:
+                return self.send(400, {"error": "Max lots must be between 1 and 200."})
+            if path.endswith("reset"):
+                if cap is None or not 10000 <= cap <= 1e9:
+                    return self.send(400, {"error": "Starting money must be between ₹10,000 and ₹100 crore."})
+                with PAPER.lock:
+                    PAPER.reset(cap, risk, mx, ixs)
+            else:
+                PAPER.settings(risk, mx, ixs)
+            return self.send(200, dict(PAPER.report(), live=not demo(), market=market_now()))
         if path == "/api/keys":
             cid, tok = str(body.get("client_id", "")).strip(), str(body.get("access_token", "")).strip()
             if not cid and not tok:                           # forget this app's keys: use Meridian's again

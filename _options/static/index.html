@@ -141,6 +141,7 @@
 <nav class="tabs" id="tabs">
   <button class="tab on" data-p="live">Live map</button>
   <button class="tab" data-p="plans">Trade plans</button>
+  <button class="tab" data-p="paper">Paper account</button>
   <button class="tab" data-p="bt">Backtest</button>
   <button class="tab" data-p="lab">Price lab</button>
   <button class="tab" data-p="build">Strategy builder</button>
@@ -241,6 +242,35 @@
       <div class="bar" id="btBar" style="margin-top:10px;display:none"><span style="width:0;background:var(--gold)"></span></div>
     </div>
     <div id="btOut"></div>
+  </section>
+
+  <!-- PAPER ACCOUNT -->
+  <section class="page" id="p-paper">
+    <div class="panel">
+      <h2>Paper trading account <span class="chip" id="ppState"></span></h2>
+      <p class="sub">Pretend money that takes every live trade alert, for NIFTY and BANK NIFTY: it buys the option when an alert says enter
+        and sells when it says exit, at the real option prices of that 5-minute close. Size: your risk % of equity per trade, never more
+        than the cash. Brokerage, STT, exchange charges, GST, stamp duty and 1 point of slippage are taken off. Nothing is sent to Dhan.</p>
+      <div class="kpis" id="ppKpis" style="margin-bottom:0"></div>
+    </div>
+    <div class="panel" style="margin-top:14px"><h2>Equity</h2><div id="ppCurve"></div></div>
+    <div class="panel" style="margin-top:14px"><h2>Open positions</h2><div id="ppOpen" class="sub"></div></div>
+    <div class="panel" style="margin-top:14px"><h2>Closed trades</h2><div id="ppClosed"></div><div id="ppSkipped"></div></div>
+    <div class="panel" style="margin-top:14px">
+      <h2>Account settings</h2>
+      <div class="row">
+        <label class="field">Risk per trade (%)<input type="number" id="ppRisk" min="0.1" max="10" step="0.1"></label>
+        <label class="field">Max lots a trade<input type="number" id="ppMax" min="1" max="200" step="1"></label>
+        <div class="field">Trade<span id="ppIx" style="display:flex;gap:14px;color:var(--text);font-size:14px;padding-top:6px"></span></div>
+        <button class="ghost sm" id="ppSave">Save</button>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <label class="field" style="flex:0 1 200px">Starting money (₹)<input type="number" id="ppCap" min="10000" step="10000"></label>
+        <button class="ghost sm" id="ppReset">Reset account</button>
+        <span class="sub" id="ppMsg" style="margin:0"></span>
+      </div>
+      <p class="sub" style="margin-top:10px">Reset clears every paper trade and starts again with the starting money.</p>
+    </div>
   </section>
 
   <!-- PRICE LAB -->
@@ -643,6 +673,52 @@ function btTable(rows) {
     <td class="${cls(r.avg_r)}">${r.avg_r ?? "–"}</td><td>${r.pf ?? "–"}</td><td class="${cls(r.net)}">${rs(r.net)}</td><td class="${cls(r.per_trade)}">${rs(r.per_trade)}</td>
     <td class="neg">${rs(r.max_dd)}</td></tr>`).join("") + `</table></div>`;
 }
+// ── Paper account ─────────────────────────────────────────────────────────────────────────────
+let PP = null;
+async function loadPaper() { try { PP = await api("/api/paper"); renderPaper(); } catch (e) { $("ppOpen").textContent = e.message; } }
+function renderPaper() {
+  const P = PP, k = (l, v, sub, c = "") => `<div class="kpi"><div class="l">${l}</div><div class="v ${c}">${v}</div><div class="s">${sub || ""}</div></div>`;
+  $("ppState").textContent = !P.live ? "demo server: trades start with real Dhan data" : P.market ? "trading live alerts" : "market closed";
+  $("ppKpis").innerHTML = [
+    k("Equity", rs(P.equity), `started with ${rs(P.capital)} · ${esc(P.started)}`),
+    k("Total P&L", rs(P.pnl), `${P.ret_pct >= 0 ? "+" : ""}${P.ret_pct}%`, cls(P.pnl)),
+    k("Today", rs(P.today_pnl), "closed + open", cls(P.today_pnl)),
+    k("Cash", rs(P.cash), `${P.open.length} open position${P.open.length === 1 ? "" : "s"}`),
+    k("Trades", P.trades, P.win_rate == null ? "none yet" : `${P.win_rate}% winners`),
+    k("Costs paid", rs(P.costs), `risk ${P.risk_pct}% a trade · max ${P.max_lots} lots`)].join("");
+  const day = s => Date.parse(s.replace(" ", "T") + ":00Z") / 864e5;
+  if (P.curve.length > 1) lineChart($("ppCurve"), [{name: "Equity", color: "#c9a45c", pts: P.curve.map(([t, v]) => [day(t), v])}],
+    {h: 240, yIncl: [P.capital], yfmt: y => "₹" + fmt(y / 1000, 0) + "k", xfmt: x => new Date(x * 864e5).toLocaleDateString("en-IN", {day: "2-digit", month: "short"}), label: "Paper equity"});
+  else $("ppCurve").innerHTML = `<p class="sub" style="margin:0">The curve starts with the first closed trade.</p>`;
+  const hm = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  $("ppOpen").innerHTML = P.open.length ? `<div class="tbl"><table><tr><th style="text-align:left">Index</th><th style="text-align:left">Trade</th><th>Lots</th><th>In</th>
+      <th>Price in</th><th>Now</th><th>Stop · target</th><th>Open P&L</th></tr>` + P.open.map(o => `<tr><td style="text-align:left">${IXN[o.index]}</td>
+      <td style="text-align:left"><b>${esc(o.leg)}</b> <span class="mut">${esc(SETUP[o.setup])}</span></td><td>${o.lots}</td><td>${hm(o.m_in + 5)}</td><td>${fmt(o.px_in, 1)}</td>
+      <td>${fmt(o.now, 1)}</td><td>${fmt(o.sl)} · ${fmt(o.target)}</td><td class="${cls(o.upnl)}">${rs(o.upnl)}</td></tr>`).join("") + `</table></div>`
+    : `<p class="sub" style="margin:0">No open positions.</p>`;
+  $("ppClosed").innerHTML = P.closed.length ? `<div class="tbl" style="max-height:480px"><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Index</th>
+      <th style="text-align:left">Trade</th><th>Lots</th><th>In → out</th><th>Price in → out</th><th style="text-align:left">Exit</th><th>Costs</th><th>P&L</th></tr>` +
+      P.closed.map(c => `<tr><td style="text-align:left">${c.date}</td><td style="text-align:left">${IXN[c.index]}</td><td style="text-align:left"><b>${esc(c.leg)}</b>
+      <span class="mut">${esc(SETUP[c.setup])}</span></td><td>${c.lots}</td><td>${hm(c.m_in + 5)} → ${hm(c.m_out + 5)}</td><td>${fmt(c.px_in, 1)} → ${fmt(c.px_out, 1)}</td>
+      <td style="text-align:left">${esc(c.why)}</td><td>${rs(c.costs)}</td><td class="${cls(c.pnl)}">${rs(c.pnl)}</td></tr>`).join("") + `</table></div>`
+    : `<p class="sub" style="margin:0">No closed trades yet. The first alert in market hours starts it.</p>`;
+  $("ppSkipped").innerHTML = P.skipped.length ? `<details style="margin-top:10px"><summary class="sub" style="display:list-item">Skipped alerts (${P.skipped.length})</summary>` +
+    P.skipped.map(x => `<div class="sub" style="margin:4px 0">${x.date} ${x.at} · ${IXN[x.index]} ${esc(x.leg)}: ${esc(x.why)}</div>`).join("") + `</details>` : "";
+  if (document.activeElement.closest && !document.activeElement.closest("#p-paper .row")) {
+    $("ppRisk").value = P.risk_pct; $("ppMax").value = P.max_lots; if (!$("ppCap").value) $("ppCap").value = P.capital;
+    $("ppIx").innerHTML = Object.entries(IXN).map(([n, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-pix="${n}" ${P.indices.includes(n) ? "checked" : ""} style="width:17px;height:17px">${l}</label>`).join("");
+  }
+}
+async function paperPost(path, extra) {
+  try {
+    PP = await api(path, Object.assign({risk_pct: $("ppRisk").value, max_lots: $("ppMax").value,
+      indices: [...document.querySelectorAll("[data-pix]:checked")].map(x => x.dataset.pix)}, extra || {}));
+    $("ppMsg").textContent = path.endsWith("reset") ? "Account reset ✓" : "Saved ✓"; $("ppMsg").className = "sub pos";
+    renderPaper();
+  } catch (e) { $("ppMsg").textContent = e.message; $("ppMsg").className = "sub neg"; }
+}
+$("ppSave").onclick = () => paperPost("/api/paper/settings");
+$("ppReset").onclick = () => { if (confirm(`Reset the paper account to ₹${fmt(+$("ppCap").value)}? Every paper trade is cleared.`)) paperPost("/api/paper/reset", {capital: $("ppCap").value}); };
 function btCurve(box, rows) {
   const cols = ["#2fa37d", "#d9534f", "#6b9bd1", "#a88bd6", "#c9a45c"], day = s => Date.parse(s + "T00:00:00Z") / 864e5;
   const series = rows.filter(r => r.curve.length).map((r, i) => ({name: r.name, color: r.key === "all" ? "#e7e2d6" : cols[i % cols.length],
@@ -918,8 +994,8 @@ relabel();
 ["cap", "riskPct"].forEach(id => { $(id).value = store.get(id, $(id).value); $(id).addEventListener("input", () => { store.set(id, $(id).value); if (D) renderPlans(); }); });
 $("addLeg").onclick = () => { if (!D) return; const k = D.vol.atm; legs.push({side: -1, k, kind: "CE", lots: 1, px: chainPx(k, "CE")}); renderBuilder(); };
 go(store.get("tab", "live"));
-load(); loadSignals();
-timer = setInterval(() => { if (!document.hidden) { load(); loadSignals(); } }, 60000);
+load(); loadSignals(); loadPaper();
+timer = setInterval(() => { if (!document.hidden) { load(); loadSignals(); loadPaper(); } }, 60000);
 </script>
 </body>
 </html>

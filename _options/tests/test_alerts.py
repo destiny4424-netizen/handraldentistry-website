@@ -162,6 +162,7 @@ class AlertsReachThePhone(unittest.TestCase):
         self.assertEqual(len(msgs), 2 * len(full))
         self.assertTrue(all(m["title"].startswith("BANK NIFTY · ") for m in msgs))
         self.assertTrue(all(m["url"] == "/?index=BANKNIFTY&tab=plans" for m in msgs))
+        self.assertTrue(all("Paper account" in m["body"] for m in msgs))      # the paper account took each trade
         hist = [h for h in s.alert_history() if h["index"] == "BANKNIFTY"]
         self.assertEqual(len(hist), 2 * len(full))
         self.assertTrue(all(h["sent"] for h in hist))
@@ -173,6 +174,11 @@ class AlertsReachThePhone(unittest.TestCase):
         hist_n = [h for h in s.alert_history() if h["index"] == "NIFTY"]
         self.assertEqual(len(hist_n), 2 * len(full_n))
         self.assertFalse(any(h["sent"] for h in hist_n))
+
+        r = s.PAPER.report()                                  # the paper account traded both indices
+        self.assertEqual(r["trades"] + len([x for x in r["skipped"]]), len(full) + len(full_n))
+        self.assertEqual(r["open"], [])
+        self.assertAlmostEqual(r["equity"], r["capital"] + sum(c["pnl"] for c in r["closed"]), delta=len(r["closed"]))
 
 
 if __name__ == "__main__":
