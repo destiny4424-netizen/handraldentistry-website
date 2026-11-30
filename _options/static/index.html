@@ -13,6 +13,7 @@
     --blue: #6b9bd1; --violet: #a88bd6;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }   /* .chip's display would otherwise override the hidden attribute */
   html, body { overflow-x: hidden; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 15px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
