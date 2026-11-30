@@ -526,10 +526,33 @@ function check(ok, what) {
     await shot('29-screener-swing');
     await page.click('#scSeg button[data-v="intraday"]');
     const pick = await page.evaluate(() => { S.sc.intraday.rows[0].key = 'NSE_EQ:3045'; renderScreener(); return S.sc.intraday.rows[0]; });
-    await page.click('.sc-row');
+    const newsOk = await page.waitForFunction(() => /\(demo\).*order|📅/.test((document.querySelector('.sc-row .sc-news') || {}).textContent || ''),
+      null, {timeout: 15000}).then(() => true, () => false);
+    check(newsOk, 'screener: a pick shows its upcoming event and latest headline / deal');
+    check(!pick.opt || (await page.textContent('.sc-row')).includes(pick.opt.label), "screener: a pick shows the scanner's option plan");
+    await page.click('.sc-row .sc-top b');
+    await page.waitForSelector('#miniChain .mini-chain', {timeout: 20000});
+    check(await page.$eval('#tf button.on', b => b.dataset.tf) === '15' && !!(await page.$('#shNews')),
+      'screener: tapping a pick opens its 15m chart with the option chain and news');
+    await page.waitForFunction(() => /\(demo\)/.test((document.querySelector('#shNews') || {}).textContent || ''), null, {timeout: 10000})
+      .then(() => check(true, 'instrument: News & events section'), () => check(false, 'instrument: News & events section'));
+    await page.click('.sh-close');
+    await page.click('.sc-row [data-scs="0"]');
     await page.waitForSelector('#tkSl');
     check(await page.inputValue('#tkSl') === String(pick.sl) && await page.inputValue('#tkTgt') === String(pick.t1)
       && (await page.textContent('.sc-note')).includes('Screener'), 'screener: tapping a pick opens the ticket with its stop-loss and target');
+    await page.click('.sh-close');
+    // the scanner's option plan: Buy opens that option's ticket with its SL and target
+    const ok2 = await page.evaluate(async () => {
+      const first = r => (r.results || r.items || r)[0];
+      const it = first(await api('/api/search?q=hindunilvr%20ce')) || first(await api('/api/search?q=nifty%2026000%20ce'));
+      S.sc.intraday.rows[0].opt = {label: 'TEST CE', key: it.key, entry: 20.5, sl: 17.2, t1: 26.4, t2: 30.1, lot: it.lot};
+      renderScreener(); return it.key;
+    });
+    await page.click('.sc-row [data-sco="0"]');
+    await page.waitForSelector('#tkSl');
+    check(await page.inputValue('#tkSl') === '17.2' && await page.inputValue('#tkTgt') === '26.4' && (await page.textContent('.sc-note')).includes('Screener option'),
+      `screener: "Buy option" opens that option's ticket with its stop-loss and target (${ok2})`);
     await page.click('.sh-close');
   }
   // a scanner that stopped scanning: the reason, and Scan now

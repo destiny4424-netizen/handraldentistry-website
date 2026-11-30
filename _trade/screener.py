@@ -41,8 +41,8 @@ def _summary(sm, backtest=False):
 class Scanner:
     STATE_EVERY, SLOW_EVERY = 20, 300                  # seconds: picks; performance and backtest
 
-    def __init__(self, url, password, key_of=lambda sym: None):
-        self.url, self.password, self.key_of = url.rstrip("/"), password, key_of
+    def __init__(self, url, password, key_of=lambda sym: None, opt_key_of=lambda sym, opt: None):
+        self.url, self.password, self.key_of, self.opt_key_of = url.rstrip("/"), password, key_of, opt_key_of
         self.cookie = ""
         self.lock = threading.Lock()
         self.state = self.perf = self.bt = self.health = None
@@ -144,9 +144,10 @@ class Scanner:
             return {"ok": False, "error": self.error or "The scanner hasn't answered yet."}
         trades = s.get("trades") or {}
         btst = s.get("btst") or {}
-        intraday = [self.row(r, r) for r in trades.get("rows") or []]
+        intraday = [self.row(r, r, card=r.get("card")) for r in trades.get("rows") or []]
         swing_new = [self.row(p, p.get("plan") or {}, new=True) for p in btst.get("picks") or []]
-        running = [self.row(r, r) for r in (btst.get("book") or {}).get("rows") or [] if r.get("exit_at") is None]
+        running = [self.row(dict(r, option=r.get("opt_plan")), r) for r in (btst.get("book") or {}).get("rows") or []
+                   if r.get("exit_at") is None]
         perf, rep = self.perf or {}, (self.bt or {}).get("report") or {}
         today = datetime.now(IST).strftime("%Y-%m-%d")
         day = (trades.get("summary") or {}).get("day")
@@ -171,9 +172,21 @@ class Scanner:
                          "job": ((self.bt or {}).get("job") or {}).get("status")},
         }
 
-    def row(self, r, plan, new=False):
+    def row(self, r, plan, new=False, card=None):
         sym = r.get("symbol") or ""
+        card = card or r
+        o = r.get("option") if isinstance(r.get("option"), dict) else None
+        opt = None
+        if o and o.get("entry"):                       # the scanner's option plan for this pick (CE for a buy, PE for a sell)
+            opt = {"label": o.get("label") or f"{o.get('strike')} {o.get('kind')}", "kind": o.get("kind"),
+                   "strike": o.get("strike"), "expiry": o.get("expiry"), "lot": o.get("lot"),
+                   "entry": _num(o.get("entry")), "sl": _num(o.get("sl")), "t1": _num(o.get("t1")), "t2": _num(o.get("t2")),
+                   "key": self.opt_key_of(sym, o)}
         return {"sym": sym, "key": self.key_of(sym), "side": "BUY" if r.get("side") == "bull" else "SELL",
                 "entry": _num(plan.get("entry")), "sl": _num(plan.get("sl")), "t1": _num(plan.get("t1")), "t2": _num(plan.get("t2")),
                 "status": "Setup" if new else (r.get("status") or ""), "r": r.get("result_r"),
-                "basis": plan.get("basis") or r.get("basis") or "", "action": plan.get("action") or ""}
+                "basis": plan.get("basis") or r.get("basis") or "", "action": plan.get("action") or "", "opt": opt,
+                # the scanner's own event flags (results soon, RBI day, crude / rupee) and headlines on this pick
+                "flags": [{"ok": f.get("ok"), "text": f.get("text")} for f in (card.get("flags") or []) if isinstance(f, dict)][:3],
+                "news": [{"title": n.get("title"), "source": n.get("source"), "ts": n.get("ts"), "link": n.get("link"),
+                          "tone": n.get("tone") or ""} for n in (card.get("news") or []) if isinstance(n, dict)][:2]}

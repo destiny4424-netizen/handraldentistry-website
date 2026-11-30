@@ -37,10 +37,11 @@ import klb                                              # noqa: E402
 import quick                                            # noqa: E402
 import stream                                           # noqa: E402
 import screener                                         # noqa: E402
+import news as stocknews                                # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "30 Nov 2026 · option stops start 5% away, bigger steps, a safe price offered when the price moved"
+VERSION = "30 Nov 2026 · Screener: news, deals and upcoming events; option plans on every pick"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -226,6 +227,15 @@ def want(keys):
 STREAM = None                                          # stream.Stream once main() starts it
 SCANNER = None                                         # screener.Scanner once main() starts it
 LOOKUP = lookup.Lookup(D)                              # Screener → check any stock by the scanner's rules
+
+
+def option_key(sym, o):
+    """The option contract of a scanner option plan ({"strike", "kind": CE/PE, "expiry"}), or None."""
+    try:
+        keys = INST.chain_keys(sym, str(o.get("expiry") or "")[:10])
+        return keys.get((float(o.get("strike")), str(o.get("kind")))) or None
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 def stock_key(sym):
@@ -1491,6 +1501,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, LOOKUP.check(sym, key, ltp, (INST.under.get("NIFTY") or ":").split(":")[1], demo=DEMO))
             except dhanlib.DhanError as e:
                 return self.send(502, {"error": str(e)})
+        if path == "/api/news":                         # headlines + upcoming events for a few stocks
+            syms = [x.strip().upper() for x in (q.get("syms") or "").split(",") if x.strip()][:20]
+            pairs = []
+            for sy in syms:
+                k = stock_key(sy)
+                it = INST.get(k) if k else None
+                pairs.append((sy, (it or {}).get("co") or (it or {}).get("name") or sy))
+            if DEMO:                                       # no internet in demo / tests: a labelled sample
+                soon = (now() + timedelta(days=3)).strftime("%Y-%m-%d")
+                return self.send(200, {"stocks": [{"sym": sy, "upcoming": [{"date": soon, "purpose": "(demo) Financial Results"}],
+                                                   "news": [{"title": f"(demo) {sy} bags ₹500 crore order", "source": "Demo",
+                                                             "ts": time.time() - 7200, "link": "#", "tone": "good", "deal": True,
+                                                             "results": False}]} for sy, _ in pairs]})
+            return self.send(200, {"stocks": stocknews.for_stocks(pairs)})
         if path == "/api/screener":
             return self.send(200, SCANNER.view() if SCANNER else {"ok": False, "error": "Screener not started."})
         if path == "/api/chain":
@@ -1962,7 +1986,7 @@ def main():
     scan_url, scan_pw = SCANNER_URL, os.environ.get("OBS_PASSWORD") or os.environ.get("MT_SCANNER_PASSWORD", "")
     if DEMO and SCANNER_ON and not os.environ.get("MT_SCANNER_URL"):
         scan_url, scan_pw = start_demo_scanner()
-    SCANNER = screener.Scanner(scan_url, scan_pw, key_of=stock_key) if SCANNER_ON else None
+    SCANNER = screener.Scanner(scan_url, scan_pw, key_of=stock_key, opt_key_of=option_key) if SCANNER_ON else None
     if DEMO and KITE:
         import mockkite
         mockkite.serve(3095)

@@ -66,5 +66,13 @@ class WatchTraded(unittest.TestCase):
         self.assertEqual(self.keys()[0], eq("ITC"))
 
 
+class OptionKey(unittest.TestCase):
+    def test_scanner_option_plan_to_the_contract(self):
+        it = next(i for i in trade.INST.by_key.values() if i["ul"] == "HINDUNILVR" and i["opt"] == "CE")
+        self.assertEqual(trade.option_key("HINDUNILVR", {"strike": int(it["strike"]), "kind": "CE", "expiry": it["expiry"]}), it["key"])
+        self.assertIsNone(trade.option_key("HINDUNILVR", {"strike": 1, "kind": "CE", "expiry": it["expiry"]}))
+        self.assertIsNone(trade.option_key("HINDUNILVR", {}))
+
+
 if __name__ == "__main__":
     unittest.main()
