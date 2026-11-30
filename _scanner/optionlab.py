@@ -409,84 +409,123 @@ def spread_plan(name, why, legs, rows, s, t, atm_iv, rv, lot):
             "margin_note": "Hedged: needs far less margin than a naked sell, and the loss can't run past max loss."}
 
 
+def buffer_pts(move_1sd):
+    """How far past a wall counts as "broken": 12% of the expected move, at least 15 points."""
+    return max(15.0, round(0.12 * move_1sd))
+
+
+def buy_setups(s, cw, pw, pain, move_1sd, call_walls=(), put_walls=()):
+    """The four wall setups as NIFTY levels. Shared by the live plans and the backtest so both use
+    the same rules. call_walls / put_walls: other big-OI strikes (for the breakout targets)."""
+    buf = buffer_pts(move_1sd)
+    stepped = 2 * max(STEP, round(move_1sd / 2 / STEP) * STEP)
+    out = {}
+    if pw < s:    # 1. put writers defend their wall: buy a call on a bounce, stop just under it
+        out["bounce"] = {"kind": "CE", "entry": pw + buf, "sl": pw - buf,
+                         "target": min(cw, max(pain, pw + 3 * buf)) if cw > pw + 3 * buf else pw + 4 * buf}
+    if cw > s:    # 2. call writers cap their wall: buy a put on a rejection, stop just over it
+        out["reject"] = {"kind": "PE", "entry": cw - buf, "sl": cw + buf,
+                         "target": max(pw, min(pain, cw - 3 * buf)) if pw < cw - 3 * buf else cw - 4 * buf}
+    nxt = [k for k in call_walls if k > cw]   # 3. close through the call wall: call writers must cover
+    out["breakout"] = {"kind": "CE", "entry": cw + buf, "sl": cw - buf,
+                       "target": max(nxt[0] if nxt else cw + stepped, cw + 4 * buf)}
+    nxt = [k for k in put_walls if k < pw]    # 4. close through the put wall: put writers must cover
+    out["breakdown"] = {"kind": "PE", "entry": pw - buf, "sl": pw + buf,
+                        "target": min(nxt[0] if nxt else pw - stepped, pw - 4 * buf)}
+    for v in out.values():
+        v["buf"] = buf
+    return out
+
+
+SETUP_NAMES = {"bounce": "Bounce off the put wall", "reject": "Rejection at the call wall",
+               "breakout": "Short-covering breakout", "breakdown": "Put-wall breakdown",
+               "condor": "Iron condor at the walls", "bullput": "Bull put spread under support",
+               "bearcall": "Bear call spread over resistance"}
+
+
+def wing_pts(move_1sd):
+    return max(2 * STEP, round(move_1sd / 2 / STEP) * STEP)
+
+
+def short_strike(wall, kind, s, move_1sd, ltp):
+    """Sell at the wall, moved toward NIFTY (never inside half a standard deviation) only when the wall
+    pays less than 12% of the wing. ltp(strike, kind) -> option price. Returns (strike, moved?)."""
+    wing, half = wing_pts(move_1sd), 0.5 * move_1sd
+    k, sign = wall, (-1 if kind == "CE" else 1)
+    for _ in range(40):
+        far = k + (wing if kind == "CE" else -wing)
+        a, b = ltp(k, kind), ltp(far, kind)
+        credit = (a - b) if a is not None and b is not None else 0.0
+        nxt = k + sign * STEP
+        if credit >= 0.12 * wing or (nxt - s if kind == "CE" else s - nxt) < half:
+            return k, k != wall
+        k = nxt
+    return k, True
+
+
+def spread_legs(s, cw, pw, move_1sd, ltp):
+    """Legs of the three hedged sells: {name: [(+1 buy / -1 sell, strike, kind)]}, and which moved in."""
+    wing = wing_pts(move_1sd)
+    kc, mc = short_strike(cw, "CE", s, move_1sd, ltp) if cw > s else (None, False)
+    kp, mp = short_strike(pw, "PE", s, move_1sd, ltp) if pw < s else (None, False)
+    legs = {}
+    if kc and kp:
+        legs["condor"] = [(-1, kc, "CE"), (1, kc + wing, "CE"), (-1, kp, "PE"), (1, kp - wing, "PE")]
+    if kp:
+        legs["bullput"] = [(-1, kp, "PE"), (1, kp - wing, "PE")]
+    if kc:
+        legs["bearcall"] = [(-1, kc, "CE"), (1, kc + wing, "CE")]
+    return legs, mc, mp
+
+
 def plans(a, rows, t):
     s, lot = a["spot"], a["lot"]
     v, sel = a["vol"], a["sellers"]
     iv, rv = v["atm_iv"], v["rv20"]
-    buf = max(15.0, round(0.12 * v["move_1sd"]))          # how far past a wall counts as "broken"
     cw, pw, pain = sel["call_wall"], sel["put_wall"], sel["max_pain"]
+    lv = buy_setups(s, cw, pw, pain, v["move_1sd"], [r["k"] for r in sel["call_walls"]],
+                    [r["k"] for r in sel["put_walls"]])
+    why = {"bounce": lambda L: f"Put sellers hold the most OI at {int(pw)}: they defend it. Buy only on a 5-min "
+                               f"bounce near it; if NIFTY closes below {int(L['sl'])} they are wrong.",
+           "reject": lambda L: f"Call sellers hold the most OI at {int(cw)}: they cap it. Buy only on a 5-min "
+                               f"rejection near it; if NIFTY closes above {int(L['sl'])} they are wrong.",
+           "breakout": lambda L: f"A 5-min close above {int(L['entry'])} traps the call sellers at {int(cw)}; "
+                                 f"their buying back fuels the move. Stop back inside the wall.",
+           "breakdown": lambda L: f"A 5-min close below {int(L['entry'])} traps the put sellers at {int(pw)}; "
+                                  f"their covering (selling futures / buying puts) speeds the fall. Stop back inside the wall."}
     out = []
-    # 1. Buy a call where put writers defend: stop just under their wall.
-    if pw < s:
-        p = option_plan("Bounce off the put wall", f"Put sellers hold the most OI at {int(pw)}: they defend it. "
-                        f"Buy only on a 5-min bounce near it; if NIFTY closes below {int(pw - buf)} they are wrong.",
-                        "CE", rows, s, t, iv, pw + buf, pw - buf, min(cw, max(pain, pw + 3 * buf)) if cw > pw + 3 * buf else pw + 4 * buf, lot)
+    for key in ("bounce", "reject", "breakout", "breakdown"):
+        L = lv.get(key)
+        if not L:
+            continue
+        p = option_plan(SETUP_NAMES[key], why[key](L), L["kind"], rows, s, t, iv, L["entry"], L["sl"], L["target"], lot)
         if p:
-            p["status"] = "near" if s - pw <= 2 * buf else "wait"
+            p["key"] = key
+            wall = pw if key in ("bounce", "breakdown") else cw
+            p["status"] = "near" if abs(s - wall) <= 2 * L["buf"] else "wait"
             out.append(p)
-    # 2. Buy a put where call writers cap: stop just over their wall.
-    if cw > s:
-        p = option_plan("Rejection at the call wall", f"Call sellers hold the most OI at {int(cw)}: they cap it. "
-                        f"Buy only on a 5-min rejection near it; if NIFTY closes above {int(cw + buf)} they are wrong.",
-                        "PE", rows, s, t, iv, cw - buf, cw + buf, max(pw, min(pain, cw - 3 * buf)) if pw < cw - 3 * buf else cw - 4 * buf, lot)
-        if p:
-            p["status"] = "near" if cw - s <= 2 * buf else "wait"
-            out.append(p)
-    # 3. Breakout through the call wall: call writers must cover (buy back), which pushes NIFTY up.
-    nxt = [r["k"] for r in sel["call_walls"] if r["k"] > cw]
-    tgt = nxt[0] if nxt else cw + 2 * max(STEP, round(v["move_1sd"] / 2 / STEP) * STEP)
-    p = option_plan("Short-covering breakout", f"A 15-min close above {int(cw)} traps the call sellers there; "
-                    f"their buying back fuels the move. Stop back inside the wall.",
-                    "CE", rows, s, t, iv, cw + buf, cw - buf, max(tgt, cw + 4 * buf), lot)
-    if p:
-        p["status"] = "near" if 0 <= cw - s <= 2 * buf else "wait"
-        out.append(p)
-    # 4. Breakdown through the put wall.
-    nxt = [r["k"] for r in sel["put_walls"] if r["k"] < pw]
-    tgt = nxt[0] if nxt else pw - 2 * max(STEP, round(v["move_1sd"] / 2 / STEP) * STEP)
-    p = option_plan("Put-wall breakdown", f"A 15-min close below {int(pw)} traps the put sellers; "
-                    f"their covering (selling futures / buying puts) speeds the fall. Stop back inside the wall.",
-                    "PE", rows, s, t, iv, pw - buf, pw + buf, min(tgt, pw - 4 * buf), lot)
-    if p:
-        p["status"] = "near" if 0 <= s - pw <= 2 * buf else "wait"
-        out.append(p)
-    # 5–7. Sell with the sellers, hedged. The short strike is the wall, moved toward NIFTY (never inside
-    # half a standard deviation) only when the wall pays too little to be worth the risk.
-    wing = max(2 * STEP, round(v["move_1sd"] / 2 / STEP) * STEP)
-    half = 0.5 * v["move_1sd"]
 
-    def short_strike(wall, kind):
-        k, sign = wall, (-1 if kind == "CE" else 1)
-        while True:
-            far = k + (wing if kind == "CE" else -wing)
-            credit = _row(rows, k)[kind.lower()]["ltp"] - _row(rows, far)[kind.lower()]["ltp"]
-            nxt = k + sign * STEP
-            if credit >= 0.12 * wing or (nxt - s if kind == "CE" else s - nxt) < half:
-                return k, k != wall
-            k = nxt
-    kc, mc = short_strike(cw, "CE") if cw > s else (None, False)
-    kp, mp = short_strike(pw, "PE") if pw < s else (None, False)
-    moved = " The wall itself pays too little this close to expiry, so the sold strike is moved closer." \
-        if mc or mp else ""
-    if kc and kp:
-        sp = spread_plan("Iron condor at the walls", f"Sell {int(kp)} PE and {int(kc)} CE on the sellers' side of the "
-                         f"walls ({int(pw)} / {int(cw)}), buy protection {int(wing)} points further out. "
-                         f"Wins if NIFTY stays between the sold strikes.{moved}",
-                         [(-1, kc, "CE"), (1, kc + wing, "CE"), (-1, kp, "PE"), (1, kp - wing, "PE")], rows, s, t, iv, rv, lot)
-        if sp:
-            out.append(sp)
-    if kp:
-        sp = spread_plan("Bull put spread under support", f"Sell the {int(kp)} PE with the put writers (wall {int(pw)}), "
-                         f"buy the {int(kp - wing)} PE. Wins if NIFTY stays above {int(kp)}.{moved if mp else ''}",
-                         [(-1, kp, "PE"), (1, kp - wing, "PE")], rows, s, t, iv, rv, lot)
-        if sp:
-            out.append(sp)
-    if kc:
-        sp = spread_plan("Bear call spread over resistance", f"Sell the {int(kc)} CE with the call writers (wall {int(cw)}), "
-                         f"buy the {int(kc + wing)} CE. Wins if NIFTY stays below {int(kc)}.{moved if mc else ''}",
-                         [(-1, kc, "CE"), (1, kc + wing, "CE")], rows, s, t, iv, rv, lot)
-        if sp:
-            out.append(sp)
+    def ltp(k, kind):
+        r = min(rows, key=lambda r: abs(r["k"] - k))
+        return r[kind.lower()]["ltp"] if abs(r["k"] - k) < 1 else None
+    legs, mc, mp = spread_legs(s, cw, pw, v["move_1sd"], ltp)
+    wing = wing_pts(v["move_1sd"])
+    moved = " The wall itself pays too little this close to expiry, so the sold strike is moved closer."
+    kc = legs["bearcall"][0][1] if "bearcall" in legs else None
+    kp = legs["bullput"][0][1] if "bullput" in legs else None
+    text = {"condor": lambda: f"Sell {int(kp)} PE and {int(kc)} CE on the sellers' side of the walls "
+                              f"({int(pw)} / {int(cw)}), buy protection {int(wing)} points further out. "
+                              f"Wins if NIFTY stays between the sold strikes.{moved if mc or mp else ''}",
+            "bullput": lambda: f"Sell the {int(kp)} PE with the put writers (wall {int(pw)}), buy the {int(kp - wing)} PE. "
+                               f"Wins if NIFTY stays above {int(kp)}.{moved if mp else ''}",
+            "bearcall": lambda: f"Sell the {int(kc)} CE with the call writers (wall {int(cw)}), buy the {int(kc + wing)} CE. "
+                                f"Wins if NIFTY stays below {int(kc)}.{moved if mc else ''}"}
+    for key in ("condor", "bullput", "bearcall"):
+        if key in legs:
+            sp = spread_plan(SETUP_NAMES[key], text[key](), legs[key], rows, s, t, iv, rv, lot)
+            if sp:
+                sp["key"] = key
+                out.append(sp)
     return out
 
 

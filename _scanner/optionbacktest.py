@@ -1,0 +1,448 @@
+"""Backtest of the NIFTY Options Lab setups over past trading days, on real option prices.
+
+Data: Dhan's "expired options" API (POST /charts/rollingoption). For the nearest weekly expiry it returns
+5-minute candles of the strikes ATM-10 ... ATM+10 (calls and puts) with each candle's strike, open interest,
+IV and NIFTY spot. Rebuilt into one small option chain per 5-minute bar, that is enough to:
+  - find each morning's call wall / put wall / max pain from open interest at 9:30, exactly like the live page
+    (only the 21 strikes around ATM are available, about ±500 points: plenty for a weekly);
+  - trade the four wall setups bar by bar on NIFTY's 5-minute closes, buying the same strike the live plan
+    would and pricing entry and exit from that strike's real candles;
+  - sell the three hedged spreads each morning and follow them to expiry.
+
+Rules replayed (same functions as the live plans, optionlab.buy_setups / spread_legs):
+  Buys, from 9:30 to 14:30, at most one trade per setup per day, closed by 15:15:
+    bounce     NIFTY closes inside the put-wall zone (wall ± buffer), then closes back above wall + buffer -> buy CE
+    reject     mirror at the call wall -> buy PE
+    breakout   a 5-min close above call wall + buffer (crossing from below) -> buy CE
+    breakdown  a 5-min close below put wall - buffer (crossing from above) -> buy PE
+    Exit on a 5-min close past the stop level, at the target, or at 15:15.
+    "time stop" variant: also exit after 20 minutes if NIFTY hasn't moved one buffer in your favour.
+  Spreads, sold at 9:30 every day for the nearest expiry, held to expiry; exit early on a 5-min close past
+    the sold strike, or when 65% of the credit is in hand. Settled at intrinsic value on expiry.
+
+Results are per 1 lot, after brokerage, STT, exchange charges, GST, stamp duty and 1 point of slippage.
+Not modelled: partial bookings, queueing for fills, gaps between bars, lot-size changes (today's lot is used).
+"""
+import gzip
+import json
+import math
+import random
+from datetime import date, datetime, timedelta, timezone
+
+import optionlab as ol
+
+IST = timezone(timedelta(hours=5, minutes=30))
+LABELS = ["ATM"] + [f"ATM{'+' if i > 0 else '-'}{abs(i)}" for i in range(-10, 11) if i]
+FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]
+CHUNK_DAYS = 25                        # days per request (kept under Dhan's 30-day limit)
+LEVELS_AT = 9 * 60 + 25                # walls read from the 9:25 candle (closed 9:30): first 15 minutes done
+LAST_ENTRY = 14 * 60 + 30
+SQUARE_OFF = 15 * 60 + 15
+
+
+# ── Fetching ──────────────────────────────────────────────────────────────────────────────────
+def request_body(sid, label, kind, start, end, interval=5):
+    return {"exchangeSegment": "NSE_FNO", "interval": str(interval), "securityId": int(sid), "instrument": "OPTIDX",
+            "expiryFlag": "WEEK", "expiryCode": 0, "strike": label, "drvOptionType": "CALL" if kind == "CE" else "PUT",
+            "requiredData": FIELDS, "fromDate": start.isoformat(), "toDate": end.isoformat()}
+
+
+class FormatError(ValueError):
+    pass
+
+
+def parse_rolling(resp):
+    """Candles from one rollingoption reply, as [{t, c, oi, iv, k, spot}]. Accepts the arrays at data,
+    data.ce / data.pe (any case) or data.call / data.put. Raises FormatError if the reply has none."""
+    d = resp.get("data", resp) if isinstance(resp, dict) else None
+    if not isinstance(d, dict):
+        raise FormatError(f"reply has no data object (got {type(d).__name__})")
+    block = None
+    for key, val in d.items():
+        if isinstance(val, dict) and key.lower() in ("ce", "pe", "call", "put") and isinstance(val.get("close"), list):
+            block = val
+            break
+    if block is None and isinstance(d.get("close"), list):
+        block = d
+    if block is None:
+        if all(v in (None, {}, []) for v in d.values()):
+            return []                                     # no candles in this window (holidays, far back)
+        raise FormatError("couldn't find candle arrays; keys were " + ", ".join(
+            f"{k}:{type(v).__name__}" + (f"[{','.join(list(v)[:12])}]" if isinstance(v, dict) else "") for k, v in d.items()))
+    ts = block.get("timestamp") or block.get("start_Time") or block.get("time") or []
+    n = len(block["close"])
+    col = lambda name: block.get(name) if isinstance(block.get(name), list) and len(block[name]) == n else [None] * n
+    out = []
+    for t, c, oi, iv, k, sp in zip(ts, block["close"], col("oi"), col("iv"), col("strike"), col("spot")):
+        if t is None or c is None or k is None or sp is None:
+            continue
+        t = int(t)
+        if t > 1e12:
+            t //= 1000
+        iv = float(iv) if iv is not None else None
+        if iv is not None and 0 < iv < 1.5:               # a fraction, not a percentage
+            iv *= 100
+        out.append({"t": t, "c": float(c), "oi": float(oi or 0), "iv": iv, "k": float(k), "spot": float(sp)})
+    return out
+
+
+def chunks(start, end):
+    """Date windows aligned to a fixed calendar, so cached windows are reused on later runs."""
+    base = date(2020, 1, 1)
+    d = base + timedelta(days=((start - base).days // CHUNK_DAYS) * CHUNK_DAYS)
+    while d <= end:
+        yield d, d + timedelta(days=CHUNK_DAYS - 1)
+        d += timedelta(days=CHUNK_DAYS)
+
+
+def fetch(post, sid, sessions, today, cache_dir=None, progress=None):
+    """All candles for about `sessions` trading days before today. post(body) -> Dhan reply.
+    Complete windows are cached as gzipped JSON in cache_dir. Returns the list of candle rows tagged with kind."""
+    start = today - timedelta(days=int(sessions * 7 / 5) + 12)
+    wins = list(chunks(start, today))
+    jobs = [(w, label, kind) for w in wins for label in LABELS for kind in ("CE", "PE")]
+    rows = []
+    for i, ((a, b), label, kind) in enumerate(jobs):
+        if progress:
+            progress(i, len(jobs), f"{a:%d %b %Y}: {label} {kind}")
+        f = cache_dir / f"{a.isoformat()}_{label}_{kind}.json.gz" if cache_dir else None
+        got = None
+        if f and f.exists():
+            try:
+                got = json.loads(gzip.decompress(f.read_bytes()))
+            except (OSError, ValueError):
+                got = None
+        if got is None:
+            got = parse_rolling(post(request_body(sid, label, kind, a, min(b, today))))
+            if f and b < today - timedelta(days=1):    # finished windows never change
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(gzip.compress(json.dumps(got).encode()))
+        for r in got:
+            r["kind"] = kind
+        rows.extend(got)
+    return rows
+
+
+# ── Rebuilding the chain bar by bar ───────────────────────────────────────────────────────────
+def assemble(rows):
+    """{date: [(minute of day, spot, {strike: {"CE": {c, oi, iv}, "PE": {...}}})]} in time order."""
+    bars = {}
+    for r in rows:
+        dt = datetime.fromtimestamp(r["t"], IST)
+        m = dt.hour * 60 + dt.minute
+        if m < 9 * 60 + 15 or m > 15 * 60 + 25:
+            continue
+        b = bars.setdefault(dt.date(), {}).setdefault(m, {"spot": r["spot"], "chain": {}})
+        b["chain"].setdefault(r["k"], {})[r["kind"]] = {"c": r["c"], "oi": r["oi"], "iv": r["iv"]}
+    return {d: [(m, v["spot"], v["chain"]) for m, v in sorted(ms.items())] for d, ms in sorted(bars.items())}
+
+
+def expiry_for(d, trading_days):
+    """Weekly NIFTY expiry for a session: Tuesday from Sep 2025 (Thursday before), moved to the trading day
+    before when it falls on a holiday (as seen in the data)."""
+    wd = 1 if d >= date(2025, 9, 1) else 3
+    e = d + timedelta(days=(wd - d.weekday()) % 7)
+    if trading_days and e <= trading_days[-1]:
+        while e not in trading_days and e > d:
+            e -= timedelta(days=1)
+    return e
+
+
+def levels(spot, chain, t_years):
+    """Walls, max pain and expected move from one bar's chain (the strikes Dhan returned)."""
+    ks = sorted(chain)
+    ce = {k: (chain[k].get("CE") or {}).get("oi", 0) for k in ks}
+    pe = {k: (chain[k].get("PE") or {}).get("oi", 0) for k in ks}
+    above, below = [k for k in ks if k >= spot], [k for k in ks if k <= spot]
+    if not above or not below or not any(ce.values()) or not any(pe.values()):
+        return None
+    cws = sorted(above, key=lambda k: -ce[k])[:3]
+    pws = sorted(below, key=lambda k: -pe[k])[:3]
+    pain = min(ks, key=lambda x: sum(ce[k] * max(0, x - k) + pe[k] * max(0, k - x) for k in ks))
+    atm = min(ks, key=lambda k: abs(k - spot))
+    ivs = [v for v in ((chain[atm].get("CE") or {}).get("iv"), (chain[atm].get("PE") or {}).get("iv")) if v]
+    iv = sum(ivs) / len(ivs) if ivs else 12.0
+    return {"cw": cws[0], "pw": pws[0], "cws": cws, "pws": pws, "pain": pain, "iv": iv,
+            "move": spot * iv / 100 * math.sqrt(t_years)}
+
+
+def t_years(day, minute, expiry):
+    end = datetime.combine(expiry, datetime.min.time()).replace(hour=15, minute=30)
+    now = datetime.combine(day, datetime.min.time()) + timedelta(minutes=minute + 5)
+    return max((end - now).total_seconds(), 900) / (ol.YEAR * 86400)
+
+
+def costs(entry, exit_, lot, legs=1):
+    """₹ per round trip per lot: ₹20 brokerage per order, 0.1% STT on the sell side, 0.035% exchange
+    charges, 18% GST on brokerage + exchange, 0.003% stamp on the buy side, and 1 point of slippage."""
+    buy, sell = entry * lot, exit_ * lot
+    exch = 0.00035 * (buy + sell)
+    return round(legs * 40 * 1.18 + 0.001 * sell + exch * 1.18 + 0.00003 * buy + legs * 1.0 * lot, 2)
+
+
+# ── Replaying the buys ────────────────────────────────────────────────────────────────────────
+def _px(chain, k, kind):
+    o = (chain.get(k) or {}).get(kind)
+    return o["c"] if o and o.get("c") else None
+
+
+def _strike_for(entry_x, kind):
+    k = round(entry_x / ol.STEP) * ol.STEP
+    if kind == "CE" and k > entry_x:
+        k -= ol.STEP
+    if kind == "PE" and k < entry_x:
+        k += ol.STEP
+    return k
+
+
+def replay_buys(day, bars, expiry, lot, time_stop=False):
+    """Trades of the four wall setups on one day."""
+    at = next((i for i, b in enumerate(bars) if b[0] >= LEVELS_AT), None)
+    if at is None:
+        return [], None
+    m0, s0, ch0 = bars[at]
+    lv = levels(s0, ch0, t_years(day, m0, expiry))
+    if not lv:
+        return [], None
+    setups = ol.buy_setups(s0, lv["cw"], lv["pw"], lv["pain"], lv["move"], lv["cws"], lv["pws"])
+    trades = []
+    for key, L in setups.items():
+        up = L["kind"] == "CE"
+        wall = lv["pw"] if key in ("bounce", "breakdown") else lv["cw"]
+        armed, pos = False, None
+        prev = s0
+        for m, s, ch in bars[at + 1:]:
+            if pos is None:
+                if m > LAST_ENTRY:
+                    break
+                fire = False
+                if key == "bounce":
+                    if wall - L["buf"] <= s <= wall + L["buf"]:
+                        armed = True
+                    elif s < wall - L["buf"]:
+                        armed = False
+                    elif armed and s > L["entry"]:
+                        fire = True
+                elif key == "reject":
+                    if wall - L["buf"] <= s <= wall + L["buf"]:
+                        armed = True
+                    elif s > wall + L["buf"]:
+                        armed = False
+                    elif armed and s < L["entry"]:
+                        fire = True
+                elif key == "breakout":
+                    fire = prev <= L["entry"] < s
+                else:
+                    fire = prev >= L["entry"] > s
+                prev = s
+                if fire:
+                    k = _strike_for(s, L["kind"])
+                    px = _px(ch, k, L["kind"])
+                    if px is None:
+                        break
+                    iv = (ch[k][L["kind"]].get("iv") or lv["iv"])
+                    ty = t_years(day, m, expiry)
+                    sl_px = ol.price(L["sl"], k, max(ty - 1.5 / (ol.YEAR * 24), 1e-5), iv, L["kind"])
+                    pos = {"m": m, "s": s, "k": k, "px": px, "risk": max(px - sl_px, 0.5), "iv": iv, "last": px}
+                continue
+            px = _px(ch, pos["k"], L["kind"])
+            if px is None:                                    # strike drifted out of Dhan's ±10 window
+                px = ol.price(s, pos["k"], t_years(day, m, expiry), pos["iv"], L["kind"])
+            pos["last"] = px
+            why = None
+            if (s < L["sl"]) if up else (s > L["sl"]):
+                why = "stop"
+            elif (s >= L["target"]) if up else (s <= L["target"]):
+                why = "target"
+            elif time_stop and m - pos["m"] >= 20 and ((s - pos["s"]) if up else (pos["s"] - s)) < L["buf"]:
+                why = "time stop"
+            elif m >= SQUARE_OFF:
+                why = "15:15"
+            if why:
+                trades.append(_close(day, key, L, lv, pos, m, s, px, why, lot))
+                pos = None
+                break
+        if pos:                                               # data ended before 15:15
+            trades.append(_close(day, key, L, lv, pos, bars[-1][0], bars[-1][1], pos["last"], "day end", lot))
+    return trades, lv
+
+
+def _close(day, key, L, lv, pos, m, s, px, why, lot):
+    gross = (px - pos["px"]) * lot
+    net = gross - costs(pos["px"], px, lot)
+    return {"date": day.isoformat(), "setup": key, "leg": f"BUY {int(pos['k'])} {L['kind']}",
+            "in": f"{pos['m'] // 60:02d}:{pos['m'] % 60:02d}", "out": f"{m // 60:02d}:{m % 60:02d}",
+            "nifty_in": round(pos["s"], 1), "nifty_out": round(s, 1), "px_in": round(pos["px"], 2), "px_out": round(px, 2),
+            "sl": round(L["sl"]), "target": round(L["target"]), "wall_c": lv["cw"], "wall_p": lv["pw"],
+            "why": why, "net": round(net), "r": round((px - pos["px"]) / pos["risk"], 2), "mins": m - pos["m"]}
+
+
+# ── Replaying the spreads ─────────────────────────────────────────────────────────────────────
+def replay_spreads(days, day, expiry, lv, lot, take=0.65, manage=True):
+    """Sell the three hedged spreads at the 9:25 bar of `day`, follow them to expiry. manage=False holds every
+    spread to expiry (no early exit), the purest test of the sellers' edge."""
+    bars = days[day]
+    at = next((i for i, b in enumerate(bars) if b[0] >= LEVELS_AT), None)
+    if at is None or not lv:
+        return []
+    m0, s0, ch0 = bars[at]
+    legs, _, _ = ol.spread_legs(s0, lv["cw"], lv["pw"], lv["move"], lambda k, kind: _px(ch0, k, kind))
+    path = [(d, m, s, ch) for d in sorted(days) if day <= d <= expiry for (m, s, ch) in days[d]
+            if (d, m) > (day, m0)]
+    out = []
+    for key, L in legs.items():
+        prices = [_px(ch0, k, kind) for _, k, kind in L]
+        if any(p is None for p in prices):
+            continue                                          # a wing was outside Dhan's ±10 strikes window
+        credit = sum(-q * p for (q, _, _), p in zip(L, prices))
+        if credit <= 0:
+            continue
+        ivs = [(ch0[k][kind].get("iv") or lv["iv"]) for _, k, kind in L]
+        shorts = [(k, kind) for q, k, kind in L if q < 0]
+        value, why, end = credit, None, None
+        for d, m, s, ch in path:
+            ty = t_years(d, m, expiry)
+            now = [(_px(ch, k, kind) if _px(ch, k, kind) is not None else ol.price(s, k, ty, iv, kind))
+                   for (_, k, kind), iv in zip(L, ivs)]
+            value = sum(-q * p for (q, _, _), p in zip(L, now))   # what it costs to buy the spread back
+            if manage and any((s > k) if kind == "CE" else (s < k) for k, kind in shorts):
+                why = "past sold strike"
+            elif manage and value <= (1 - take) * credit:
+                why = f"{int(take * 100)}% of credit"
+            elif d == expiry and m >= 15 * 60 + 25:
+                why = "expiry"
+            if why:
+                end = (d, m, s)
+                break
+        if not why:
+            if not path or path[-1][0] < expiry:
+                continue                                      # expiry not in the data yet: still open
+            d, m, s, _ = path[-1]
+            end, why = (d, m, s), "expiry"
+        if why == "expiry":                                  # settle at intrinsic value
+            value = sum(-q * (max(0.0, end[2] - k) if kind == "CE" else max(0.0, k - end[2])) for q, k, kind in L)
+        wing = ol.wing_pts(lv["move"])
+        max_loss = wing - credit
+        pnl = (credit - value) * lot
+        cost = sum(costs(p, p, lot) for p in prices)       # every leg opened and closed (or settled)
+        out.append({"date": day.isoformat(), "setup": key, "legs": " / ".join(f"{'B' if q > 0 else 'S'} {int(k)} {kind}" for q, k, kind in L),
+                    "expiry": expiry.isoformat(), "credit": round(credit, 1), "exit_value": round(value, 1),
+                    "out": f"{end[0]:%d %b} {end[1] // 60:02d}:{end[1] % 60:02d}", "nifty_in": round(s0, 1),
+                    "nifty_out": round(end[2], 1), "why": why, "net": round(pnl - cost),
+                    "r": round((credit - value) / max_loss, 2) if max_loss > 0 else 0})
+    return out
+
+
+# ── The whole run ─────────────────────────────────────────────────────────────────────────────
+def run(days, lot, sessions=200, progress=None):
+    """days: assemble() output. Returns the report shown on the Backtest tab."""
+    all_days = sorted(days)[-sessions:]
+    trading = sorted(days)
+    buys = {"base": [], "time": []}
+    spreads, held = [], []
+    skipped = 0
+    for i, d in enumerate(all_days):
+        if progress:
+            progress(i, len(all_days), f"Replaying {d:%d %b %Y}")
+        exp = expiry_for(d, trading)
+        tb, lv = replay_buys(d, days[d], exp, lot)
+        if lv is None:
+            skipped += 1
+            continue
+        buys["base"] += tb
+        buys["time"] += replay_buys(d, days[d], exp, lot, time_stop=True)[0]
+        spreads += replay_spreads(days, d, exp, lv, lot)
+        held += replay_spreads(days, d, exp, lv, lot, manage=False)
+    rep = {"from": all_days[0].isoformat() if all_days else None, "to": all_days[-1].isoformat() if all_days else None,
+           "sessions": len(all_days), "skipped": skipped, "lot": lot,
+           "buys": {v: summarise(buys[v], ("bounce", "reject", "breakout", "breakdown")) for v in buys},
+           "spreads": summarise(spreads, ("condor", "bullput", "bearcall")),
+           "spreads_hold": summarise(held, ("condor", "bullput", "bearcall")),
+           "trades": sorted(buys["base"] + spreads, key=lambda t: (t["date"], t.get("in", "")))[-600:],
+           "trades_time": buys["time"][-400:]}
+    rep["verdict"] = verdict(rep)
+    return rep
+
+
+def summarise(trades, keys):
+    rows = []
+    for key in list(keys) + ["all"]:
+        t = [x for x in trades if key == "all" or x["setup"] == key]
+        nets = [x["net"] for x in t]
+        wins = [n for n in nets if n > 0]
+        losses = [n for n in nets if n <= 0]
+        eq, peak, dd, curve = 0, 0, 0, []
+        for x in sorted(t, key=lambda x: x["date"]):
+            eq += x["net"]
+            peak = max(peak, eq)
+            dd = min(dd, eq - peak)
+            curve.append([x["date"], eq])
+        rows.append({"key": key, "name": ol.SETUP_NAMES.get(key, "All together"), "trades": len(t),
+                     "win_rate": round(len(wins) / len(t) * 100, 1) if t else None,
+                     "avg_win": round(sum(wins) / len(wins)) if wins else 0,
+                     "avg_loss": round(sum(losses) / len(losses)) if losses else 0,
+                     "net": round(sum(nets)), "per_trade": round(sum(nets) / len(t)) if t else 0,
+                     "avg_r": round(sum(x["r"] for x in t) / len(t), 2) if t else None,
+                     "pf": round(sum(wins) / -sum(losses), 2) if losses and sum(losses) < 0 else None,
+                     "max_dd": round(dd), "worst": min(nets) if nets else 0, "best": max(nets) if nets else 0,
+                     "curve": curve[-400:]})
+    return rows
+
+
+def verdict(rep):
+    lines = []
+    for label, rows in (("Buys", rep["buys"]["base"]), ("Buys with the 20-minute time stop", rep["buys"]["time"]),
+                        ("Hedged sells (managed)", rep["spreads"]), ("Hedged sells held to expiry", rep["spreads_hold"])):
+        good = [r for r in rows if r["key"] != "all" and r["trades"] >= 15 and r["net"] > 0 and (r["pf"] or 0) >= 1.2]
+        bad = [r for r in rows if r["key"] != "all" and r["trades"] >= 15 and r["net"] < 0]
+        tot = rows[-1]
+        lines.append(f"{label}: {tot['trades']} trades, net ₹{tot['net']:,} per lot after costs"
+                     + (f"; worked: {', '.join(r['name'] for r in good)}" if good else "")
+                     + (f"; lost money: {', '.join(r['name'] for r in bad)}" if bad else "") + ".")
+    thin = [r["name"] for g in (rep["buys"]["base"], rep["spreads"]) for r in g if r["key"] != "all" and 0 < r["trades"] < 15]
+    if thin:
+        lines.append(f"Too few trades to judge: {', '.join(thin)}.")
+    return lines
+
+
+# ── Demo history (no Dhan keys) ───────────────────────────────────────────────────────────────
+def demo_days(sessions=200, seed=11, spot=24500.0):
+    """Made-up 5-minute history with a rolling ±10-strike chain per bar, priced with Black-Scholes."""
+    rng = random.Random(seed)
+    d = date.today() - timedelta(days=int(sessions * 7 / 5) + 10)
+    out = {}
+    while len(out) < sessions:
+        d += timedelta(days=1)
+        if d.weekday() >= 5:
+            continue
+        exp = expiry_for(d, [])
+        spot *= math.exp(rng.gauss(0, 0.004))
+        atm0 = round(spot / ol.STEP) * ol.STEP
+        cw, pw = atm0 + ol.STEP * rng.randint(2, 6), atm0 - ol.STEP * rng.randint(2, 6)
+        iv = rng.uniform(10, 15)
+        oi = {}
+        for i in range(-14, 15):
+            k = atm0 + ol.STEP * i
+            bell = math.exp(-((k - atm0) / 500) ** 2)
+            oi[k] = (3e6 * bell * (1.4 if k > atm0 else .6) + (7e6 if k == cw else 0),
+                     3e6 * bell * (1.4 if k < atm0 else .6) + (7e6 if k == pw else 0))
+        bars, s = [], spot
+        step = iv / 100 / math.sqrt(252 * 75)
+        for j in range(75):
+            m = 9 * 60 + 15 + 5 * j
+            s *= math.exp(rng.gauss(0, step * 1.1))
+            pull = (cw if s > cw - 20 else pw if s < pw + 20 else None)   # a little stickiness at the walls
+            if pull and rng.random() < 0.35:
+                s += (pull - s) * 0.3
+            ty = t_years(d, m, exp)
+            atm = round(s / ol.STEP) * ol.STEP
+            ch = {}
+            for i in range(-10, 11):
+                k = atm + ol.STEP * i
+                v = iv + 30 * math.log(k / s) ** 2 * 100
+                ch[k] = {kind: {"c": max(0.05, round(ol.price(s, k, ty, v, kind), 2)), "iv": round(v, 2),
+                                "oi": (oi.get(k, (5e5, 5e5))[0 if kind == "CE" else 1])} for kind in ("CE", "PE")}
+            bars.append((m, round(s, 2), ch))
+        spot = s
+        out[d] = bars
+    return out
