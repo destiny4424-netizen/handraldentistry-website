@@ -295,7 +295,8 @@ def _close(day, key, L, lv, pos, m, s, px, why, lot):
             "in": f"{pos['m'] // 60:02d}:{pos['m'] % 60:02d}", "out": f"{m // 60:02d}:{m % 60:02d}",
             "nifty_in": round(pos["s"], 1), "nifty_out": round(s, 1), "px_in": round(pos["px"], 2), "px_out": round(px, 2),
             "sl": round(L["sl"]), "target": round(L["target"]), "wall_c": lv["dcw"], "wall_p": lv["dpw"],
-            "why": why, "net": round(net), "r": round((px - pos["px"]) / pos["risk"], 2), "mins": m - pos["m"]}
+            "why": why, "net": round(net), "r": round((px - pos["px"]) / pos["risk"], 2), "mins": m - pos["m"],
+            "risk_lot": round(pos["risk"] * lot), "m_in": pos["m"], "m_out": m}
 
 
 # ── Replaying the spreads ─────────────────────────────────────────────────────────────────────

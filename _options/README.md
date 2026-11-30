@@ -28,12 +28,31 @@ Switch between them at the top of the page. It never places orders.
 
 Probabilities are model probabilities (lognormal), not predictions.
 
+## Phone app and trade alerts
+- **Install it like the Trading Desk:** on iPhone, open the app's address in Safari, tap Share → **Add to Home Screen**.
+  The gold bell-curve icon then sits beside the Handral Desk icon. The app opens full-screen from it.
+- **Turn on alerts** in the home-screen app: 🔔 → **Turn on alerts**, allow notifications, then choose NIFTY, BANK NIFTY or
+  both. Notifications reach the phone even when the app is closed. On iPhone this needs iOS 16.4 or later and only works
+  from the home-screen icon, not from Safari.
+- **When alerts come:** just after each 5-minute candle closes (9:20 … 15:30, Mon–Fri), the server reads both option
+  chains and runs the backtest's own rules on today's bars (`livewatch.py`). You get:
+  - **Entry:** which option to buy, at what price, the stop (a 5-minute close past a level) and the target.
+  - **Exit:** stop, target, or 15:15, with the result per lot after costs.
+  - Each trade is announced once, even if the server restarts. Tapping a notification opens that index's Trade plans tab.
+- **Today's signals** on the Trade plans tab lists today's trades, open and closed, with the same numbers.
+- **Limits:**
+  - Alerts follow the plan as written: no time stop and no partial booking.
+  - The walls are read from the 9:25 candle, so the app must be running from the open.
+  - On a holiday the price doesn't move, so nothing fires.
+
 ## Files
 - `server.py`: web server (standard library only), Dhan calls, caching, sign-in, backtest jobs.
 - `optionlab.py`: pricing, greeks, IV, probabilities, walls, money flow, plans (strike step and index are parameters).
 - `optionbacktest.py`: fetch, cache and replay of the expired-options candles.
+- `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).
+- `webpush.py`: phone notifications (a copy of `_trade/webpush.py`; needs python3-cryptography, which the installer adds).
 - `gex.py`: dealer gamma (a copy of `_scanner/gex.py`'s analysis, so this app stands alone).
-- `static/index.html`: the page.
+- `static/index.html`: the page; `static/manifest.webmanifest`, `static/sw.js`, `static/icon.*`: the home-screen app.
 - `deploy/`: droplet install, updater, web address.
 
 ## Dhan keys
