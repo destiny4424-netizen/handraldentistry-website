@@ -79,12 +79,13 @@ def demo_chain(spot, days=5, iv=13.0, seed=1):
     from options import bs
     rng = random.Random(seed)
     oc = {}
-    atm = round(spot / 50) * 50
+    step = 50 if spot >= 10000 else max(1, round(spot / 500))   # demo NIFTY can be on a made-up scale
+    atm = round(spot / step) * step
     for i in range(-20, 21):
-        k = atm + 50 * i
+        k = atm + step * i
         ce_ltp, ce_d, g = bs(spot, k, days, iv, "CE")
         pe_ltp, pe_d, _ = bs(spot, k, days, iv, "PE")
-        base = 1e6 * math.exp(-((k - atm) / 600) ** 2)
+        base = 1e6 * math.exp(-((k - atm) / (12 * step)) ** 2)
         oc[f"{k:.6f}"] = {"ce": {"oi": int(base * rng.uniform(0.6, 1.6) * (1.6 if i > 0 else 1)), "implied_volatility": iv,
                                  "greeks": {"gamma": g, "delta": ce_d}, "last_price": ce_ltp},
                           "pe": {"oi": int(base * rng.uniform(0.6, 1.6) * (1.6 if i < 0 else 1)), "implied_volatility": iv,
