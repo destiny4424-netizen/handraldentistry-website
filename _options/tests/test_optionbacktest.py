@@ -50,7 +50,21 @@ class Parsing(unittest.TestCase):
 
     def test_request_body(self):
         body = b.request_body("13", "ATM+3", "PE", date(2026, 1, 1), date(2026, 1, 25))
-        self.assertEqual((body["strike"], body["drvOptionType"], body["expiryFlag"], body["expiryCode"]), ("ATM+3", "PUT", "WEEK", 0))
+        self.assertEqual((body["strike"], body["drvOptionType"], body["expiryFlag"], body["expiryCode"]), ("ATM+3", "PUT", "WEEK", 1))
+        self.assertNotEqual(body["expiryCode"], 0)            # Dhan answers 0 with "expiryCode is required"
+
+    def test_stops_early_when_everything_is_refused(self):
+        class Refused(Exception):
+            fatal = False
+        calls = []
+
+        def post(body):
+            calls.append(body)
+            raise Refused('Dhan error 400: {"errorCode":"DH-905","errorMessage":"expiryCode is required"}')
+        with self.assertRaises(b.RefusedError) as e:
+            b.fetch(post, "13", 200, date(2026, 11, 30), None, failed=[])
+        self.assertEqual(len(calls), b.GIVE_UP_AFTER)
+        self.assertIn("expiryCode is required", str(e.exception))
         self.assertEqual(len(b.LABELS), 21)
 
 

@@ -43,15 +43,25 @@ SQUARE_OFF = 15 * 60 + 15
 
 
 # ── Fetching ──────────────────────────────────────────────────────────────────────────────────
+NEAREST = 1     # rollingoption counts expiries from 1 (1 = nearest); it refuses 0 with "expiryCode is required"
+
+
 def request_body(sid, label, kind, start, end, interval=5, cycle="WEEK"):
-    """cycle: "WEEK" (NIFTY) or "MONTH" (BANK NIFTY); expiry code 0 = the nearest expiry of that cycle."""
-    return {"exchangeSegment": "NSE_FNO", "interval": str(interval), "securityId": int(sid), "instrument": "OPTIDX",
-            "expiryFlag": cycle, "expiryCode": 0, "strike": label, "drvOptionType": "CALL" if kind == "CE" else "PUT",
+    """cycle: "WEEK" (NIFTY) or "MONTH" (BANK NIFTY); expiryCode NEAREST = the nearest expiry of that cycle."""
+    return {"exchangeSegment": "NSE_FNO", "interval": int(interval), "securityId": int(sid), "instrument": "OPTIDX",
+            "expiryFlag": cycle, "expiryCode": NEAREST, "strike": label, "drvOptionType": "CALL" if kind == "CE" else "PUT",
             "requiredData": FIELDS, "fromDate": start.isoformat(), "toDate": end.isoformat()}
 
 
 class FormatError(ValueError):
     pass
+
+
+class RefusedError(ValueError):
+    """Dhan refused every request so far: stop instead of sending hundreds more that will fail the same way."""
+
+
+GIVE_UP_AFTER = 6               # refusals in a row, with nothing received yet, before stopping
 
 
 def parse_rolling(resp):
@@ -106,7 +116,7 @@ def fetch(post, sid, sessions, today, cache_dir=None, progress=None, cycle="WEEK
     start = today - timedelta(days=int(sessions * 7 / 5) + 12)
     wins = list(chunks(start, today))
     jobs = [(w, label, kind) for w in wins for label in LABELS for kind in ("CE", "PE")]
-    rows = []
+    rows, ok, refused = [], 0, 0
     for i, ((a, b), label, kind) in enumerate(jobs):
         if progress:
             progress(i, len(jobs), f"{a:%d %b %Y}: {label} {kind}")
@@ -127,10 +137,14 @@ def fetch(post, sid, sessions, today, cache_dir=None, progress=None, cycle="WEEK
                     raise
                 if failed is not None:
                     failed.append(f"{a:%d %b %Y} {label} {kind}: {e}")
+                refused += 1
+                if not ok and refused >= GIVE_UP_AFTER:
+                    raise RefusedError(f"Dhan refused the first {refused} requests, e.g. {a:%d %b %Y} {label} {kind}: {e}") from None
                 continue
             if f and b < today - timedelta(days=1):    # finished windows never change
                 cache_dir.mkdir(parents=True, exist_ok=True)
                 f.write_bytes(gzip.compress(json.dumps(got).encode()))
+        ok += 1
         for r in got:
             r["kind"] = kind
         rows.extend(got)
