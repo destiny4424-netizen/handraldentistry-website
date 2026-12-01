@@ -552,6 +552,16 @@ def watch_loop():
                 print("Watch:", WATCH_STATE["error"], flush=True)
 
 
+def watch_summary():
+    """What the live watcher has done today, per index, for the Paper account tab."""
+    out = {}
+    for n, w in WATCH.items():
+        st = w.state()
+        out[n] = {"bars": st["bars"], "last": st["last"], "spot": st["spot"], "walls": st["walls"],
+                  "trades": len(st["trades"]), "open": sum(1 for t in st["trades"] if t.get("open"))}
+    return {"indices": out, "last_check": WATCH_STATE["last"], "error": WATCH_STATE["error"]}
+
+
 def market_now():
     now = datetime.now(IST)
     m = now.hour * 60 + now.minute
@@ -630,7 +640,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"quotes": quotes(name, exp, legs), "live": not demo(), "market": market_now(),
                             "at": datetime.now(IST).strftime("%H:%M:%S")})
         elif url.path == "/api/paper":
-            self.send(200, dict(PAPER.report(), live=not demo(), market=market_now()))
+            self.send(200, dict(PAPER.report(), live=not demo(), market=market_now(), watch=watch_summary()))
         elif url.path == "/api/status":
             cid, _, src = keys()
             self.send(200, {"demo": demo(), "keys_from": src, "client_id": (cid[:2] + "…" + cid[-2:]) if cid else None,

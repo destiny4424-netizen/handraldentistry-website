@@ -76,6 +76,22 @@ class WatcherMatchesBacktest(unittest.TestCase):
         x = next(a for a in alerts if a["kind"] == "exit")
         self.assertIn("a lot after costs", x["body"])
 
+    def test_state_reports_todays_walls(self):
+        days = bt.demo_days(30, spot=59000.0, step=100, cycle="MONTH", seed=21)
+        d = sorted(days)[3]
+        exp = bt.expiry_for(d, sorted(days), "MONTH")
+        w = lw.Watcher("BANKNIFTY", None, 100)
+        for m, s_, ch in days[d][:2]:                         # 9:15 and 9:20 only: walls not read yet
+            w.on_bar(d, m, s_, ch, exp.isoformat(), 35)
+        self.assertIsNone(w.state(d)["walls"])
+        for m, s_, ch in days[d][2:12]:
+            w.on_bar(d, m, s_, ch, exp.isoformat(), 35)
+        st = w.state(d)
+        at = days[d][2]                                       # the 9:25 candle
+        lv = bt.levels(at[1], at[2], bt.t_years(d, at[0], exp), 100)
+        self.assertEqual((st["walls"]["put"], st["walls"]["call"]), (lv["dpw"], lv["dcw"]))
+        self.assertEqual(st["bars"], 12)
+
     def test_slim_chain(self):
         chain = {"oc": {"59000.000000": {"ce": {"last_price": 210.5, "oi": 1000, "implied_volatility": 14.2},
                                          "pe": {"last_price": 190.0, "oi": 1500, "implied_volatility": 14.8}},

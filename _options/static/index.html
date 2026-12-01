@@ -263,6 +263,7 @@
       <p class="sub">Pretend money that takes every live trade alert, for NIFTY and BANK NIFTY: it buys the option when an alert says enter
         and sells when it says exit, at the real option prices of that 5-minute close. Size: your risk % of equity per trade, never more
         than the cash. Brokerage, STT, exchange charges, GST, stamp duty and 1 point of slippage are taken off. Nothing is sent to Dhan.</p>
+      <div id="ppWatch" class="sub" style="margin:0 0 4px"></div>
       <div class="kpis" id="ppKpis" style="margin-bottom:0"></div>
     </div>
     <div class="panel" style="margin-top:14px"><h2>Equity</h2><div id="ppCurve"></div></div>
@@ -752,6 +753,13 @@ async function loadPaper() { try { PP = await api("/api/paper"); renderPaper(); 
 function renderPaper() {
   const P = PP, k = (l, v, sub, c = "") => `<div class="kpi"><div class="l">${l}</div><div class="v ${c}">${v}</div><div class="s">${sub || ""}</div></div>`;
   $("ppState").textContent = !P.live ? "demo server: trades start with real Dhan data" : P.market ? "trading live alerts" : "market closed";
+  const W = P.watch || {indices: {}};
+  $("ppWatch").innerHTML = !P.live ? "" : Object.entries(W.indices).map(([n, w]) => `<div style="margin:3px 0"><b style="color:var(--text)">${IXN[n]}</b> · ` +
+      (!w.bars ? "no candles checked yet today (checks start 9:20)" :
+       `${w.bars} candle${w.bars === 1 ? "" : "s"} checked, last ${w.last}` +
+       (w.walls ? ` · today's walls ${fmt(w.walls.put)} / ${fmt(w.walls.call)}, now ${fmt(w.spot)}` : " · walls are read from the 9:25 candle") +
+       ` · ${w.trades ? `${w.trades} trade${w.trades === 1 ? "" : "s"} today${w.open ? `, ${w.open} open` : ""}` : "no setup has fired yet"}`) + `</div>`).join("")
+    + (W.error ? `<div class="neg" style="margin:3px 0">Last problem: ${esc(W.error)}</div>` : "");
   $("ppKpis").innerHTML = [
     k("Equity", rs(P.equity), `started with ${rs(P.capital)} · ${esc(P.started)}`),
     k("Total P&L", rs(P.pnl), `${P.ret_pct >= 0 ? "+" : ""}${P.ret_pct}%`, cls(P.pnl)),

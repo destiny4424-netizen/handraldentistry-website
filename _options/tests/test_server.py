@@ -89,6 +89,11 @@ class Local(unittest.TestCase):
         self.assertEqual(self.s.req("/api/push/indices", {"indices": ["BANKNIFTY", "junk"]})["indices"], ["BANKNIFTY"])
         self.assertEqual(self.s.get("/api/push")["indices"], ["BANKNIFTY"])
 
+    def test_paper_reports_the_watcher(self):
+        w = self.s.get("/api/paper")["watch"]
+        self.assertEqual(sorted(w["indices"]), ["BANKNIFTY", "NIFTY"])
+        self.assertEqual(w["indices"]["NIFTY"]["bars"], 0)
+
     def test_quotes_in_demo(self):
         lab = self.s.get("/api/lab?index=BANKNIFTY")
         legs = [f"{int(p['strike'])}{p['kind']}" for p in lab["plans"] if p["type"] == "buy"]
