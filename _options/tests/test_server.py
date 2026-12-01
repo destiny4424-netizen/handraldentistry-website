@@ -89,6 +89,13 @@ class Local(unittest.TestCase):
         self.assertEqual(self.s.req("/api/push/indices", {"indices": ["BANKNIFTY", "junk"]})["indices"], ["BANKNIFTY"])
         self.assertEqual(self.s.get("/api/push")["indices"], ["BANKNIFTY"])
 
+    def test_quotes_in_demo(self):
+        lab = self.s.get("/api/lab?index=BANKNIFTY")
+        legs = [f"{int(p['strike'])}{p['kind']}" for p in lab["plans"] if p["type"] == "buy"]
+        q = self.s.get(f"/api/quotes?index=BANKNIFTY&expiry={lab['expiry']}&legs={','.join(legs)}")
+        self.assertEqual(sorted(q["quotes"]), sorted(set(legs)))
+        self.assertTrue(all(v["src"] == "demo" and v["ltp"] > 0 for v in q["quotes"].values()))
+
     def test_page_and_bad_requests(self):
         self.assertIn(b"Options Lab", self.s.get("/", raw=True))
         with self.assertRaises(urllib.error.HTTPError) as e:

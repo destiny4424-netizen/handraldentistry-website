@@ -105,6 +105,16 @@
   .seg button.on { background: linear-gradient(135deg, #d9b977, #b8924f); color: #1b1408; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: 16px; padding: 20px; width: min(420px, calc(100vw - 32px)); }
   dialog::backdrop { background: rgba(0,0,0,.6); }
+  .livepx { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 10px 0 0; padding: 10px 12px; border-radius: 12px;
+            background: rgba(201,164,92,.07); border: 1px solid rgba(201,164,92,.25); font-variant-numeric: tabular-nums; }
+  .livepx .big { font-size: 22px; font-weight: 800; letter-spacing: -.01em; }
+  .livepx .tag { font-size: 11px; font-weight: 700; letter-spacing: .06em; color: var(--gold-hi); }
+  .livepx .tag i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--bull); margin-right: 5px; vertical-align: 1px; animation: blink 1.6s infinite; }
+  .livepx .tag.stale i { background: var(--muted); animation: none; }
+  .livepx .note { font-size: 12.5px; color: var(--muted); }
+  @keyframes blink { 50% { opacity: .3; } }
+  .flash-up { animation: fup .9s; } .flash-dn { animation: fdn .9s; }
+  @keyframes fup { from { color: #5cc79f; } } @keyframes fdn { from { color: #ee8a87; } }
   .foot { color: var(--muted); font-size: 12px; margin-top: 24px; }
 </style>
 </head>
@@ -504,7 +514,7 @@ function render() {
   $("lK").step = D.step;
   renderLive(); renderPlans(); seedLab(); renderLearn();
   if (!legs.length) preset("Iron condor");
-  renderBuilder(); relabel();
+  renderBuilder(); relabel(); setTimeout(pollQuotes, 50);
 }
 
 // ── Live map ──────────────────────────────────────────────────────────────────────────────────
@@ -612,6 +622,8 @@ function renderPlans() {
       <div class="lv"><span class="h"></span><span class="h">Entry</span><span class="h">Stop</span><span class="h">Target</span>
         <span class="h">NIFTY</span><b>${fmt(p.nifty.entry)}</b><b class="neg">${fmt(p.nifty.sl)}</b><b class="pos">${fmt(p.nifty.target)}</b>
         <span class="h">Option</span><b>${fmt(p.premium.entry, 1)}</b><b class="neg">${fmt(p.premium.sl, 1)}</b><b class="pos">${fmt(p.premium.target, 1)}</b></div>
+      <div class="livepx" data-live="buy" data-leg="${p.strike}${p.kind}" data-entry="${p.premium.entry}" data-sl="${p.premium.sl}" data-tgt="${p.premium.target}" data-ref="${p.premium.now}" data-near="${p.status === "near" ? 1 : 0}" data-at="${p.nifty.entry}" data-away="${p.distance}">
+        <span class="tag stale"><i></i>LIVE ${esc(p.leg.replace("BUY ", ""))}</span><span class="big">${fmt(p.premium.now, 1)}</span><span class="note">waiting for the live price…</span></div>
       <div class="stats">
         <div class="stat"><div class="l">Risk / lot</div><div class="v neg">${rs(p.risk_lot)}</div></div>
         <div class="stat"><div class="l">Reward / lot</div><div class="v pos">${rs(p.reward_lot)}</div></div>
@@ -621,13 +633,14 @@ function renderPlans() {
         <div class="stat"><div class="l">No-edge win-rate</div><div class="v ${edgeOk ? "pos" : "neg"}">${p.p_win}%</div></div>
         <div class="stat"><div class="l">Delta · θ per hour</div><div class="v">${fmt(p.delta, 2)} · ${fmt(p.theta_hour, 1)}</div></div>
         <div class="stat"><div class="l">Chance NIFTY gets there today</div><div class="v">${p.p_reach}%</div></div>
-        <div class="stat"><div class="l">Price now</div><div class="v">${fmt(p.premium.now, 1)}</div></div>
       </div></div>`;
   }).join("") || `<p class="mut">No buy plans for this chain.</p>`;
   $("spreadPlans").innerHTML = sp.map((p, i) => {
     const lots = Math.floor(b / p.max_loss_lot);
     return `<div class="plan"><h3>${esc(p.name)} <span class="chip gold">POP ${p.pop}%</span></h3><div class="why">${esc(p.why)}</div>
-      <div class="legs">${p.legs.map(esc).join("<br>")}</div><div id="spc${i}"></div>
+      <div class="legs">${p.legs.map(esc).join("<br>")}</div>
+      <div class="livepx" data-live="spread" data-i="${i}"><span class="tag stale"><i></i>LIVE</span><span class="big">–</span><span class="note">waiting for live prices…</span></div>
+      <div id="spc${i}"></div>
       <div class="stats">
         <div class="stat"><div class="l">Credit / lot</div><div class="v pos">${rs(p.credit_lot)}</div></div>
         <div class="stat"><div class="l">Max loss / lot</div><div class="v neg">${rs(p.max_loss_lot)}</div></div>
@@ -639,8 +652,67 @@ function renderPlans() {
       <button class="ghost sm" data-load="${i}" style="margin-top:8px">Open in builder</button></div>`;
   }).join("") || `<p class="mut">No hedged sells available.</p>`;
   sp.forEach((p, i) => { const L = parseLegs(p.legs); payoff($(`spc${i}`), L, 160, false); });
+  applyQuotes();
   document.querySelectorAll("[data-load]").forEach(b => b.onclick = () => { legs = parseLegs(sp[+b.dataset.load].legs); renderBuilder(); go("build"); });
 }
+// ── Live option prices on Trade plans (every 5 seconds while the tab is open) ─────────────────
+let Q = {}, QAT = "", QLIVE = false, SIG_OPEN = [], qBusy = false;
+function planLegs() {
+  if (!D) return [];
+  const set = new Set(SIG_OPEN);
+  for (const p of D.plans) {
+    if (p.type === "buy") set.add(`${p.strike}${p.kind}`);
+    else parseLegs(p.legs).forEach(l => set.add(`${l.k}${l.kind}`));
+  }
+  return [...set];
+}
+async function pollQuotes() {
+  if (qBusy || !D || document.hidden || !$("p-plans").classList.contains("on")) return;
+  const legs = planLegs(); if (!legs.length) return;
+  qBusy = true;
+  try {
+    const ix = IX, exp = D.expiry;
+    const d = await api(`/api/quotes?index=${ix}&expiry=${exp}&legs=${legs.join(",")}`);
+    if (ix !== IX || !D || exp !== D.expiry) return;
+    Q = d.quotes || {}; QAT = d.at; QLIVE = d.live && d.market; applyQuotes();
+  } catch {} finally { qBusy = false; }
+}
+function srcNote(q) { return q.src === "live" ? `Dhan live · ${QAT}` : q.src === "demo" ? `demo price · ${QAT}` : `from the option chain, ${q.age ?? "?"}s old`; }
+function setBig(el, v) {
+  const old = parseFloat(el.dataset.v); el.dataset.v = v; el.textContent = fmt(v, 1);
+  if (!isNaN(old) && old !== v) { el.classList.remove("flash-up", "flash-dn"); void el.offsetWidth; el.classList.add(v > old ? "flash-up" : "flash-dn"); }
+}
+function applyQuotes() {
+  document.querySelectorAll('.livepx[data-live="buy"]').forEach(box => {
+    const q = Q[box.dataset.leg]; if (!q) return;
+    const v = q.ltp, e = +box.dataset.entry, sl = +box.dataset.sl, t = +box.dataset.tgt, ref = +box.dataset.ref;
+    setBig(box.querySelector(".big"), v);
+    const tag = box.querySelector(".tag"); tag.classList.toggle("stale", q.src !== "live");
+    // The plan's option prices assume the index is at the entry level, so compare only when it is near there.
+    const where = box.dataset.near !== "1" ? `the plan's prices apply with ${IXN[IX]} at ${fmt(+box.dataset.at)} (${fmt(+box.dataset.away)} pts away)` :
+      v >= t ? `<b class="pos">at or above the target price ${fmt(t, 1)}</b>` : v <= sl ? `<b class="neg">at or below the stop price ${fmt(sl, 1)}</b>` :
+      v < e ? `${fmt(e - v, 1)} below the planned entry ${fmt(e, 1)}` : `${fmt(v - e, 1)} above the planned entry ${fmt(e, 1)}`;
+    const chg = v - ref;
+    box.querySelector(".note").innerHTML = `<span class="${cls(chg)}">${sgn(chg, 1)} since the chain read</span> · ${where} · ${srcNote(q)}`;
+  });
+  const sp = D ? D.plans.filter(p => p.type === "spread") : [];
+  document.querySelectorAll('.livepx[data-live="spread"]').forEach(box => {
+    const p = sp[+box.dataset.i]; if (!p) return;
+    const L = parseLegs(p.legs), qs = L.map(l => Q[`${l.k}${l.kind}`]); if (qs.some(q => !q)) return;
+    const value = L.reduce((a, l, j) => a - l.side * qs[j].ltp, 0);          // what the spread pays (credit) if sold now
+    const pnl = (p.credit - value) * D.lot;                                    // sold at the plan's prices, bought back now
+    setBig(box.querySelector(".big"), value);
+    box.querySelector(".tag").classList.toggle("stale", qs.some(q => q.src !== "live"));
+    box.querySelector(".note").innerHTML = `credit if sold now (plan: ${fmt(p.credit, 1)}) · if sold at the plan's prices: <b class="${cls(pnl)}">${rs(pnl)}</b> a lot · ${srcNote(qs[0])}`;
+  });
+  document.querySelectorAll("[data-sig-leg]").forEach(td => {
+    const q = Q[td.dataset.sigLeg]; if (!q) return;
+    td.innerHTML = `<b>${fmt(q.ltp, 1)}</b>`;
+    const pnl = (q.ltp - +td.dataset.pxIn) * D.lot, cell = td.nextElementSibling;
+    if (cell && cell.dataset.sigPnl) { cell.textContent = rs(pnl); cell.className = cls(pnl); }
+  });
+}
+setInterval(pollQuotes, 5000);
 function parseLegs(strs) { return strs.map(s => { const m = s.match(/(BUY|SELL) (\d+) (CE|PE) @ ([\d.]+)/); return {side: m[1] === "BUY" ? 1 : -1, k: +m[2], kind: m[3], lots: 1, px: +m[4]}; }); }
 
 // ── Backtest ──────────────────────────────────────────────────────────────────────────────────
@@ -888,7 +960,7 @@ function renderLearn() {
 }
 
 // ── Wiring ────────────────────────────────────────────────────────────────────────────────────
-function go(p) { document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
+function go(p) { if (p === "plans") setTimeout(pollQuotes, 50); document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
 $("tabs").addEventListener("click", e => { const b = e.target.closest(".tab"); if (b) go(b.dataset.p); });
 $("expiry").onchange = () => { store.set("expiry." + IX, $("expiry").value); seeded = false; legs = []; load(); };
 $("ixSwitch").addEventListener("click", e => {
@@ -939,15 +1011,18 @@ async function loadSignals() {
     $("sigState").textContent = !d.live ? "demo: alerts run on real data" : d.market ? `watching · last check ${d.watch.last || "–"}` : "market closed";
     const hm = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
     const rows = (d.trades || []).slice().sort((a, b) => b.m_in - a.m_in);
+    SIG_OPEN = rows.filter(t => t.open).map(t => t.leg.replace("BUY ", "").replace(" ", ""));
     $("sigBody").innerHTML = (rows.length ? `<div class="tbl"><table><tr><th style="text-align:left">Setup</th><th style="text-align:left">Trade</th><th>In</th><th>Price in</th>
         <th>Stop · target</th><th style="text-align:left">Status</th><th>Now / out</th><th>Per lot</th></tr>` + rows.map(t => `<tr>
         <td style="text-align:left">${esc(SETUP[t.setup])}</td><td style="text-align:left"><b>${esc(t.leg)}</b></td><td>${hm(t.m_in + 5)}</td><td>${fmt(t.px_in, 1)}</td>
         <td>${fmt(t.sl)} · ${fmt(t.target)}</td><td style="text-align:left" class="${t.open ? "" : cls(t.net)}">${t.open ? "<b>Open</b>" : esc(t.why) + " " + hm(t.m_out + 5)}</td>
-        <td>${fmt(t.px_out, 1)}</td><td class="${cls(t.net)}">${rs(t.net)}</td></tr>`).join("") + `</table></div>`
+        <td ${t.open ? `data-sig-leg="${esc(t.leg.replace("BUY ", "").replace(" ", ""))}" data-px-in="${t.px_in}"` : ""}>${fmt(t.px_out, 1)}</td>
+        <td class="${cls(t.net)}" ${t.open ? 'data-sig-pnl="1"' : ""}>${rs(t.net)}</td></tr>`).join("") + `</table></div>`
       : `<p class="sub" style="margin:0">${d.live ? (d.bars ? `No setup has fired today (${d.bars} candles checked).` : "Nothing yet today. Checks start after the 9:20 candle.") :
           "Live signals need real Dhan data; this server is showing demo data."}</p>`)
       + `<p class="sub" style="margin:8px 0 0">${d.alerts_on ? "Alerts for this index are on" : "Alerts for this index are off"} · <a href="#" id="sigAlerts">Trade alerts</a>
         ${d.watch && d.watch.error ? ` · <span class="neg">${esc(d.watch.error)}</span>` : ""}</p>`;
+    applyQuotes();
     $("sigAlerts").onclick = e => { e.preventDefault(); openAlerts(); };
   } catch (e) { $("sigBody").textContent = e.message; }
 }
