@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
 # Puts Index Options Lab on a secure web address, using Caddy (automatic HTTPS
-# certificates). Visitors sign in inside the app with its password.
+# certificates). There is no sign-in (the owner's choice): anyone with the address can open it.
 # Run by install.sh; safe to run again. Installed as /usr/local/sbin/index-options-web.
 #
-#   web.sh --prepare   only choose the address and password (written for the service)
+#   web.sh --prepare   only choose the address (written for the service)
 #   web.sh             also configure Caddy and wait for the https address to answer
 #
 # Settings (all optional):
 #   OPTIONS_DOMAIN=options.example.com   web address. Default: options.handraldentistry.com
 #                                        if it already points at this droplet, else a free
 #                                        options.<ip>.sslip.io address (no DNS changes needed)
-#   OPTIONS_PASSWORD=...                 choose the password (default: keep the current one,
-#                                        or generate a strong one the first time)
-#   OPTIONS_NEW_PASSWORD=1               generate a new password (signs every device out)
 #
-# The address and password are kept in /etc/index-options/login.txt (root only).
+# The address is kept in /etc/index-options/login.txt.
 set -euo pipefail
 
 CONF=/etc/index-options
@@ -72,9 +69,9 @@ EOF
   wait_for_https "$DOMAIN"
 }
 
-# Work out the address and password, and hand them to the service.
+# Work out the address and hand it to the service.
 prepare() {
-  local ip password=""
+  local ip
   ip=$(public_ip)
   [ -n "$ip" ] || { echo "Could not work out this droplet's public IP."; return 1; }
 
@@ -93,16 +90,11 @@ prepare() {
   fi
   echo "$DOMAIN" > "$CONF/domain"
 
-  password=${OPTIONS_PASSWORD:-}
-  if [ -z "$password" ] && [ -z "${OPTIONS_NEW_PASSWORD:-}" ] && [ -f "$LOGIN" ]; then
-    password=$(sed -n 's/^Password: //p' "$LOGIN")
-  fi
-  [ -n "$password" ] || password=$(new_password)
-
   umask 077
-  printf 'OPT_PASSWORD=%s\nOPT_PUBLIC_URL=https://%s\n' "$password" "$DOMAIN" > "$ENVFILE"
-  printf 'Address: https://%s\nPassword: %s\n' "$DOMAIN" "$password" > "$LOGIN"
-  chmod 600 "$ENVFILE" "$LOGIN"
+  printf 'OPT_PUBLIC_URL=https://%s\n' "$DOMAIN" > "$ENVFILE"
+  printf 'Address: https://%s\n' "$DOMAIN" > "$LOGIN"
+  chmod 600 "$ENVFILE"
+  chmod 644 "$LOGIN"
   echo "    Address: https://$DOMAIN"
 }
 
@@ -110,13 +102,6 @@ public_ip() {
   curl -fsS -m 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null \
     || curl -fsS -m 5 https://api.ipify.org 2>/dev/null \
     || hostname -I | awk '{print $1}'
-}
-
-new_password() {
-  # 16 characters without look-alikes (no 0/O, 1/l/I): about 80 bits.
-  local p
-  p=$(LC_ALL=C tr -dc 'abcdefghjkmnpqrstuvwxyz23456789' < /dev/urandom | head -c 16 || true)
-  echo "${p:0:4}-${p:4:4}-${p:8:4}-${p:12:4}"
 }
 
 install_caddy() {

@@ -131,11 +131,13 @@
 <dialog id="setDlg">
   <h3 style="margin:0 0 6px">Settings</h3>
   <p class="sub" id="keySrc"></p>
-  <label class="field">Dhan client ID<input id="kCid" autocomplete="off" data-1p-ignore data-lpignore="true" inputmode="numeric"></label>
-  <label class="field" style="margin-top:8px">Dhan access token<input id="kTok" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true"></label>
-  <p class="sub" style="margin-top:8px">Leave both empty and save to use Meridian's keys again (Meridian renews its token every day).</p>
-  <div class="row" style="justify-content:space-between;margin-top:10px"><button class="ghost sm" id="logout">Sign out</button>
-    <span><button class="ghost sm" id="setClose" autofocus>Close</button> <button class="sm" id="keySave">Save keys</button></span></div>
+  <div id="keyForm" hidden>
+    <label class="field">Dhan client ID<input id="kCid" autocomplete="off" data-1p-ignore data-lpignore="true" inputmode="numeric"></label>
+    <label class="field" style="margin-top:8px">Dhan access token<input id="kTok" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true"></label>
+    <p class="sub" style="margin-top:8px">Leave both empty and save to use Meridian's keys again (Meridian renews its token every day).</p>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:10px">
+    <button class="ghost sm" id="setClose" autofocus>Close</button> <button class="sm" id="keySave" hidden>Save keys</button></div>
   <div class="neg" id="keyErr" style="font-size:13px;margin-top:6px"></div>
 </dialog>
 <nav class="tabs" id="tabs">
@@ -481,7 +483,6 @@ async function load() {
   const exp = $("expiry").value || store.get("expiry." + IX, ""), ix = IX;
   try {
     const r = await fetch(`/api/lab?index=${ix}` + (exp ? "&expiry=" + encodeURIComponent(exp) : ""), {credentials: "same-origin"});
-    if (r.status === 401) { location.reload(); return; }
     const d = await r.json();
     if (ix !== IX) return;                                  // switched index while loading
     fillExpiries(d.expiries || [], d.expiry);
@@ -899,8 +900,11 @@ $("ixSwitch").addEventListener("click", e => {
 });
 async function status() {
   try { const r = await fetch("/api/status", {credentials: "same-origin"}); if (!r.ok) return; const d = await r.json();
-    $("keySrc").textContent = d.demo ? (d.keys_from ? "Showing demo data (forced on the server)." : "No Dhan keys yet: showing demo data. Paste keys below, or install Meridian on this server and its keys are used.")
-      : `Using Dhan keys from ${d.keys_from} (client ${d.client_id}).`; } catch {}
+    $("keyForm").hidden = $("keySave").hidden = d.cloud;    // on the server the keys come from Meridian only
+    $("keySrc").textContent = d.demo ? (d.keys_from ? "Showing demo data (forced on the server)." :
+        d.cloud ? "No Dhan keys yet: showing demo data. Connect Dhan in Meridian on this server and the Options Lab uses its keys." :
+        "No Dhan keys yet: showing demo data. Paste keys below, or install Meridian on this computer and its keys are used.")
+      : `Using Dhan keys from ${d.keys_from} (client ${d.client_id}).` + (d.cloud ? " To change them, update them in Meridian." : ""); } catch {}
 }
 $("setBtn").onclick = () => { status(); $("keyErr").textContent = ""; $("setDlg").showModal(); $("setClose").focus(); };   // no keyboard / password pop-up on open
 $("setClose").onclick = () => $("setDlg").close();
@@ -911,7 +915,6 @@ $("keySave").onclick = async () => {
   if (!r.ok) { $("keyErr").textContent = d.error || "Couldn't save"; return; }
   $("kTok").value = ""; status(); load();
 };
-$("logout").onclick = async () => { await fetch("/api/logout", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: "{}"}); location.reload(); };
 relabel();
 $("refresh").onclick = load;
 $("btRun").onclick = btRun;
