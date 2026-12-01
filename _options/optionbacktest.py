@@ -46,11 +46,54 @@ SQUARE_OFF = 15 * 60 + 15
 NEAREST = 1     # rollingoption counts expiries from 1 (1 = nearest); it refuses 0 with "expiryCode is required"
 
 
-def request_body(sid, label, kind, start, end, interval=5, cycle="WEEK"):
+# Dhan doesn't say which field it dislikes ("Missing required fields, bad values"), and its own library's example differs
+# from the obvious request in the instrument name and the types of interval and securityId. So the first request of a run
+# tries these forms in turn, keeps the first one Dhan accepts and remembers it (format.json next to the downloads).
+VARIANTS = [
+    {"instrument": "OPTIDX", "interval": str, "securityId": int},
+    {"instrument": "OPTIDX", "interval": int, "securityId": int},
+    {"instrument": "OPTIDX", "interval": str, "securityId": str},
+    {"instrument": "INDEX", "interval": int, "securityId": int},      # as in Dhan's Python library example
+    {"instrument": "INDEX", "interval": str, "securityId": int},
+    {"instrument": "INDEX", "interval": str, "securityId": str},
+]
+
+
+def request_body(sid, label, kind, start, end, interval=5, cycle="WEEK", variant=0):
     """cycle: "WEEK" (NIFTY) or "MONTH" (BANK NIFTY); expiryCode NEAREST = the nearest expiry of that cycle."""
-    return {"exchangeSegment": "NSE_FNO", "interval": int(interval), "securityId": int(sid), "instrument": "OPTIDX",
-            "expiryFlag": cycle, "expiryCode": NEAREST, "strike": label, "drvOptionType": "CALL" if kind == "CE" else "PUT",
-            "requiredData": FIELDS, "fromDate": start.isoformat(), "toDate": end.isoformat()}
+    v = VARIANTS[variant]
+    return {"exchangeSegment": "NSE_FNO", "interval": v["interval"](interval), "securityId": v["securityId"](sid),
+            "instrument": v["instrument"], "expiryFlag": cycle, "expiryCode": NEAREST, "strike": label,
+            "drvOptionType": "CALL" if kind == "CE" else "PUT", "requiredData": FIELDS,
+            "fromDate": start.isoformat(), "toDate": end.isoformat()}
+
+
+def find_variant(post, sid, window, cycle, cache_dir=None):
+    """The request form Dhan accepts: the remembered one, else try each with one ATM call request.
+    Raises RefusedError listing every form and Dhan's answer if none is accepted."""
+    f = cache_dir / "format.json" if cache_dir else None
+    if f and f.exists():
+        try:
+            return int(json.loads(f.read_text())["variant"])
+        except (OSError, ValueError, KeyError):
+            pass
+    tried = []
+    for i in range(len(VARIANTS)):
+        try:
+            parse_rolling(post(request_body(sid, "ATM", "CE", window[0], window[1], cycle=cycle, variant=i)))
+        except FormatError:
+            raise
+        except Exception as e:                             # noqa: BLE001
+            if getattr(e, "fatal", False):
+                raise
+            v = VARIANTS[i]
+            tried.append(f"[{v['instrument']}, interval as {v['interval'].__name__}, securityId as {v['securityId'].__name__}] {e}")
+            continue
+        if f:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps({"variant": i, "body": {k: (v.__name__ if callable(v) else v) for k, v in VARIANTS[i].items()}}))
+        return i
+    raise RefusedError("Dhan refused every request form tried: " + " | ".join(tried))
 
 
 class FormatError(ValueError):
@@ -117,6 +160,7 @@ def fetch(post, sid, sessions, today, cache_dir=None, progress=None, cycle="WEEK
     wins = list(chunks(start, today))
     jobs = [(w, label, kind) for w in wins for label in LABELS for kind in ("CE", "PE")]
     rows, ok, refused = [], 0, 0
+    variant = None                                         # found on the first download (none needed if all cached)
     for i, ((a, b), label, kind) in enumerate(jobs):
         if progress:
             progress(i, len(jobs), f"{a:%d %b %Y}: {label} {kind}")
@@ -128,8 +172,12 @@ def fetch(post, sid, sessions, today, cache_dir=None, progress=None, cycle="WEEK
             except (OSError, ValueError):
                 got = None
         if got is None:
+            if variant is None:
+                done = [w for w in wins if w[1] < today - timedelta(days=1)] or wins
+                last = done[-1]
+                variant = find_variant(post, sid, (last[0], min(last[1], today)), cycle, cache_dir)
             try:
-                got = parse_rolling(post(request_body(sid, label, kind, a, min(b, today), cycle=cycle)))
+                got = parse_rolling(post(request_body(sid, label, kind, a, min(b, today), cycle=cycle, variant=variant)))
             except FormatError:
                 raise
             except Exception as e:                         # noqa: BLE001 - one strike, not the whole run
@@ -139,6 +187,8 @@ def fetch(post, sid, sessions, today, cache_dir=None, progress=None, cycle="WEEK
                     failed.append(f"{a:%d %b %Y} {label} {kind}: {e}")
                 refused += 1
                 if not ok and refused >= GIVE_UP_AFTER:
+                    if cache_dir and (cache_dir / "format.json").exists():
+                        (cache_dir / "format.json").unlink()     # the remembered form stopped working: probe next run
                     raise RefusedError(f"Dhan refused the first {refused} requests, e.g. {a:%d %b %Y} {label} {kind}: {e}") from None
                 continue
             if f and b < today - timedelta(days=1):    # finished windows never change
