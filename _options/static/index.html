@@ -231,7 +231,7 @@
   <section class="page" id="p-bt">
     <div class="panel">
       <h2>Backtest the setups on past sessions</h2>
-      <p class="sub">Replays the trade plans on Dhan's expired options of the nearest expiry (NIFTY weekly, BANK NIFTY monthly): 5-minute candles of the 21 strikes around ATM, with
+      <p class="sub">Replays the trade plans on Dhan's expired options of the nearest expiry (<span class="keep-ix">NIFTY weekly, BANK NIFTY monthly</span>): 5-minute candles of the 21 strikes around ATM, with
         their real prices, open interest and IV. Every morning at 9:30 the walls are read from open interest, exactly like the live page.
         The buys are traded on NIFTY's 5-minute closes and priced from the strike's real candles. The spreads are sold at 9:30 and followed to expiry.
         Results are per lot, after brokerage, STT, exchange charges, GST, stamp duty and 1 point of slippage. The first run downloads
@@ -471,7 +471,7 @@ const ORIG = new WeakMap();
 function relabel() {
   const name = IXN[IX], w = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT);
   for (let n = w.nextNode(); n; n = w.nextNode()) {
-    if (n.parentElement.closest("#summary, #buyPlans .why, #spreadPlans .why, script, style")) continue;   // server text is already named
+    if (n.parentElement.closest("#summary, #buyPlans .why, #spreadPlans .why, .keep-ix, script, style")) continue;   // server text is already named
     if (!ORIG.has(n)) { if (!/NIFTY/.test(n.nodeValue)) continue; ORIG.set(n, n.nodeValue); }
     n.nodeValue = ORIG.get(n).replace(/(?<!BANK )\bNIFTY\b/g, name);
   }

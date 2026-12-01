@@ -1,4 +1,5 @@
 """Tests for the Options Lab backtest.  Run from _scanner/:  python3 -m unittest discover tests"""
+import json
 import os
 import sys
 import tempfile
@@ -63,8 +64,30 @@ class Parsing(unittest.TestCase):
             raise Refused('Dhan error 400: {"errorCode":"DH-905","errorMessage":"expiryCode is required"}')
         with self.assertRaises(b.RefusedError) as e:
             b.fetch(post, "13", 200, date(2026, 11, 30), None, failed=[])
-        self.assertEqual(len(calls), b.GIVE_UP_AFTER)
+        self.assertEqual(len(calls), len(b.VARIANTS))          # one try of each request form, then stop
+        self.assertIn("every request form", str(e.exception))
         self.assertIn("expiryCode is required", str(e.exception))
+
+    def test_finds_and_remembers_the_accepted_form(self):
+        class Refused(Exception):
+            fatal = False
+        calls = []
+
+        def post(body):                                       # a Dhan that only takes the library example's form
+            calls.append(body)
+            if body["instrument"] != "INDEX" or not isinstance(body["interval"], int) or not isinstance(body["securityId"], int):
+                raise Refused('Dhan error 400: {"errorCode":"DH-905","errorMessage":"Missing required fields, bad values"}')
+            return {"data": {"ce": None, "pe": None}}
+        with tempfile.TemporaryDirectory() as tmp:
+            from pathlib import Path
+            failed = []
+            b.fetch(post, "25", 20, date(2026, 11, 30), Path(tmp), cycle="MONTH", failed=failed)
+            self.assertEqual(failed, [])
+            self.assertTrue(all(c["instrument"] == "INDEX" for c in calls[4:]))   # 3 refused probes + the good one
+            self.assertEqual(json.loads((Path(tmp) / "format.json").read_text())["variant"], 3)
+            n = len(calls)
+            b.fetch(post, "25", 20, date(2026, 11, 30), Path(tmp), cycle="MONTH", failed=failed)
+            self.assertTrue(all(c["instrument"] == "INDEX" for c in calls[n:]))  # no probing the second time
         self.assertEqual(len(b.LABELS), 21)
 
 
@@ -120,7 +143,7 @@ class Replay(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rows = b.fetch(post, "13", 30, today, Path(tmp))
             n = len(calls)
-            self.assertEqual(n % 42, 0)                       # 21 strikes x 2 sides per window
+            self.assertEqual((n - 1) % 42, 0)                 # one format probe, then 21 strikes x 2 sides per window
             b.fetch(post, "13", 30, today, Path(tmp))         # second run: finished windows come from the cache
             self.assertLess(len(calls) - n, n)
         rebuilt = b.assemble(rows)
