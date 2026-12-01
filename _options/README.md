@@ -18,6 +18,12 @@ Switch between them at the top of the page. It never places orders.
   - Intraday option buys with a small stop just behind a wall. They use only the walls inside today's
     expected move, and no target is further than that move.
   - Each plan shows the chance the index reaches it today.
+  - **Live option prices** on every plan, refreshed every 5 seconds while the tab is open: Dhan's market feed, one request
+    for all the suggested options, using security ids from Dhan's instrument list. If an id is unknown, the option
+    chain's price is used and labelled with its age. Buy cards compare the live price with the plan's entry, stop and
+    target prices only when the index is near the entry: those prices assume the index is at the entry level. Spread
+    cards show the credit if sold now, and the P&L per lot if sold at the plan's prices. Open trades in Today's signals
+    show their live price and P&L.
   - Hedged sells (iron condor, bull put spread, bear call spread) at the walls to expiry.
 - **Backtest**
   - Replays those plans on Dhan's expired options (`/charts/rollingoption`: 5-minute candles of ATM−10 … ATM+10

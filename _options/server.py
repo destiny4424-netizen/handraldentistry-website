@@ -210,6 +210,7 @@ def expiries(name):
 
 
 LOTS = {}
+OPT_IDS = {}                                                  # (index, expiry, strike, "CE"/"PE") -> Dhan security id
 
 
 def lot(name):
@@ -226,19 +227,29 @@ def load_lots():
             tmp = cache.with_suffix(".tmp")
             tmp.write_bytes(r.read())
             os.replace(tmp, cache)
-    today, best = date.today().isoformat(), {}
+    today, best, ids = date.today().isoformat(), {}, {}
+    until = (date.today() + timedelta(days=75)).isoformat()
     with open(cache, newline="", encoding="utf-8", errors="replace") as f:
         for row in csv.DictReader(f):
             if row.get("SEM_INSTRUMENT_NAME") != "OPTIDX" or row.get("SEM_EXM_EXCH_ID") != "NSE":
                 continue
             name = (row.get("SEM_TRADING_SYMBOL") or "").split("-")[0]
             exp = (row.get("SEM_EXPIRY_DATE") or "")[:10]
-            if name in INDICES and exp >= today and (name not in best or exp < best[name][0]):
+            if name not in INDICES or exp < today:
+                continue
+            if name not in best or exp < best[name][0]:
                 try:
                     best[name] = (exp, int(float(row.get("SEM_LOT_UNITS") or 0)))
                 except ValueError:
                     pass
+            kind = row.get("SEM_OPTION_TYPE")
+            if exp <= until and kind in ("CE", "PE"):          # security ids for live option prices
+                try:
+                    ids[(name, exp, float(row.get("SEM_STRIKE_PRICE") or 0), kind)] = str(row["SEM_SMST_SECURITY_ID"])
+                except (ValueError, KeyError):
+                    pass
     LOTS.update({n: l for n, (_, l) in best.items() if l})
+    OPT_IDS.update(ids)
 
 
 def lots_loop():
@@ -298,6 +309,14 @@ def lab(name, expiry=None):
                 if not chain or not chain.get("oc"):
                     raise ValueError("Dhan sent no option chain for this expiry.")
                 spot = float(chain.get("last_price") or 0)
+                for k, row in chain["oc"].items():            # the chain may carry each option's id too
+                    for side in ("ce", "pe"):
+                        sid = ((row or {}).get(side) or {}).get("security_id")
+                        if sid:
+                            try:
+                                OPT_IDS[(name, expiry, float(k), side.upper())] = str(sid)
+                            except ValueError:
+                                pass
             days = max(optionlab.years_to_expiry(expiry, now) * 365, 0.05)
             g = gex.analyse(chain, spot, days=days)
             g = {k: g[k] for k in ("net_gex", "flip", "regime", "note", "call_wall", "put_wall")} if g else None
@@ -314,6 +333,78 @@ def lab(name, expiry=None):
             return {"error": f"Couldn't load the option chain: {e}", "expiries": exps, "index": name}
         _cache[key] = (time.time(), out)
         return out
+
+
+# ── Live option prices ────────────────────────────────────────────────────────────────────────
+_feed_lock, _last_feed, _quote_cache = threading.Lock(), [0.0], {}
+
+
+def parse_leg(leg):
+    """'59000CE' -> (59000.0, 'CE')."""
+    leg = str(leg).strip().upper()
+    if len(leg) < 3 or leg[-2:] not in ("CE", "PE"):
+        raise ValueError(leg)
+    return float(leg[:-2]), leg[-2:]
+
+
+def chain_prices(name, expiry):
+    """Prices from the last option chain read (at most a minute old), as a fallback."""
+    hit = _cache.get(("lab", name, expiry))
+    out = {}
+    for r in ((hit[1] if hit else None) or {}).get("strikes") or []:
+        for kind in ("ce", "pe"):
+            if r[kind].get("ltp"):
+                out[(float(r["k"]), kind.upper())] = r[kind]["ltp"]
+    return out, (hit[0] if hit else None)
+
+
+def quotes(name, expiry, legs):
+    """Last traded price of each leg: Dhan's market feed (1 request a second for all of them), cached 2 seconds;
+    the option chain's price when an option's id isn't known."""
+    want = {}
+    for leg in legs[:40]:
+        try:
+            want[leg] = parse_leg(leg)
+        except ValueError:
+            continue
+    fallback, chain_at = chain_prices(name, expiry)
+    out = {}
+    if demo():                                                # demo: the chain price, gently moving
+        for leg, (k, kind) in want.items():
+            px = fallback.get((k, kind))
+            if px:
+                out[leg] = {"ltp": round(max(0.05, px * (1 + 0.012 * math.sin(time.time() / 6 + k / 97))), 2), "src": "demo"}
+        return out
+    ids = {leg: OPT_IDS.get((name, expiry, k, kind)) for leg, (k, kind) in want.items()}
+    need = sorted({i for i in ids.values() if i})
+    got = {}
+    if need:
+        key = tuple(need)
+        hit = _quote_cache.get(key)
+        if hit and time.time() - hit[0] < 2:
+            got = hit[1]
+        else:
+            with _feed_lock:
+                wait = 1.05 - (time.time() - _last_feed[0])
+                if wait > 0:
+                    time.sleep(wait)
+                try:
+                    d = dhan_post("/marketfeed/ltp", {"NSE_FNO": [int(i) for i in need]}, retries=2)
+                    got = {str(sid): q.get("last_price") for sid, q in (((d or {}).get("data") or {}).get("NSE_FNO") or {}).items()
+                           if isinstance(q, dict)}
+                    _quote_cache[key] = (time.time(), got)
+                except DhanError as e:
+                    print("Quotes:", e, flush=True)
+                finally:
+                    _last_feed[0] = time.time()
+    for leg, (k, kind) in want.items():
+        px = got.get(ids[leg]) if ids[leg] else None
+        if px:
+            out[leg] = {"ltp": float(px), "src": "live"}
+        elif fallback.get((k, kind)):
+            out[leg] = {"ltp": fallback[(k, kind)], "src": "chain",
+                        "age": round(time.time() - chain_at) if chain_at else None}
+    return out
 
 
 # ── Backtests (one at a time) ─────────────────────────────────────────────────────────────────
@@ -533,6 +624,11 @@ class Handler(BaseHTTPRequestHandler):
                             "phones": [{"device": p.get("device"), "since": p.get("since"), "endpoint": p["endpoint"]}
                                        for p in PUSH.subs],
                             "indices": alert_indices(), "log": PUSH.log[-10:][::-1], "live": not demo()})
+        elif url.path == "/api/quotes":
+            legs = [x for x in (q.get("legs") or [""])[0].split(",") if x]
+            exp = (q.get("expiry") or [""])[0]
+            self.send(200, {"quotes": quotes(name, exp, legs), "live": not demo(), "market": market_now(),
+                            "at": datetime.now(IST).strftime("%H:%M:%S")})
         elif url.path == "/api/paper":
             self.send(200, dict(PAPER.report(), live=not demo(), market=market_now()))
         elif url.path == "/api/status":
