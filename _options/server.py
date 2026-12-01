@@ -16,8 +16,8 @@ Dhan keys. In order:
 Environment:
   OPT_HOST / OPT_PORT       where to listen (127.0.0.1:3070)
   OPT_DATA_DIR              settings, saved backtests, downloaded history (~/.index-options)
-  OPT_CLOUD=1               behind Caddy on the droplet: every visitor signs in with OPT_PASSWORD
-  OPT_PASSWORD              the sign-in password (with OPT_CLOUD=1)
+  OPT_CLOUD=1               behind Caddy on the droplet: open to anyone with the address (no sign-in, by the
+                            owner's choice); Dhan keys can't be changed from the web there (Meridian's are used)
   OPT_DEMO=1                demo data even with keys
   OPT_PUBLIC_URL            the app's https address (identifies this server to the phone push services)
 Only Python's standard library is used, plus python3-cryptography for phone notifications (optional).
@@ -26,19 +26,15 @@ Trade alerts: in market hours the server snapshots both chains just after each 5
 backtest's own rules on today's bars (livewatch.py). Each entry and exit goes to the phones that turned
 notifications on in the home-screen app.
 """
-import hashlib
-import hmac
 import json
 import math
 import os
-import secrets
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -59,7 +55,6 @@ HOST = os.environ.get("OPT_HOST", "127.0.0.1")
 PORT = int(os.environ.get("OPT_PORT", "3070"))
 DATA = Path(os.environ.get("OPT_DATA_DIR") or Path.home() / ".index-options")
 CLOUD = os.environ.get("OPT_CLOUD") == "1"
-PASSWORD = os.environ.get("OPT_PASSWORD", "")
 FORCE_DEMO = os.environ.get("OPT_DEMO", "").lower() in ("1", "true", "yes") or "--demo" in sys.argv
 SHARED = [Path(p) for p in (os.environ.get("OPT_SHARED_SETTINGS") or "").split(os.pathsep) if p] or \
     [Path("/var/lib/orderblock-scanner/settings.json"), Path.home() / ".orderblock-scanner" / "settings.json"]
@@ -97,8 +92,6 @@ def save_settings(**changes):
 
 
 SETTINGS = load_settings()
-if not SETTINGS.get("session_key"):
-    SETTINGS = save_settings(session_key=secrets.token_hex(32))
 
 _shared = {"path": None, "mtime": None, "keys": (None, None)}
 
@@ -481,32 +474,6 @@ PUBLIC = {"/manifest.webmanifest": ("manifest.webmanifest", "application/manifes
           "/sw.js": ("sw.js", "text/javascript")}
 
 
-def session_token():
-    if not CLOUD:
-        return None
-    if not PASSWORD:
-        return None
-    return hmac.new(bytes.fromhex(SETTINGS["session_key"]), b"opt:" + hashlib.sha256(PASSWORD.encode()).digest(),
-                    "sha256").hexdigest()
-
-
-FAILED = {}
-LOGIN_PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Index Options Lab</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d1015;color:#e7e2d6;
-font:16px system-ui,-apple-system,Segoe UI,sans-serif}.box{background:#13171e;border:1px solid #252b35;border-radius:18px;padding:28px;
-width:min(360px,calc(100vw - 32px));text-align:center}h1{margin:0 0 4px;font-size:22px}p{color:#8d8a83;font-size:14px}
-input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #2c3340;background:#1a1f27;color:#e7e2d6;font-size:17px}
-button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:10px;font-weight:700;font-size:15px;color:#1b1408;
-background:linear-gradient(135deg,#d9b977,#b8924f)}.err{color:#f0b4b2;min-height:20px;margin-top:10px;font-size:14px}</style></head>
-<body><form class="box" id="f"><h1>Index Options Lab</h1><p>NIFTY &middot; BANK NIFTY. Enter the password.</p>
-<input id="pw" type="password" autocomplete="current-password" autocapitalize="off" autofocus><button>Open</button>
-<div class="err" id="e"></div></form><script>f.onsubmit=async ev=>{ev.preventDefault();const r=await fetch('/api/login',{method:'POST',
-headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw.value})});if(r.ok)location.reload();
-else{const d=await r.json();e.textContent=d.error;pw.value=''}}</script></body></html>""".encode()
-NO_PASSWORD_PAGE = b"<!doctype html><meta charset=utf-8><title>Index Options Lab</title><p style='font-family:system-ui;padding:24px'>" \
-    b"This server has no password set (OPT_PASSWORD), so it stays locked. Run deploy/web.sh on the droplet.</p>"
-
-
 class Handler(BaseHTTPRequestHandler):
     server_version = "IndexOptionsLab"
 
@@ -524,15 +491,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def signed_in(self):
-        if not CLOUD:
-            return self.client_address[0] in ("127.0.0.1", "::1")
-        tok = session_token()
-        c = SimpleCookie(self.headers.get("Cookie", "")).get("olab")
-        return bool(tok and c) and hmac.compare_digest(c.value, tok)
-
-    def client_ip(self):
-        return (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
+    def allowed(self):
+        """No sign-in. On the droplet Caddy forwards everyone (the app listens on 127.0.0.1 only); on a PC only
+        this PC is served."""
+        return CLOUD or self.client_address[0] in ("127.0.0.1", "::1")
 
     def json_body(self):
         if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -550,10 +512,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in PUBLIC:                                # the home-screen app's files: needed before sign-in
             f, ctype = PUBLIC[url.path]
             return self.send(200, (HERE / "static" / f).read_bytes(), ctype)
-        if not self.signed_in():
-            if url.path.startswith("/api/"):
-                return self.send(401, {"error": "Sign in first."})
-            return self.send(200, LOGIN_PAGE if PASSWORD or not CLOUD else NO_PASSWORD_PAGE, "text/html; charset=utf-8")
+        if not self.allowed():
+            return self.send(403, {"error": "Only this computer can open the Options Lab."})
         name = (q.get("index") or ["NIFTY"])[0].upper()
         if name not in INDICES:
             name = "NIFTY"
@@ -589,12 +549,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self.json_body()
         except ValueError:
             return self.send(400, {"error": "Bad request"})
-        if path == "/api/login":
-            return self.login(body)
-        if not self.signed_in():
-            return self.send(401, {"error": "Sign in first."})
-        if path == "/api/logout":
-            return self.send(200, {"ok": True}, headers=[("Set-Cookie", "olab=; Path=/; Max-Age=0")])
+        if not self.allowed():
+            return self.send(403, {"error": "Only this computer can open the Options Lab."})
         if path == "/api/backtest":
             name = str(body.get("index") or "NIFTY").upper()
             if name not in INDICES:
@@ -646,6 +602,9 @@ class Handler(BaseHTTPRequestHandler):
                 PAPER.settings(risk, mx, ixs)
             return self.send(200, dict(PAPER.report(), live=not demo(), market=market_now()))
         if path == "/api/keys":
+            if CLOUD:                                         # open to the web: nobody may swap the Dhan keys from it
+                return self.send(403, {"error": "On the server the Options Lab uses Meridian's Dhan keys. "
+                                                "Keys can only be changed in Meridian."})
             cid, tok = str(body.get("client_id", "")).strip(), str(body.get("access_token", "")).strip()
             if not cid and not tok:                           # forget this app's keys: use Meridian's again
                 save_settings(client_id=None, access_token=None)
@@ -657,23 +616,6 @@ class Handler(BaseHTTPRequestHandler):
                 _cache.clear()
             return self.send(200, {"ok": True})
         self.send(404, {"error": "not found"})
-
-    def login(self, body):
-        ip, now = self.client_ip(), time.time()
-        count, until = FAILED.get(ip, (0, 0))
-        if until > now:
-            return self.send(429, {"error": f"Too many wrong passwords. Try again in {int(until - now) // 60 + 1} min."})
-        tok = session_token()
-        if not CLOUD:
-            return self.send(200, {"ok": True})
-        if not tok or not hmac.compare_digest(str(body.get("password") or ""), PASSWORD):
-            count += 1
-            FAILED[ip] = (count, now + 900 if count >= 5 else 0)
-            time.sleep(1)
-            return self.send(403, {"error": "Wrong password."})
-        FAILED.pop(ip, None)
-        cookie = f"olab={tok}; Path=/; Max-Age={60 * 86400}; HttpOnly; SameSite=Strict" + ("; Secure" if CLOUD else "")
-        self.send(200, {"ok": True}, headers=[("Set-Cookie", cookie)])
 
 
 def main():

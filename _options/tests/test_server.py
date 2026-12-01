@@ -97,23 +97,24 @@ class Local(unittest.TestCase):
 
 
 class Cloud(unittest.TestCase):
-    def test_password_sign_in(self):
-        s = Server(OPT_CLOUD="1", OPT_PASSWORD="right-horse-battery")
+    def test_no_sign_in_but_keys_locked(self):
+        s = Server(OPT_CLOUD="1", OPT_PASSWORD="an-old-password-is-ignored")
         try:
-            with self.assertRaises(urllib.error.HTTPError) as e:
-                s.get("/api/lab?index=NIFTY")
-            self.assertEqual(e.exception.code, 401)
-            self.assertIn(b"password", s.get("/", raw=True))           # the sign-in page
-            for path in ("/manifest.webmanifest", "/sw.js", "/icon.png", "/apple-touch-icon.png"):   # app files, before sign-in
+            page = s.get("/", raw=True)
+            self.assertIn(b"Options Lab", page)
+            self.assertNotIn(b'type="password" autocomplete="current-password"', page)   # straight in, no sign-in page
+            self.assertEqual(s.get("/api/lab?index=NIFTY")["index"], "NIFTY")
+            self.assertTrue(s.get("/api/status")["cloud"])
+            for path in ("/manifest.webmanifest", "/sw.js", "/icon.png", "/apple-touch-icon.png"):
                 self.assertGreater(len(s.get(path, raw=True)), 100)
             self.assertEqual(json.loads(s.get("/manifest.webmanifest", raw=True))["short_name"], "Options Lab")
-            with self.assertRaises(urllib.error.HTTPError) as e:
-                s.req("/api/login", {"password": "wrong"})
+            with self.assertRaises(urllib.error.HTTPError) as e:           # nobody on the web can swap the Dhan keys
+                s.req("/api/keys", {"client_id": "1100000000", "access_token": "x" * 40})
             self.assertEqual(e.exception.code, 403)
-            s.req("/api/login", {"password": "right-horse-battery"})
-            cookie = s.last_headers["Set-Cookie"].split(";")[0]
-            self.assertIn("HttpOnly", s.last_headers["Set-Cookie"])
-            self.assertEqual(s.get("/api/lab?index=NIFTY", cookie=cookie)["index"], "NIFTY")
+            for gone in ("/api/login", "/api/logout"):
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    s.req(gone, {"password": "an-old-password-is-ignored"})
+                self.assertEqual(e.exception.code, 404)
         finally:
             s.close()
 

@@ -8,7 +8,7 @@
 #   - checks out this repository to /opt/index-options/repo
 #   - runs the app as a systemd service that starts on boot and restarts on crash
 #   - checks GitHub every 5 minutes and installs new versions of _options/ by itself
-#   - serves it at a secure https:// address with a password (see web.sh), next to
+#   - serves it at a secure https:// address (no sign-in; see web.sh), next to
 #     any other sites Caddy already serves (such as Handral Books)
 # It uses Meridian's Dhan keys (read-only, as the scanner's system user) when Meridian is installed
 # here; keys entered in the app's Settings are kept in /var/lib/index-options.
@@ -44,7 +44,7 @@ main() {
     git clone --quiet --branch "$BRANCH" "$REPO_URL" "$REPO"
   fi
 
-  step "Choosing the web address and password"
+  step "Choosing the web address"
   bash "$REPO/_options/deploy/web.sh" --prepare
 
   step "Installing and starting the service"
@@ -68,11 +68,11 @@ Useful only if something looks wrong:
   journalctl -u index-options -u index-options-update -n 50
 EOF
   echo
-  echo "Open this on your iPhone (Safari) or PC and sign in with the password:"
+  echo "Open this on your iPhone (Safari) or PC (no password needed):"
   echo "------------------------------------------------------------"
   cat /etc/index-options/login.txt
   echo "------------------------------------------------------------"
-  echo "To see the address and password again: sudo cat /etc/index-options/login.txt"
+  echo "To see the address again: cat /etc/index-options/login.txt"
   [ "$web_ok" = 1 ] || echo "(The https address is not answering yet; see the message above.)"
 }
 

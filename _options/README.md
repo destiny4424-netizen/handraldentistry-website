@@ -62,7 +62,7 @@ Nothing is sent to Dhan.
   down at 15:15) is closed at its last price the next morning.
 
 ## Files
-- `server.py`: web server (standard library only), Dhan calls, caching, sign-in, backtest jobs.
+- `server.py`: web server (standard library only), Dhan calls, caching, backtest jobs, alerts, paper account.
 - `optionlab.py`: pricing, greeks, IV, probabilities, walls, money flow, plans (strike step and index are parameters).
 - `optionbacktest.py`: fetch, cache and replay of the expired-options candles.
 - `paper.py`: the paper trading account.
@@ -86,8 +86,9 @@ curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistr
   - Runs as `index-options` on `127.0.0.1:3070`; Caddy serves it over https.
   - Address: `options.handraldentistry.com` if that name points at the droplet, else `options.<ip>.sslip.io`.
   - Updates itself from GitHub (`_options/`) every 5 minutes and rolls back a version that fails to start.
-- **Address and password:** `sudo cat /etc/index-options/login.txt`.
-- **New password:** `curl -fsSL .../_options/deploy/install.sh | sudo OPTIONS_NEW_PASSWORD=1 bash`.
+- **Address:** `cat /etc/index-options/login.txt`.
+- **No sign-in:** anyone with the address can open the app (the owner's choice). Because the address is open, the Dhan keys
+  can't be changed from it: on the droplet it always uses Meridian's keys.
 - **Logs:** `journalctl -u index-options -u index-options-update -n 50`.
 
 ## Running it locally
