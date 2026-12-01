@@ -100,6 +100,15 @@ takeover, merger, buyback, QIP, rights issue, open offer…). `events.event_cale
 upcoming corporate events (results, dividend, bonus, split, fund raising…) from the same NSE event calendar request as
 `results_calendar`. The trading desk's Screener shows both on each pick.
 
+## Keeping the scans coming (watchdog)
+The owner saw the scans stop for over an hour in market hours. Now:
+- the scan loop never stops: an error in one round is logged (Settings → Health) and the next round goes on;
+- a watchdog checks every minute in market hours: if the scanning thread has died it starts a new one; if no scan
+  has finished for 25 minutes (and none is running) it starts one; if none has finished for 45 minutes it restarts
+  the scanner (systemd brings it back in seconds; trades and settings are on disk);
+- NSE's dummy F&O test stocks (011NSETEST …) are no longer scanned, so they don't show as "could not be fetched".
+Test: `cd _scanner && python3 -m unittest discover tests`.
+
 ## One Dhan token with the trading desk
 On the droplet, the trading desk (`_trade/`) hands the scanner its own Dhan token: whenever the scanner's differs
 (checked every 5 minutes, and right after the desk renews it or gets a new one), through `POST /api/keys/shared`.
