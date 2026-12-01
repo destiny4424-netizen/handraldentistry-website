@@ -19,6 +19,7 @@ from http.cookies import SimpleCookie
 import os
 import pickle
 import random
+import re
 import sys
 import threading
 import time
@@ -58,7 +59,7 @@ HERE = Path(__file__).resolve().parent
 IST = timezone(timedelta(hours=5, minutes=30))
 API = "https://api.dhan.co/v2"
 SCRIP_MASTER = "https://images.dhan.co/api-data/api-scrip-master.csv"
-VERSION = "26 Nov · uses the trading desk's Dhan token"
+VERSION = "1 Dec · watchdog keeps the scans coming; NSE test stocks skipped"
 
 
 def load_env():
@@ -205,6 +206,9 @@ def scrip_master():
     return cache
 
 
+TEST_SYMBOL = re.compile(r"NSETEST|^TEST|TEST\d*$")   # NSE's dummy F&O test stocks, e.g. 011NSETEST
+
+
 def fno_stocks():
     """{symbol: NSE equity security id} for every stock with NSE stock futures."""
     cache = scrip_master()
@@ -296,7 +300,7 @@ def fno_stocks():
         EXPIRY["nifty"] = exp_n
     if exp_s:
         EXPIRY["sensex"] = exp_s
-    stocks = {s: equity[s] for s in sorted(underlyings) if s in equity}
+    stocks = {s: equity[s] for s in sorted(underlyings) if s in equity and not TEST_SYMBOL.search(s)}
     if ONLY:
         stocks = {s: i for s, i in stocks.items() if s in ONLY}
     if not stocks:
@@ -2571,8 +2575,23 @@ def next_scan_time(now):
 
 
 def scanner():
+    """The scan loop. It must never stop: an error in one round is logged and the loop goes on (the watchdog
+    below starts a new one if it ever does stop)."""
+    while True:
+        try:
+            _scanner_loop()
+        except Exception as e:                         # never let the scanning thread die
+            warn("scan loop", e)
+            time.sleep(10)
+
+
+SCAN_BEAT = {"t": time.time()}                         # the scan loop's heartbeat, for the watchdog
+
+
+def _scanner_loop():
     first = forced = True
     while True:
+        SCAN_BEAT["t"] = time.time()
         if first or forced or market_open() or DEMO:
             try:
                 scan_once()
@@ -2598,6 +2617,7 @@ def scanner():
             tracking = not DEMO and market_open(now) and now.strftime("%H:%M") > INTRADAY_UNTIL
             step = now.replace(second=20, microsecond=0) + timedelta(minutes=TRACK_EVERY - now.minute % TRACK_EVERY)
             until = min(nxt, step) if tracking else nxt
+            SCAN_BEAT["t"] = time.time()
             forced = WAKE.wait(max(0, (until - now).total_seconds()))  # True when "Scan now" or new keys
             WAKE.clear()
             if forced or datetime.now(IST) >= nxt:
@@ -2606,6 +2626,53 @@ def scanner():
                 track_once()
             except Exception as e:
                 warn("tracking", e)
+
+
+SCAN_THREAD = [None]
+
+
+def start_scanner():
+    t = threading.Thread(target=scanner, daemon=True, name="scanner")
+    t.start()
+    SCAN_THREAD[0] = t
+    return t
+
+
+def watchdog():
+    """In market hours, make sure scans keep coming (the owner saw the list stop for an hour):
+      - the scanning thread died: start a new one
+      - no scan finished for 25 minutes and it isn't scanning: ask for a scan now
+      - a scan has been running (or the loop has been silent) for 45 minutes: restart the whole scanner
+        (systemd brings it back in seconds; the day's trades and settings are on disk)."""
+    time.sleep(120)
+    while True:
+        try:
+            watchdog_once()
+        except Exception as e:
+            warn("watchdog", e)
+        time.sleep(60)
+
+
+def watchdog_once(now=None, exit_fn=os._exit):
+    """One check; returns what it did ("", "restarted thread", "scan now", "restart")."""
+    if DEMO or not market_open():
+        return ""
+    now = now or time.time()
+    last = (HEALTH.get("scan") or {}).get("ts") or HEALTH["started"]
+    t = SCAN_THREAD[0]
+    if t is None or not t.is_alive():
+        warn("watchdog", "the scanning thread had stopped; starting it again")
+        start_scanner()
+        return "restarted thread"
+    if now - last > 45 * 60 and now - HEALTH["started"] > 45 * 60:
+        warn("watchdog", f"no scan for {int((now - last) // 60)} min; restarting the scanner")
+        exit_fn(3)                                     # systemd: Restart=always
+        return "restart"
+    if now - last > 25 * 60 and STATE.get("status") != "scanning":
+        warn("watchdog", f"no scan for {int((now - last) // 60)} min; scanning now")
+        WAKE.set()
+        return "scan now"
+    return ""
 
 
 def save_keys(client_id, token):
@@ -3438,7 +3505,8 @@ def main():
             apply_best(json.loads((SETTINGS_DIR / "compare.json").read_text(encoding="utf-8")))
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"Couldn't apply the saved comparison: {e}", file=sys.stderr)
-    threading.Thread(target=scanner, daemon=True).start()
+    start_scanner()
+    threading.Thread(target=watchdog, daemon=True).start()
     threading.Thread(target=token_keeper, daemon=True).start()
     threading.Thread(target=bullion_loop, daemon=True).start()
     threading.Thread(target=results_loop, daemon=True).start()
