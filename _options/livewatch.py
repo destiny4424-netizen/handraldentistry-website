@@ -135,4 +135,12 @@ class Watcher:
                 self._load(today)
             return {"date": today.isoformat(), "bars": len(self.bars), "expiry": self.expiry,
                     "last": hhmm(self.bars[-1][0] + 5) if self.bars else None,
-                    "spot": self.bars[-1][1] if self.bars else None, "trades": self.trades}
+                    "spot": self.bars[-1][1] if self.bars else None, "trades": self.trades, "walls": self._walls()}
+
+    def _walls(self):
+        """Today's intraday walls (read from the 9:25 candle, like the backtest), once that candle is in."""
+        at = next((b for b in self.bars if b[0] >= bt.LEVELS_AT), None)
+        if not at or not self.expiry:
+            return None
+        lv = bt.levels(at[1], at[2], bt.t_years(self.day, at[0], date.fromisoformat(self.expiry)), self.step)
+        return {"put": lv["dpw"], "call": lv["dcw"], "move": round(lv["day"])} if lv else None
