@@ -1774,6 +1774,7 @@ function renderKlbScan(el) {
     : `<span class="sc-st ${cls(r.r)}">${{TARGET: 'TP', STOPPED: 'SL', TRAILED: 'Trail', 'TIMED OUT': 'Time'}[r.status] || r.status} ${r.r > 0 ? '+' : ''}${r.r}R</span>`;
   const chk = r => (r.checks || []).length ? `<div class="klb-chk">${r.checks.map(x => `<span class="${x.ok === null ? 'muted' : x.ok ? 'up' : 'down'}">${x.ok === null ? '·' : x.ok ? '✓' : '✗'} ${esc(x.name)}</span>`).join('')}</div>` : '';
   el.innerHTML = `<div class="muted small sc-head">${v.stocks ? `${v.stocks} F&amp;O stocks${v.thin ? `, ${v.thin} left out for low volume` : ''} · ` : ''}15m chart, 4h key levels · ${day}${v.at ? ` · checked ${esc(v.at)}, every 15 min` : ''}${v.job ? ` · ${esc(v.job)}` : ''}</div>
+    ${sectorsHtml(v.sectors)}
     <div class="klb-sum"><span><b>${best.length}</b> scoring 50+ of ${all.length}</span><span><b class="${sig.length ? 'up' : ''}">${sig.length}</b> signal${sig.length === 1 ? '' : 's'}</span>
       <button class="chip-toggle ${only ? 'on' : ''}" id="klbOnly">Signals only</button><button class="chip-toggle ${showAll ? 'on' : ''}" id="klbAllBtn">Show all</button></div>
     ${(v.track || []).some(b => b.n) ? `<div class="klb-track">Track record, last ${v.sessions || ''} sessions (1R profit before 1R loss, same day):
@@ -1788,9 +1789,25 @@ function renderKlbScan(el) {
     <div class="muted small sc-day">Good-volume stocks only (₹${(v.liq || {}).min_turnover_cr || 200} cr and ${(v.liq || {}).min_avg_lakh || 5} lakh shares a day on average, today at ${(v.liq || {}).min_rvol || 0.8}× the usual pace or more), each stock once a day.
       A crossing = a 15-minute candle closing beyond the previous 4-hour candle's high (green) or low (red).
       A signal = your HTF-KLB rules all pass (body ≥ ${o.dispMult} × ATR, past the ${o.bufATR} × ATR buffer, stop ≥ ${o.minStopATR} × ATR, R:R ${o.rrMin}–${o.rrMax || '∞'}); new signals ring your phone.
-      Score (0–100) ranks them: signal 20, breakout volume 20 (1× → 3×), VWAP 12, with NIFTY 15, daily trend 15, strong close 10, before 2 PM 8; the track record shows how each band did. ★ Strong = a signal that also passes the intraday checks: breakout candle volume 1.5× the usual for that time, on the right side of VWAP, with NIFTY's direction, before 2 PM, and not already 1R past the entry. Change the inputs with ⚙ on any chart.</div>`;
+      Score (0–100) ranks them: signal 20, breakout volume 20 (1× → 3×), with NIFTY 15, daily trend 15, strong close 10, sector moving the same way 10, VWAP 7, before 2 PM 3; the track record shows how each band did. ★ Strong = a signal that also passes the intraday checks: breakout candle volume 1.5× the usual for that time, on the right side of VWAP, with NIFTY's direction, before 2 PM, and not already 1R past the entry. Change the inputs with ⚙ on any chart.</div>`;
   $('#klbOnly').onclick = () => { setPref('klbSigOnly', !only); renderScreener(); };
   $('#klbAllBtn').onclick = () => { setPref('klbAll', !showAll); renderScreener(); };
+}
+// Sector rotation: today's sectors strongest first, and the best setup in the 3 strongest (buy) / 3 weakest (sell)
+function sectorsHtml(sx) {
+  if (!sx || !(sx.table || []).length) return '';
+  const t = sx.table, strong = t.filter(x => x.pct > 0).slice(0, 3), weak = t.filter(x => x.pct < 0).slice(-3).reverse();
+  const chip = x => `<span class="sx-chip ${x.pct >= 0 ? 'up' : 'down'}">${esc(x.name)} ${x.pct > 0 ? '+' : ''}${x.pct}% <span class="muted">${x.up}/${x.n}↑</span></span>`;
+  S.sxPicks = sx.picks || [];
+  return `<div class="sx">
+    <div class="sx-row"><b>Strong</b>${strong.map(chip).join('') || '<span class="muted small">none up today</span>'}</div>
+    <div class="sx-row"><b>Weak</b>${weak.map(chip).join('') || '<span class="muted small">none down today</span>'}</div>
+    ${S.sxPicks.length ? `<div class="sx-picks">${S.sxPicks.map((p, i) => `<div class="sx-pick ${p.src ? '' : 'none'}" ${p.src ? `data-sxi="${i}"` : ''}>
+      <span class="pill ${p.side === 'BUY' ? 'buy' : 'sell'}">${p.side}</span> <span class="muted small">${esc(p.sector)} ${p.pct > 0 ? '+' : ''}${p.pct}%</span>
+      ${p.src ? `<b>${esc(p.sym)}</b> <span class="small">${esc(p.what)}</span>${p.entry ? ` <span class="small muted">· entry ${px(p.entry)} · SL ${px(p.sl)} · T ${px(p.tgt)}</span>` : ''}`
+        : '<span class="muted small">no setup in this sector yet</span>'}</div>`).join('')}</div>` : ''}
+    <div class="muted small">Sector = average move of its F&amp;O stocks from yesterday's close (up count/total). Best setup: a confirmed retest first, then HTF-KLB score 50+, then a retest in progress.</div>
+  </div>`;
 }
 // Retest ✓: breakouts of key levels and golden / death crosses, counted only after a retest held (15m)
 async function loadRetest() {
@@ -1808,13 +1825,14 @@ function renderRetest(el) {
   const groups = [['confirmed', 'Confirmed: broke, retested, held'], ['retesting', 'Retesting the level now'], ['waiting', 'Broke out: wait for the retest'],
     ['fake-out', 'Fake-outs today (closed back through: avoid)']];
   let html = `<div class="muted small sc-head">Good-volume F&amp;O stocks · 15m candles · levels: yesterday's / last week's high &amp; low, daily swings; 50/200 EMA crosses${v.at ? ` · checked ${esc(v.at)}, every 15 min` : ''}</div>
+    ${sectorsHtml(v.sectors)}
     <div class="klb-sum"><span><b class="up">${c.confirmed || 0}</b> confirmed</span><span><b>${(c.retesting || 0) + (c.waiting || 0)}</b> waiting</span><span><b class="down">${c['fake-out'] || 0}</b> fake-outs</span></div>`;
   let n = 0;
   for (const [st, title] of groups) {
     const g = rows.filter(r => r.status === st);
     if (!g.length) continue;
     html += `<div class="section-title">${title}</div><div class="list sc-list">${g.map(r => `<div class="item sc-row" data-rti="${rows.indexOf(r)}">
-      <div class="sc-top"><b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${tag(r)}<span class="muted small">${esc(r.at)}</span></div>
+      <div class="sc-top"><b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${tag(r)}${r.with_sector ? `<span class="pill klb-strong">${esc(r.sector)} ✓</span>` : r.with_sector === false ? `<span class="pill warn">${esc(r.sector)} against</span>` : ''}<span class="muted small">${esc(r.at)}</span></div>
       <div class="sc-lv"><span>${esc(r.name)} <b class="${r.side === 'BUY' ? 'up' : 'down'}">${px(r.level)}</b></span><span>broke ${esc(r.broke)}</span>${r.rvol ? `<span>${r.rvol}× vol</span>` : ''}</div>
       ${r.status === 'confirmed' ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>Target <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>
         <div class="sc-btns"><button class="ghost sm" data-rtt="${rows.indexOf(r)}">Trade</button><span class="muted small">tap for chart &amp; options</span></div>` : ''}
@@ -1936,6 +1954,8 @@ $('#scBody').onclick = async e => {
     try { await api('/api/screener/backtest', {}); toast('Backtest started on the scanner. It takes a few minutes.', 'ok', 6000); } catch (er) { toast(er.message, 'bad'); }
     return;
   }
+  const sxp = e.target.closest('[data-sxi]');
+  if (sxp) { const p = (S.sxPicks || [])[+sxp.dataset.sxi]; if (p && p.key) openInstrument(p.key, '15'); return; }
   const rtt = e.target.closest('[data-rtt]');
   if (rtt) {                                                // a confirmed retest: the stock's ticket with its SL and target
     const r = (S.rtList || [])[+rtt.dataset.rtt]; if (!r) return;
