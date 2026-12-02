@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1015">
+<link rel="icon" href="/icon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Long Term">
+<title>Long Term Picks</title>
+<style>
+  :root {
+    --bg: #0d1015; --panel: #13171e; --card: #1a1f27; --line: #252b35; --line2: #2c3340;
+    --text: #e7e2d6; --muted: #8d8a83; --good: #2fa37d; --bad: #d9534f; --warn: #e0a14a; --gold: #c9a45c;
+    --gold-hi: #e3c98f; --blue: #6b9bd1; --violet: #a88bd6;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { overflow-x: hidden; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--gold-hi); }
+  header { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line);
+           padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top)); }
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; max-width: 1280px; margin: 0 auto; }
+  .brand { font-weight: 800; font-size: 18px; letter-spacing: -.01em; white-space: nowrap; }
+  .brand small { display: block; font-weight: 500; color: var(--muted); font-size: 12px; letter-spacing: 0; }
+  .search { position: relative; flex: 1 1 260px; max-width: 520px; }
+  .search input { width: 100%; padding: 10px 12px 10px 36px; border-radius: 10px; border: 1px solid var(--line2);
+                  background: var(--panel); color: var(--text); font-size: 15px; }
+  .search input:focus { outline: none; border-color: var(--gold); }
+  .search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+  .drop { position: absolute; left: 0; right: 0; top: calc(100% + 4px); background: var(--card); border: 1px solid var(--line2);
+          border-radius: 10px; overflow: hidden; box-shadow: 0 10px 30px #0008; }
+  .drop button { display: flex; width: 100%; gap: 10px; align-items: baseline; text-align: left; background: none; border: 0;
+                 color: var(--text); padding: 9px 12px; cursor: pointer; font: inherit; border-bottom: 1px solid var(--line); }
+  .drop button:last-child { border-bottom: 0; }
+  .drop button:hover, .drop button.on { background: var(--line); }
+  .drop b { min-width: 92px; }
+  .drop span { color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  nav button { background: none; border: 1px solid transparent; color: var(--muted); padding: 7px 12px; border-radius: 8px;
+               cursor: pointer; font: inherit; font-size: 14px; }
+  nav button.on { color: var(--text); background: var(--card); border-color: var(--line2); }
+  .demo { background: #3a2c12; color: var(--gold-hi); border: 1px solid #6a5226; padding: 3px 9px; border-radius: 99px;
+          font-size: 12px; font-weight: 600; }
+  main { max-width: 1280px; margin: 0 auto; padding: 16px; }
+  h2 { font-size: 20px; margin: 4px 0 10px; letter-spacing: -.01em; }
+  h3 { font-size: 15px; margin: 0 0 10px; color: var(--gold-hi); font-weight: 650; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chip { background: var(--card); border: 1px solid var(--line2); color: var(--text); padding: 6px 11px; border-radius: 99px;
+          cursor: pointer; font: inherit; font-size: 13px; }
+  .chip.on { background: var(--gold); color: #17130b; border-color: var(--gold); font-weight: 650; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 10px 0 12px; font-size: 14px; }
+  select, .filters input[type=text], .form input { background: var(--card); color: var(--text); border: 1px solid var(--line2);
+          border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 14px; }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 600; font-size: 12px;
+       cursor: pointer; user-select: none; }
+  th.l, td.l { text-align: left; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--card); }
+  td .nm { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .t-good { background: #133428; color: #6fd3ac; } .t-ok { background: #1d2a3a; color: #9cc1ea; }
+  .t-warn { background: #3a2c12; color: #f0c27a; } .t-bad { background: #3a1716; color: #f0908d; }
+  .t-muted { background: var(--card); color: var(--muted); }
+  .bar { display: inline-block; width: 70px; height: 7px; background: var(--line); border-radius: 9px; vertical-align: middle;
+         margin-right: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 9px; }
+  .pos { color: #6fd3ac; } .neg { color: #f0908d; }
+  .star { background: none; border: 0; cursor: pointer; font-size: 16px; color: var(--muted); padding: 0 2px; }
+  .star.on { color: var(--gold); }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .hero { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+  .ring { width: 110px; height: 110px; flex: none; }
+  .hero h2 { margin: 0; font-size: 24px; }
+  .hero .meta { color: var(--muted); font-size: 14px; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .kv div { background: var(--card); border-radius: 10px; padding: 8px 10px; }
+  .kv b { display: block; font-size: 16px; }
+  .kv span { color: var(--muted); font-size: 12px; }
+  .gbar { display: grid; grid-template-columns: 82px 1fr 56px; gap: 8px; align-items: center; margin: 6px 0; font-size: 14px; }
+  .gbar .track { height: 9px; background: var(--line); border-radius: 9px; overflow: hidden; }
+  .gbar .track i { display: block; height: 100%; }
+  .crit { width: 100%; }
+  .crit td { white-space: normal; text-align: left; vertical-align: top; }
+  .crit td.ic { width: 28px; font-size: 16px; }
+  .crit td.pt { text-align: right; white-space: nowrap; width: 64px; }
+  .crit .why { color: var(--muted); font-size: 12.5px; }
+  .crit tr { cursor: default; }
+  .crit tr.grp td { background: var(--card); color: var(--gold-hi); font-weight: 650; font-size: 13px; }
+  .flag { padding: 8px 12px; border-radius: 10px; margin: 6px 0; font-size: 14px; }
+  .flag.serious { background: #3a1716; color: #f6b3b0; } .flag.warn { background: #33280f; color: #f0d29a; }
+  .note { background: #16241f; border: 1px solid #234536; color: #bfe7d5; padding: 10px 12px; border-radius: 10px; font-size: 14px; }
+  svg text { fill: var(--muted); font-size: 11px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+  ul.plain { margin: 0; padding-left: 18px; } ul.plain li { margin: 4px 0; }
+  .check label { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-bottom: 1px solid var(--line);
+                 cursor: pointer; font-size: 14px; }
+  .check input { margin-top: 4px; accent-color: var(--gold); }
+  .check small { display: block; color: var(--muted); }
+  .btn { background: var(--gold); color: #17130b; border: 0; padding: 8px 14px; border-radius: 9px; font-weight: 650;
+         cursor: pointer; font: inherit; font-size: 14px; }
+  .btn.ghost { background: var(--card); color: var(--text); border: 1px solid var(--line2); }
+  .prose p, .prose li { color: #d8d3c7; } .prose h3 { margin-top: 18px; }
+  .prose table td, .prose table th { text-align: left; white-space: normal; cursor: default; }
+  .empty { text-align: center; padding: 40px 10px; color: var(--muted); }
+  .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line2); border-top-color: var(--gold);
+          border-radius: 50%; animation: s 0.8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  .progress { height: 8px; background: var(--line); border-radius: 9px; overflow: hidden; margin: 8px 0; }
+  .progress i { display: block; height: 100%; background: var(--gold); }
+  .form { display: grid; gap: 8px; max-width: 420px; }
+  @media (max-width: 640px) {
+    header { position: static; }
+    main { padding: 12px; }
+    .brand small { display: none; }
+    .hero h2 { font-size: 20px; }
+    .ring { width: 88px; height: 88px; }
+    th, td { padding: 7px 8px; }
+    .crit tr:not(.grp) { display: grid; grid-template-columns: 26px 1fr auto; grid-template-areas: "ic name pt" ". val val"; }
+    .crit tr:not(.grp) td { border-bottom: 0; }
+    .crit tr:not(.grp) { border-bottom: 1px solid var(--line); }
+    .crit td.ic { grid-area: ic; } .crit td:nth-child(2) { grid-area: name; } .crit td:nth-child(3) { grid-area: val; padding-top: 0; }
+    .crit td.pt { grid-area: pt; width: auto; }
+    .crit tr.grp { display: flex; justify-content: space-between; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="brand">Long Term Picks<small>Indian stocks worth holding for years</small></div>
+    <div class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Search a stock: symbol or company name" autocomplete="off" spellcheck="false" aria-label="Search a stock">
+      <div class="drop" id="drop" hidden></div>
+    </div>
+    <nav id="nav">
+      <button data-v="screens" class="on">Screens</button>
+      <button data-v="stock">Stock</button>
+      <button data-v="guide">How we pick</button>
+      <button data-v="status">Data</button>
+    </nav>
+    <span class="demo" id="demoBadge" hidden>DEMO DATA</span>
+  </div>
+</header>
+
+<main>
+  <!-- Screens -->
+  <section id="v-screens">
+    <div class="chips" id="screens"></div>
+    <div class="muted small" id="screenDesc"></div>
+    <div class="filters">
+      <label>Size <select id="fCap">
+        <option value="0">All</option><option value="500">≥ ₹500 Cr</option><option value="1000" selected>≥ ₹1,000 Cr</option>
+        <option value="5000">≥ ₹5,000 Cr (mid+)</option><option value="20000">≥ ₹20,000 Cr (large)</option></select></label>
+      <label>Sector <select id="fSector"><option value="">All</option></select></label>
+      <label><input type="checkbox" id="fClean" checked> Hide serious red flags</label>
+      <label><input type="checkbox" id="fStar"> ★ My watchlist only</label>
+      <input type="text" id="fText" placeholder="Filter this list…">
+      <span class="muted small" id="count"></span>
+    </div>
+    <div class="tablewrap"><table id="tbl">
+      <thead><tr>
+        <th class="l" data-k="star"></th><th class="l" data-k="sym">Stock</th><th data-k="score">Score</th>
+        <th class="l" data-k="verdict">Verdict</th><th class="l" data-k="sector">Sector</th>
+        <th data-k="mcap">Mkt cap ₹Cr</th><th data-k="roce" title="ROCE (ROE for banks and NBFCs)">ROCE %</th>
+        <th data-k="sales5">Sales 5y</th><th data-k="profit5">Profit 5y</th><th data-k="de">Debt/Eq</th>
+        <th data-k="pe">P/E</th><th data-k="peg">PEG</th><th data-k="promoter">Promoter</th>
+        <th data-k="from_high">From high</th><th data-k="trend_up">Trend</th>
+      </tr></thead><tbody></tbody></table></div>
+    <div class="empty" id="emptyScreen" hidden></div>
+  </section>
+
+  <!-- Stock -->
+  <section id="v-stock" hidden>
+    <div id="stockBody"><div class="empty">Search a stock above to see its full long-term analysis,<br>or click any row in Screens.</div></div>
+  </section>
+
+  <!-- Guide -->
+  <section id="v-guide" hidden class="prose">
+    <div class="card">
+      <h2>How stocks are picked</h2>
+      <p>Each stock gets a scorecard out of 100, built from the questions a long-term investor asks. Fundamentals carry 85
+        points, the price trend 15. Red flags are shown separately because a high score can hide a dealbreaker.</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Group</th><th>Points</th><th>What is checked</th></tr></thead>
+        <tbody>
+          <tr><td><b>Quality</b></td><td>30</td><td>ROCE (ROE and return on assets for banks/NBFCs), 5-year average ROE, profit turning into
+            cash, margins holding up, no loss years, Piotroski F-score.</td></tr>
+          <tr><td><b>Growth</b></td><td>25</td><td>5-year sales and profit growth, how steadily profit grew over 10 years, and whether growth
+            is continuing (last 12 months, latest quarter).</td></tr>
+          <tr><td><b>Strength</b></td><td>20</td><td>Debt to equity, interest cover, promoter stake and whether promoters are selling,
+            pledged shares, FII + DII buying or selling.</td></tr>
+          <tr><td><b>Value</b></td><td>10</td><td>PEG (P/E ÷ growth) and a P/E that isn't extreme.</td></tr>
+          <tr><td><b>Trend</b></td><td>15</td><td>Above a rising 200-day average, 50-day above 200-day, near the 52-week high, beating NIFTY
+            over a year, and not stretched.</td></tr>
+        </tbody></table></div>
+      <h3>Verdicts</h3>
+      <ul>
+        <li><span class="pill t-good">Strong long-term candidate</span> score 70+, no serious red flag, trend at least half right.</li>
+        <li><span class="pill t-ok">Good business — wait for a better entry</span> fundamentals in the top band, but the price is
+          stretched or falling. Keep it on a watchlist.</li>
+        <li><span class="pill t-ok">Watchlist</span> decent, with gaps.</li>
+        <li><span class="pill t-warn">Check the red flag first</span> otherwise fine, but one serious warning needs reading.</li>
+        <li><span class="pill t-bad">Avoid for now</span> score under 45 or two or more serious red flags.</li>
+      </ul>
+      <h3>Red flags (checked for every stock)</h3>
+      <ul>
+        <li>Promoter shares pledged over 20%, or promoters selling more than 10 points of their stake in 3 years.</li>
+        <li>Debt over 1.5x equity, interest cover under 2x, debt more than doubling in 3 years.</li>
+        <li>Less than half of 5 years' profit received as cash (a classic sign of accounting trouble).</li>
+        <li>Customers paying much slower (debtor days up 50%+ in 3 years).</li>
+        <li>A loss in the latest year, or losses in 3+ of 10 years.</li>
+        <li>Tiny companies (under ₹500 Cr), low trading volume, falling knives, P/E over 100.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>Ready-made screens</h2>
+      <div id="screenList"></div>
+    </div>
+
+    <div class="card">
+      <h2>More criteria to handpick properly</h2>
+      <p>Numbers find candidates; these questions pick the few worth owning. Each stock page has them as a checklist
+        you can tick (saved on this device only).</p>
+      <h3>1. The business and its moat</h3>
+      <ul>
+        <li><b>Can you explain how it makes money in two lines?</b> If not, skip it: you won't hold it through a 30% fall.</li>
+        <li><b>Moat:</b> brand (people ask for it by name), network effects, switching costs, low-cost producer, licences or
+          scale. A moat is what keeps ROCE high for decades.</li>
+        <li><b>Pricing power:</b> did margins hold when raw materials jumped (2021–22)?</li>
+        <li><b>Long runway:</b> small share of a large, growing market (India's consumption, financialisation, manufacturing,
+          healthcare). A 30% market share in a stagnant industry has little room left.</li>
+        <li><b>Not too dependent</b> on one customer, one product, one government contract or one commodity price.</li>
+      </ul>
+      <h3>2. Management and governance</h3>
+      <ul>
+        <li><b>Integrity first:</b> no history of fraud, regulatory action, frequent auditor changes or resignations.</li>
+        <li><b>Related-party transactions</b> small (annual report): money flowing to promoter-owned firms is a red flag.</li>
+        <li><b>Promoter pay</b> reasonable vs profit; no repeated preferential allotments or warrants to promoters at low prices.</li>
+        <li><b>Capital allocation:</b> do they reinvest at high returns, pay dividends or buy back when they can't, and avoid
+          unrelated diversification and expensive acquisitions?</li>
+        <li><b>Candour:</b> do they explain bad quarters plainly in earnings calls, and deliver on past guidance?</li>
+        <li><b>Contingent liabilities</b> (tax and legal claims) small compared with net worth.</li>
+      </ul>
+      <h3>3. Industry and timing</h3>
+      <ul>
+        <li><b>Tailwinds:</b> industries the economy is shifting towards (e.g. electronics manufacturing, specialty chemicals,
+          private financials, healthcare, travel) rather than away from.</li>
+        <li><b>Cyclicals</b> (metals, cement, sugar, commodity chemicals) look cheapest at their peak profits: buy them when
+          P/E looks high and profits are depressed, not the other way round.</li>
+        <li><b>Regulatory risk:</b> price controls, export bans, tax changes that could cap profits.</li>
+        <li><b>Disruption:</b> could technology or a new business model make it obsolete in 10 years?</li>
+      </ul>
+      <h3>4. Valuation sense</h3>
+      <ul>
+        <li>Compare today's P/E with the stock's own 5–10-year range (Screener shows the median P/E); buying near the low end
+          adds a margin of safety.</li>
+        <li>Reverse DCF: what growth does today's price assume? If it needs 25% a year for 10 years, the bar is very high.</li>
+        <li>Earnings yield (1 ÷ P/E) above the 10-year government bond yield (about 6.5%) is cheap for a quality business.</li>
+      </ul>
+      <h3>5. How to buy, hold and sell</h3>
+      <ul>
+        <li><b>Buy in parts:</b> 3–4 tranches over 3–6 months, adding on dips towards the 200-day average.</li>
+        <li><b>Size:</b> 12–20 stocks, no single stock over 10% at cost, no sector over 25%.</li>
+        <li><b>Review every quarter</b> against your reasons for buying, not against the share price.</li>
+        <li><b>Sell when the story breaks:</b> ROCE below 12% for two years, a governance issue, promoters pledging or
+          selling heavily, cash flow far below profit, or the valuation becomes extreme (P/E over twice its long-term median).
+          Not because the price fell.</li>
+        <li><b>Hold winners:</b> the big gains in long-term investing come from a few stocks compounding for 10+ years.</li>
+      </ul>
+    </div>
+
+    <div class="card small muted">
+      <b>Sources.</b> Fundamentals from each company's Screener.in page (consolidated accounts when reported), prices from
+      Dhan. Numbers can be late or wrong; always read the annual report before investing. This app is a research tool, not
+      investment advice. Banks and NBFCs skip the debt and cash-flow tests, which don't fit lenders.
+    </div>
+  </section>
+
+  <!-- Data status -->
+  <section id="v-status" hidden>
+    <div class="card" id="statusBody"></div>
+    <div class="card" id="keysCard" hidden>
+      <h3>Dhan keys</h3>
+      <p class="small muted">Used only to read daily prices. On the droplet the app uses Meridian's keys by itself.</p>
+      <div class="form">
+        <input id="cid" placeholder="Client id" autocomplete="off">
+        <input id="tok" placeholder="Access token" type="password" autocomplete="off">
+        <button class="btn" id="saveKeys">Save</button>
+        <span class="small" id="keysMsg"></span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const fmt = (v, d = 1, unit = "") => v == null ? "–" : Number(v).toLocaleString("en-IN", {maximumFractionDigits: d, minimumFractionDigits: 0}) + unit;
+const sign = (v, d = 1, unit = "%") => v == null ? "–" : `<span class="${v >= 0 ? "pos" : "neg"}">${v > 0 ? "+" : ""}${fmt(v, d)}${unit}</span>`;
+const store = {get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+               set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }};
+const api = async (url, opt) => { const r = await fetch(url, opt); const j = await r.json(); if (!r.ok && !j.error) j.error = r.statusText; return j; };
+const scoreColor = s => s == null ? "var(--muted)" : s >= 70 ? "var(--good)" : s >= 55 ? "var(--blue)" : s >= 45 ? "var(--warn)" : "var(--bad)";
+
+let SCREENS = [], ROWS = [], screenId = store.get("lt.screen", "top"), sortKey = "score", sortDir = -1;
+let stars = new Set(store.get("lt.stars", []));
+
+// ── Views ───────────────────────────────────────────────────────────────
+function show(v) {
+  document.querySelectorAll("main > section").forEach(s => s.hidden = s.id !== "v-" + v);
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  if (v === "status") loadStatus();
+  window.scrollTo(0, 0);
+}
+$("#nav").onclick = e => { const b = e.target.closest("button"); if (b) { show(b.dataset.v); if (b.dataset.v === "stock") history.replaceState(null, "", location.pathname + (curSym ? "#" + curSym : "")); } };
+
+// ── Screens ─────────────────────────────────────────────────────────────
+async function loadScreens() {
+  const j = await api("/api/screens");
+  SCREENS = j.screens;
+  SCREENS.push({id: "_stars", name: "★ Watchlist", desc: "Stocks you starred (kept on this device)."});
+  $("#screens").innerHTML = SCREENS.map(s => `<button class="chip" data-id="${s.id}">${esc(s.name)}</button>`).join("");
+  $("#screenList").innerHTML = SCREENS.filter(s => s.id !== "_stars" && s.id !== "all").map(s => `<p><b>${esc(s.name)}.</b> ${esc(s.desc)}</p>`).join("");
+  $("#screens").onclick = e => { const b = e.target.closest(".chip"); if (b) { screenId = b.dataset.id; store.set("lt.screen", screenId); loadScreen(); } };
+  if (!SCREENS.some(s => s.id === screenId)) screenId = "top";
+  loadScreen();
+}
+
+async function loadScreen() {
+  document.querySelectorAll("#screens .chip").forEach(b => b.classList.toggle("on", b.dataset.id === screenId));
+  const sc = SCREENS.find(s => s.id === screenId);
+  $("#screenDesc").textContent = sc ? sc.desc : "";
+  $("#tbl tbody").innerHTML = `<tr><td colspan="15" class="l"><span class="spin"></span>Loading…</td></tr>`;
+  const j = await api("/api/screen?id=" + (screenId === "_stars" ? "all" : screenId));
+  ROWS = j.rows || [];
+  if (screenId === "_stars") ROWS = ROWS.filter(r => stars.has(r.sym));
+  $("#demoBadge").hidden = !j.status?.demo;
+  const sectors = [...new Set(ROWS.map(r => r.sector).filter(Boolean))].sort();
+  const cur = $("#fSector").value;
+  $("#fSector").innerHTML = `<option value="">All</option>` + sectors.map(s => `<option ${s === cur ? "selected" : ""}>${esc(s)}</option>`).join("");
+  if (screenId === "magic") { sortKey = null; }
+  renderTable(j.status);
+}
+
+function renderTable(st) {
+  const cap = +$("#fCap").value, sec = $("#fSector").value, clean = $("#fClean").checked, only = $("#fStar").checked;
+  const txt = $("#fText").value.trim().toUpperCase();
+  let rows = ROWS.filter(r => (r.mcap ?? 0) >= cap && (!sec || r.sector === sec) && (!clean || !r.serious) &&
+    (!only || stars.has(r.sym)) && (!txt || r.sym.includes(txt) || (r.name || "").toUpperCase().includes(txt) || (r.industry || "").toUpperCase().includes(txt)));
+  if (sortKey) rows.sort((a, b) => {
+    const x = a[sortKey], y = b[sortKey];
+    if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * sortDir;
+  });
+  $("#count").textContent = `${rows.length} stock${rows.length === 1 ? "" : "s"}`;
+  const empty = $("#emptyScreen");
+  if (!rows.length) {
+    empty.hidden = false;
+    empty.innerHTML = !ROWS.length && st && !st.demo && st.fundamentals < st.universe * 0.5
+      ? `<span class="spin"></span>Still reading company results: ${st.fundamentals.toLocaleString("en-IN")} of ${st.universe.toLocaleString("en-IN")} stocks so far. The first full pass takes a few hours; screens fill in as it goes. Search any stock above meanwhile.`
+      : "No stocks match. Try a smaller size or another screen.";
+  } else empty.hidden = true;
+  $("#tbl tbody").innerHTML = rows.slice(0, 400).map(r => `<tr data-sym="${esc(r.sym)}">
+    <td class="l"><button class="star ${stars.has(r.sym) ? "on" : ""}" data-star="${esc(r.sym)}" aria-label="Star">${stars.has(r.sym) ? "★" : "☆"}</button></td>
+    <td class="l"><b>${esc(r.sym)}</b><span class="nm">${esc(r.name)}</span></td>
+    <td><span class="bar"><i style="width:${r.score ?? 0}%;background:${scoreColor(r.score)}"></i></span><b>${r.score ?? "–"}</b></td>
+    <td class="l"><span class="pill t-${r.tone}">${esc(r.verdict)}</span>${r.flags ? ` <span class="small ${r.serious ? "neg" : "muted"}" title="red flags">⚑${r.flags}</span>` : ""}</td>
+    <td class="l small">${esc(r.industry || r.sector || "")}</td>
+    <td>${fmt(r.mcap, 0)}</td><td>${fmt(r.roce)}</td><td>${fmt(r.sales5, 0, "%")}</td><td>${fmt(r.profit5, 0, "%")}</td>
+    <td>${r.fin ? '<span class="muted">bank</span>' : fmt(r.de, 2)}</td><td>${fmt(r.pe)}</td><td>${fmt(r.peg, 2)}</td>
+    <td>${r.promoter ? fmt(r.promoter, 1, "%") : "–"}</td><td>${sign(r.from_high, 0)}</td>
+    <td>${r.trend_up == null ? "–" : r.trend_up ? '<span class="pos">▲ up</span>' : '<span class="neg">▼</span>'}</td></tr>`).join("");
+}
+$("#tbl thead").onclick = e => {
+  const th = e.target.closest("th"); if (!th || th.dataset.k === "star") return;
+  const k = th.dataset.k; sortDir = sortKey === k ? -sortDir : (["sym", "sector", "verdict", "de", "pe", "peg"].includes(k) ? 1 : -1); sortKey = k;
+  renderTable();
+};
+$("#tbl tbody").onclick = e => {
+  const s = e.target.closest("[data-star]");
+  if (s) { e.stopPropagation(); toggleStar(s.dataset.star); renderTable(); return; }
+  const tr = e.target.closest("tr[data-sym]"); if (tr) openStock(tr.dataset.sym);
+};
+["#fCap", "#fSector", "#fClean", "#fStar"].forEach(id => $(id).onchange = () => renderTable());
+$("#fText").oninput = () => renderTable();
+function toggleStar(sym) { stars.has(sym) ? stars.delete(sym) : stars.add(sym); store.set("lt.stars", [...stars]); }
+
+// ── Search ──────────────────────────────────────────────────────────────
+let hits = [], hi = -1, searchTimer;
+$("#q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(doSearch, 120); };
+async function doSearch() {
+  const q = $("#q").value.trim();
+  if (!q) { $("#drop").hidden = true; return; }
+  const j = await api("/api/search?q=" + encodeURIComponent(q));
+  hits = j.hits || []; hi = hits.length ? 0 : -1;
+  drawDrop(q);
+}
+function drawDrop(q) {
+  const d = $("#drop");
+  d.innerHTML = hits.map((h, i) => `<button class="${i === hi ? "on" : ""}" data-sym="${esc(h.sym)}"><b>${esc(h.sym)}</b><span>${esc(h.name)}</span>${h.score != null ? `<em class="small" style="color:${scoreColor(h.score)}">${h.score}</em>` : ""}</button>`).join("")
+    || `<button data-sym="${esc(q.toUpperCase())}"><b>${esc(q.toUpperCase())}</b><span>Not in the NSE list: try anyway</span></button>`;
+  d.hidden = false;
+}
+$("#q").onkeydown = e => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!hits.length) return; hi = (hi + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length; drawDrop(); }
+  else if (e.key === "Enter") { e.preventDefault(); const q = $("#q").value.trim(); if (!q) return; openStock(hi >= 0 && hits[hi] ? hits[hi].sym : q.toUpperCase()); }
+  else if (e.key === "Escape") $("#drop").hidden = true;
+};
+$("#drop").onclick = e => { const b = e.target.closest("button"); if (b) openStock(b.dataset.sym); };
+document.addEventListener("click", e => { if (!e.target.closest(".search")) $("#drop").hidden = true; });
+
+// ── Stock report ────────────────────────────────────────────────────────
+let curSym = null;
+async function openStock(sym) {
+  $("#drop").hidden = true; $("#q").value = ""; $("#q").blur();
+  curSym = sym; history.replaceState(null, "", "#" + encodeURIComponent(sym));
+  show("stock");
+  $("#stockBody").innerHTML = `<div class="empty"><span class="spin"></span>Analysing ${esc(sym)}… (reading results and prices can take a few seconds the first time)</div>`;
+  const j = await api("/api/stock?symbol=" + encodeURIComponent(sym));
+  if (curSym !== sym) return;
+  if (j.error) { $("#stockBody").innerHTML = `<div class="card"><h2>${esc(sym)}</h2><p class="neg">${esc(j.error)}</p></div>`; return; }
+  $("#demoBadge").hidden = !j.demo;
+  renderStock(j);
+}
+
+function ring(score, tone) {
+  const r = 46, c = 2 * Math.PI * r, p = (score ?? 0) / 100;
+  return `<svg class="ring" viewBox="0 0 110 110"><circle cx="55" cy="55" r="${r}" fill="none" stroke="var(--line)" stroke-width="10"/>
+    <circle cx="55" cy="55" r="${r}" fill="none" stroke="${scoreColor(score)}" stroke-width="10" stroke-linecap="round"
+      stroke-dasharray="${c * p} ${c}" transform="rotate(-90 55 55)"/>
+    <text x="55" y="58" text-anchor="middle" style="fill:var(--text);font-size:30px;font-weight:800">${score ?? "–"}</text>
+    <text x="55" y="78" text-anchor="middle" style="font-size:11px">of 100</text></svg>`;
+}
+
+function lineChart(pts, opts = {}) {
+  // pts: [[t, close, d50, d200]]
+  if (!pts || pts.length < 2) return `<div class="muted small">No price history.</div>`;
+  const W = 640, H = 220, L = 46, R = 8, T = 10, B = 22;
+  const vals = pts.flatMap(p => p.slice(1).filter(v => v != null));
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  const x = i => L + (W - L - R) * i / (pts.length - 1), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const path = k => { let s = "", pen = false; pts.forEach((p, i) => { if (p[k] == null) { pen = false; return; } s += (pen ? "L" : "M") + x(i).toFixed(1) + " " + y(p[k]).toFixed(1); pen = true; }); return s; };
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => lo + (hi - lo) * f);
+  const years = []; let last = null;
+  pts.forEach((p, i) => { const yy = new Date(p[0] * 1000).getFullYear(); if (yy !== last) { if (last !== null) years.push([i, yy]); last = yy; } });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Price with 50 and 200 day averages">
+    ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, v > 1000 ? 0 : 1)}</text>`).join("")}
+    ${years.map(([i, yy]) => `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${yy}</text>`).join("")}
+    <path d="${path(3)}" fill="none" stroke="var(--violet)" stroke-width="1.6"/>
+    <path d="${path(2)}" fill="none" stroke="var(--blue)" stroke-width="1.4"/>
+    <path d="${path(1)}" fill="none" stroke="var(--gold-hi)" stroke-width="2"/></svg>
+    <div class="legend"><span><i style="background:var(--gold-hi)"></i>Price (weekly)</span><span><i style="background:var(--blue)"></i>50-day avg</span><span><i style="background:var(--violet)"></i>200-day avg</span></div>`;
+}
+
+function barChart(labels, a, b) {
+  const n = labels.length; if (!n) return `<div class="muted small">No annual results.</div>`;
+  const W = 640, H = 200, L = 52, R = 6, T = 10, B = 24;
+  const vals = [...a, ...b].filter(v => v != null); const hi = Math.max(...vals, 0), lo = Math.min(...vals, 0);
+  const y = v => T + (H - T - B) * (1 - (v - lo) / ((hi - lo) || 1)), bw = (W - L - R) / n;
+  const bars = (arr, off, col) => arr.map((v, i) => v == null ? "" : `<rect x="${L + i * bw + off}" width="${bw * 0.36}" y="${Math.min(y(v), y(0))}" height="${Math.abs(y(v) - y(0))}" fill="${col}" rx="2"><title>${esc(labels[i])}: ₹${fmt(v, 0)} Cr</title></rect>`).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Sales and net profit by year">
+    ${[lo, (lo + hi) / 2, hi].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, 0)}</text>`).join("")}
+    ${bars(a, bw * 0.1, "var(--blue)")}${bars(b, bw * 0.5, "var(--gold)")}
+    ${labels.map((l, i) => i % Math.ceil(n / 8) ? "" : `<text x="${L + i * bw + bw / 2}" y="${H - 7}" text-anchor="middle">${esc(String(l).slice(-4))}</text>`).join("")}</svg>
+    <div class="legend"><span><i style="background:var(--blue)"></i>Sales ₹Cr</span><span><i style="background:var(--gold)"></i>Net profit ₹Cr</span></div>`;
+}
+
+function sparkLine(labels, vals, unit, color, ref) {
+  const pts = vals.map((v, i) => [i, v]).filter(p => p[1] != null);
+  if (pts.length < 2) return `<div class="muted small">No data.</div>`;
+  const W = 600, H = 170, L = 40, R = 8, T = 10, B = 22;
+  let lo = Math.min(...pts.map(p => p[1]), ref ?? Infinity), hi = Math.max(...pts.map(p => p[1]), ref ?? -Infinity);
+  const pad = (hi - lo) * 0.15 || 2; lo -= pad; hi += pad;
+  const x = i => L + (W - L - R) * i / Math.max(vals.length - 1, 1), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%">
+    ${ref != null ? `<line x1="${L}" x2="${W - R}" y1="${y(ref)}" y2="${y(ref)}" stroke="var(--line2)" stroke-dasharray="4 4"/><text x="${W - R}" y="${y(ref) - 4}" text-anchor="end">${ref}${unit}</text>` : ""}
+    <text x="${L - 4}" y="${y(hi - pad) + 4}" text-anchor="end">${fmt(hi - pad, 0)}</text><text x="${L - 4}" y="${y(lo + pad) + 4}" text-anchor="end">${fmt(lo + pad, 0)}</text>
+    <path d="${pts.map((p, k) => (k ? "L" : "M") + x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1)).join("")}" fill="none" stroke="${color}" stroke-width="2"/>
+    ${pts.map(p => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="2.5" fill="${color}"><title>${esc(labels[p[0]])}: ${fmt(p[1])}${unit}</title></circle>`).join("")}
+    <text x="${L}" y="${H - 5}">${esc(labels[0] || "")}</text><text x="${W - R}" y="${H - 5}" text-anchor="end">${esc(labels[labels.length - 1] || "")}</text></svg>`;
+}
+
+const CHECKS = [
+  ["understand", "I can explain how it makes money in two lines", "If you can't, you won't hold it through a fall."],
+  ["moat", "It has a moat", "Brand, network, switching costs, lowest cost, licences or scale that rivals can't copy quickly."],
+  ["pricing", "It has pricing power", "Margins held up when costs rose (look at 2021–22)."],
+  ["runway", "A long runway ahead", "Small share of a big, growing market; can grow 10+ years."],
+  ["mgmt", "Management I trust", "No fraud/regulatory history, plain-spoken calls, delivers on guidance."],
+  ["rpt", "Clean related-party dealings", "Little money flowing to promoter-owned firms (annual report)."],
+  ["capital", "Good capital allocation", "Reinvests at high returns, no wild diversification or costly acquisitions."],
+  ["concentration", "Not dependent on one customer/product", "No single client, product or contract over ~25% of sales."],
+  ["disrupt", "Unlikely to be disrupted in 10 years", "Technology or regulation won't make it obsolete."],
+  ["valuation", "Price is sensible vs its own history", "P/E near or below its 5–10 year median (Screener shows it)."],
+  ["size", "Fits my portfolio", "Under 10% of my money at cost; sector under 25%."],
+];
+
+function renderStock(j) {
+  const s = j.score, m = j.metrics, t = j.tech || {}, h = j.history;
+  const icon = st => st === "pass" ? '<span class="pos">✓</span>' : st === "part" ? '<span style="color:var(--warn)">◐</span>' : st === "fail" ? '<span class="neg">✗</span>' : '<span class="muted">–</span>';
+  const groups = s.groups.map(g => `<div class="gbar"><span>${esc(g.name)}</span><span class="track"><i style="width:${g.score == null ? 0 : g.score / g.weight * 100}%;background:${scoreColor(g.score == null ? null : g.score / g.weight * 100)}"></i></span><span class="small">${g.score == null ? "no data" : fmt(g.score, 0) + " / " + g.weight}</span></div>`).join("");
+  let crit = "", lastG = null;
+  for (const c of s.criteria) {
+    if (c.group !== lastG) { const g = s.groups.find(x => x.id === c.group); crit += `<tr class="grp"><td colspan="3">${esc(g.name)}</td><td class="pt">${g.score == null ? "" : fmt(g.score, 0) + " / " + g.weight}</td></tr>`; lastG = c.group; }
+    crit += `<tr><td class="ic">${icon(c.status)}</td><td><b>${esc(c.name)}</b><div class="why">${esc(c.why)}</div></td>
+      <td>${esc(c.value)}<div class="why">${esc(c.rule)}</div></td><td class="pt">${c.points == null ? '<span class="muted small">n/a</span>' : fmt(c.points, 1) + " / " + c.max}</td></tr>`;
+  }
+  const checks = store.get("lt.check." + j.sym, {});
+  const nTick = CHECKS.filter(c => checks[c[0]]).length;
+  const stared = stars.has(j.sym);
+  const kv = [
+    ["Price", "₹" + fmt(m.price, 2)], ["Market cap", "₹" + fmt(m.market_cap, 0) + " Cr"], ["P/E", fmt(m.pe)], ["PEG", fmt(m.peg, 2)],
+    ["P/B", fmt(m.pb, 2)], ["Dividend yield", fmt(m.div_yield, 2, "%")],
+    [m.financial ? "ROE" : "ROCE", fmt(m.financial ? m.roe : m.roce, 1, "%")], ["ROE", fmt(m.roe, 1, "%")],
+    ["Sales growth 10y / 5y / 3y", [m.sales_cagr_10, m.sales_cagr_5, m.sales_cagr_3].map(v => fmt(v, 0, "%")).join(" · ")],
+    ["Profit growth 10y / 5y / 3y", [m.profit_cagr_10, m.profit_cagr_5, m.profit_cagr_3].map(v => fmt(v, 0, "%")).join(" · ")],
+    ["Stock CAGR 10y / 5y / 3y", [m.price_cagr_10, m.price_cagr_5, m.price_cagr_3].map(v => fmt(v, 0, "%")).join(" · ")],
+    ["Debt / equity", m.financial ? "lender" : fmt(m.debt_equity, 2)], ["Interest cover", m.interest_cover === 999 ? "debt free" : fmt(m.interest_cover, 1, "x")],
+    ["Cash from ops ÷ profit (5y)", fmt(m.cfo_to_profit, 2, "x")], ["Promoter holding", m.promoter ? fmt(m.promoter, 1, "%") : "–"],
+    ["Pledged", m.pledge == null ? "–" : fmt(m.pledge, 1, "%")], ["FII + DII", fmt(m.institutions, 1, "%")],
+    ["Piotroski F-score", m.fscore_of ? `${m.fscore} / ${m.fscore_of}` : "–"], ["Coffee Can", m.coffee_can == null ? "–" : m.coffee_can ? "passes" : "no"],
+    ["52-week high / low", `₹${fmt(t.high52, 0)} / ₹${fmt(t.low52, 0)}`], ["200-day avg", "₹" + fmt(t.dma200, 0)],
+    ["RSI daily / weekly", `${fmt(t.rsi, 0)} / ${fmt(t.rsi_weekly, 0)}`], ["1-year return", t.ret_1y == null ? "–" : `${fmt(t.ret_1y, 0)}% (NIFTY ${fmt(t.index_ret_1y, 0)}%)`],
+    ["Volatility (1y)", fmt(t.volatility, 0, "%")], ["Worst fall (3y)", fmt(t.drawdown_3y, 0, "%")], ["Traded a day (3m)", t.traded_value_cr == null ? "–" : "₹" + fmt(t.traded_value_cr, 1) + " Cr"],
+  ];
+  $("#stockBody").innerHTML = `
+    <div class="card"><div class="hero">${ring(s.score, s.tone)}
+      <div style="flex:1;min-width:220px">
+        <h2>${esc(j.name)} <button class="star ${stared ? "on" : ""}" id="starBtn" title="Add to watchlist" style="font-size:22px">${stared ? "★" : "☆"}</button></h2>
+        <div class="meta">${esc(j.sym)} · ${esc([j.sector, j.industry].filter(Boolean).join(" · ") || "sector unknown")} · ₹${fmt(m.price, 2)} · ₹${fmt(m.market_cap, 0)} Cr</div>
+        <div style="margin-top:8px"><span class="pill t-${s.tone}" style="font-size:14px">${esc(s.verdict)}</span>
+          <span class="small muted"> checked ${Math.round(s.checked * 100)}% of the scorecard · fundamentals ${s.fundamental_pct ?? "–"}% · trend ${s.trend_pct ?? "–"}%</span></div>
+      </div></div>
+      <div class="note" style="margin-top:12px"><b>How to buy:</b> ${esc(j.entry)}</div>
+      ${s.flags.length ? `<div style="margin-top:8px">${s.flags.map(f => `<div class="flag ${f.level}">⚑ ${esc(f.text)}</div>`).join("")}</div>` : `<div class="small pos" style="margin-top:8px">No red flags found.</div>`}
+      ${j.notes.map(n => `<div class="small muted" style="margin-top:6px">${esc(n)}</div>`).join("")}
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Scorecard</h3>${groups}</div>
+      <div class="card"><h3>Price, 3 years</h3>${lineChart(j.chart)}</div>
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Sales and profit</h3>${barChart(h.years, h.sales, h.profit)}</div>
+      <div class="card"><h3>${m.financial ? "Return on equity" : "ROCE %"} by year</h3>${m.financial ? '<div class="muted small">See ROE above (banks report no ROCE).</div>' : sparkLine(h.years, h.roce, "%", "var(--good)", 15)}
+        ${(h.promoter || []).some(v => v) ? `<h3 style="margin-top:12px">Promoter holding by quarter</h3>${sparkLine(h.quarters, h.promoter, "%", "var(--gold)")}` : ""}</div>
+    </div>
+    <div class="card"><h3>Every check</h3><div class="tablewrap"><table class="crit"><tbody>${crit}</tbody></table></div></div>
+    <div class="card"><h3>Key numbers</h3><div class="kv">${kv.map(([k, v]) => `<div><span>${esc(k)}</span><b>${v}</b></div>`).join("")}</div></div>
+    <div class="grid">
+      <div class="card check"><h3>Handpicking checklist <span class="small muted" id="tickCount">${nTick} / ${CHECKS.length}</span></h3>
+        <p class="small muted" style="margin-top:-4px">The things numbers can't tell you. Ticks are saved on this device.</p>
+        ${CHECKS.map(([k, q, why]) => `<label><input type="checkbox" data-chk="${k}" ${checks[k] ? "checked" : ""}><span>${esc(q)}<small>${esc(why)}</small></span></label>`).join("")}
+      </div>
+      <div class="card"><h3>Piotroski F-score tests</h3>
+        <ul class="plain">${(j.fscore_tests || []).map(([n, ok]) => `<li>${ok ? '<span class="pos">✓</span>' : '<span class="neg">✗</span>'} ${esc(n)}</li>`).join("") || "<li class='muted'>No data</li>"}</ul>
+        ${j.pros.length || j.cons.length ? `<h3 style="margin-top:14px">Screener's notes</h3>
+          <ul class="plain">${j.pros.map(p => `<li><span class="pos">+</span> ${esc(p)}</li>`).join("")}${j.cons.map(p => `<li><span class="neg">−</span> ${esc(p)}</li>`).join("")}</ul>` : ""}
+        <p class="small muted" style="margin-top:14px">Figures: ${esc(j.basis || "demo")} accounts${j.fund_at ? ", read " + new Date(j.fund_at * 1000).toLocaleDateString("en-IN") : ""}; prices to ${esc(j.px_day || "–")}.
+          ${j.screener ? `<a href="${esc(j.screener)}" target="_blank" rel="noopener">Open on Screener</a>` : ""}</p>
+      </div>
+    </div>`;
+  $("#starBtn").onclick = () => { toggleStar(j.sym); const on = stars.has(j.sym); $("#starBtn").textContent = on ? "★" : "☆"; $("#starBtn").classList.toggle("on", on); };
+  document.querySelectorAll("[data-chk]").forEach(cb => cb.onchange = () => {
+    const c = store.get("lt.check." + j.sym, {}); c[cb.dataset.chk] = cb.checked; store.set("lt.check." + j.sym, c);
+    $("#tickCount").textContent = `${CHECKS.filter(x => c[x[0]]).length} / ${CHECKS.length}`;
+  });
+}
+
+// ── Data status ─────────────────────────────────────────────────────────
+async function loadStatus() {
+  const s = await api("/api/status");
+  const pct = s.universe ? Math.round(s.fundamentals / s.universe * 100) : 0;
+  $("#statusBody").innerHTML = `<h3>Data</h3>
+    ${s.demo ? `<p class="neg">Demo mode: the companies and numbers are made up. ${s.cloud ? "" : "Add Dhan keys below and restart the app for real stocks."}</p>` : ""}
+    <p>Stocks in the list (NSE, series EQ): <b>${fmt(s.universe, 0)}</b></p>
+    <p>Company results read: <b>${fmt(s.fundamentals, 0)}</b> (${pct}%) · scored: <b>${fmt(s.scored, 0)}</b></p>
+    <div class="progress"><i style="width:${pct}%"></i></div>
+    ${s.fund_running ? `<p class="small"><span class="spin"></span>Reading ${esc(s.fund_current || "")}… ${fmt(s.fund_todo, 0)} to go (one page every ${s.fund_gap}s; results are re-read weekly).</p>` : ""}
+    ${s.screener_paused ? `<p class="small neg">Screener asked us to slow down; paused for a few minutes.</p>` : ""}
+    ${s.fund_error ? `<p class="small neg">Results: ${esc(s.fund_error)}</p>` : ""}
+    <p class="small">Prices: ${s.px_running ? `<span class="spin"></span>updating ${s.px_progress ? s.px_progress[0] + " / " + s.px_progress[1] : ""}` : s.px_day ? "up to " + esc(s.px_day) : "not yet"}${s.px_error ? ` · <span class="neg">${esc(s.px_error)}</span>` : ""}</p>
+    <p class="small muted">Dhan keys: ${s.keys_from ? "from " + esc(s.keys_from) + " (" + esc(s.client_id) + ")" : "none"}</p>`;
+  $("#keysCard").hidden = s.cloud;
+}
+$("#saveKeys").onclick = async () => {
+  const j = await api("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({client_id: $("#cid").value, access_token: $("#tok").value})});
+  $("#keysMsg").textContent = j.error || j.note; $("#keysMsg").className = "small " + (j.error ? "neg" : "pos");
+};
+
+loadScreens();
+if (location.hash.length > 1) openStock(decodeURIComponent(location.hash.slice(1)));
+window.addEventListener("hashchange", () => { const h = decodeURIComponent(location.hash.slice(1)); if (h && (h !== curSym || $("#v-stock").hidden)) openStock(h); });
+</script>
+</body>
+</html>
