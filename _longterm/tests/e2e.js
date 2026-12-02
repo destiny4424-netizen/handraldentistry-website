@@ -78,6 +78,37 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
     await p.goto(base + "/#NOSUCHCO");
     await p.waitForSelector("#stockBody .neg");
     assert(true, "unknown symbol shows an error");
+    // Interact: requirements -> plan -> I bought -> holdings
+    await p.click('#nav button[data-v="interact"]');
+    await p.waitForSelector("#pHz button");
+    await p.fill("#pCap", "300000");
+    await p.click('#pHz button[data-k="5+"]');
+    await p.click('#pRisk button[data-k="low"]');
+    await p.click("#pGo");
+    await p.waitForSelector("#planOut .pick");
+    const picks = await p.locator("#planOut .pick").count();
+    assert(picks >= 3, `plan suggests ${picks} stocks`);
+    const caps = await p.$$eval("#planOut .pick .pill:first-child", t => t.map(x => x.textContent.trim()));
+    assert(caps.every(c => /Large|Mid/.test(c)), "low risk: large and mid caps only (" + caps.join(", ") + ")");
+    const amounts = await p.$$eval("#planOut .pick .nums b", t => t.length);
+    assert(amounts >= picks * 4, "each pick shows amount, shares, price, first part");
+    await p.click("#planOut .pick [data-buy]");
+    await p.click("#planOut .pick .mini button");
+    await p.waitForSelector("#holdCard .hold");
+    assert((await p.textContent("#holdCard")).includes("Trailing stop"), "holding tracked with a trailing stop");
+    assert(await p.locator("#alertCard #pushOn").count() === 1, "alerts button shown");
+    await p.click("#alertCard #pushOn");
+    await p.waitForSelector("#alertMsg");
+    assert((await p.textContent("#alertMsg")).includes("live data"), "demo explains alerts need live data");
+    assert(await p.locator("#mktSigs .sig").count() > 0, "market buy signals listed");
+    // sector choice narrows the plan
+    await p.click('#pSec [data-s="Banks"]');
+    await p.click("#pGo");
+    await p.waitForFunction(() => document.querySelector("#planOut .pick") || document.querySelector("#planOut h3"));
+    const planSecs = await p.$$eval("#planOut .pick .pill:nth-child(2)", t => t.map(x => x.textContent.trim()));
+    assert(planSecs.every(x => x === "Banks"), "sector filter applies to the plan (" + planSecs.join(", ") + ")");
+    await p.click('#pSec [data-s="Banks"]');
+    await p.click('[data-unhold]').catch(() => {});
     for (const v of ["guide", "status"]) {
       await p.click(`#nav button[data-v="${v}"]`);
       assert(await p.locator("#v-" + v).isVisible(), v + " tab");

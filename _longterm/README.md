@@ -27,6 +27,24 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
   averages, 12 years of sales and profit, ROCE by year, promoter holding by quarter), key numbers, Screener's own notes,
   and a **handpicking checklist** (moat, pricing power, management, related parties, capital allocation, disruption,
   valuation vs its own history, position size) ticked and saved on the device.
+- **Interact tab**: tell it the money to invest, how long (1–3 / 3–5 / 5+ years), how much risk (low / medium / high)
+  and, if you like, the sectors. It suggests a plan (`planner.py`):
+  - stocks with score 55+, no serious red flag; ranking re-weighted for the horizon (short leans on trend and value,
+    long on quality and growth); size mix by risk (low 70% large / 30% mid; medium 50 / 30 / 20 small; high 30 / 35 / 35);
+    5–15 stocks by amount, no sector over a quarter, each affordable;
+  - how much in each and how many shares, bought in 2 / 3 / 4 monthly parts; the first part now if the trend is up,
+    else wait for a buy signal; exit on a 15 / 20 / 25% trailing stop, a close well below the 200-day average, or the
+    business weakening.
+  - **I bought this** (on a suggestion or any report) tracks a holding: gain, trailing stop and what to do now.
+- **Signals and phone alerts** (`signals.py`), checked each evening once the day's prices are in:
+  buy — uptrend started (close above a 200-day average that's no longer falling), golden cross, breakout to a 52-week
+  high on 1.5x volume, bounce off support (dipped to the 50- or 200-day average, closed back above yesterday's high);
+  exit — trend broken (3% under the 200-day), death cross, stretched (50% above the 200-day: book part), trailing stop
+  hit, business weakened. Each phone gets alerts only for its own plan, ★ watchlist and holdings (and, if ticked, up to
+  3 of the day's best buy signals across the market); never the same alert twice. Each browser has a random device id;
+  the server keeps that device's plan, ★ list, holdings and push subscription in `devices.json` (no names). On iPhone,
+  alerts need the app added to the Home Screen (iOS 16.4+). Notifications use `webpush.py` (a copy of the Options Lab's)
+  and python3-cryptography, which the installer and updater install.
 - **How we pick** tab: the scorecard, the screens, and further criteria for handpicking, buying, holding and selling.
 
 ## Where the data comes from
@@ -41,7 +59,7 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
   Options Lab does). No keys: demo data with made-up companies.
 - Data is kept in `LT_DATA_DIR` (`/var/lib/long-term-picks` on the droplet): one small file per stock.
 
-Files: `fundamentals.py` (reads a Screener page, works out ratios and the F-score), `technicals.py` (trend), `sectors.py` (sector list and matching),
+Files: `fundamentals.py` (reads a Screener page, works out ratios and the F-score), `technicals.py` (trend), `signals.py` (buy and exit signals), `planner.py` (plans), `webpush.py` (alerts), `sectors.py` (sector list and matching),
 `scoring.py` (criteria, red flags, verdicts, screens), `server.py` (data, crawlers, web), `demo.py`, `static/index.html`.
 
 ## Run it

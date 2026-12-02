@@ -41,8 +41,13 @@ main() {
   watchdog
 }
 
-# Nothing beyond python3 is needed (kept so the update steps match the other apps).
-ensure_packages() { :; }
+# Phone alerts need python3-cryptography. The app picks it up without a restart.
+ensure_packages() {
+  python3 -c 'import cryptography' 2>/dev/null && return 0
+  log "Installing python3-cryptography (phone alerts)"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-cryptography >/dev/null 2>&1 \
+    || log "Could not install python3-cryptography yet; will try again in 5 minutes."
+}
 
 log() { echo "$*"; }
 
