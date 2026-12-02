@@ -519,6 +519,7 @@ function check(ok, what) {
   check(scOk, 'screener: intraday picks and the performance / backtest table');
   if (scOk) {
     check(/Entry\s*[\d,.]+\s*SL\s*[\d,.]+\s*Exit\s*[\d,.]+/.test(await page.textContent('.sc-row')), 'screener: each pick shows entry, stop-loss and exit');
+    check(!!(await page.$('.sc-row .sc-score')), "screener: intraday picks show the scanner's quality score");
     check((await page.$$eval('.sc-stats th', t => t.map(x => x.textContent).join(' '))).includes('Backtest'), 'screener: live and backtest side by side');
     await shot('28-screener');
     await page.click('#scSeg button[data-v="swing"]');
@@ -575,6 +576,12 @@ function check(ok, what) {
   await page.waitForFunction(() => document.querySelector('#scBody .klb-sum') && (S.klbScan.rows || []).length, null, {timeout: 60000, polling: 2000}).catch(() => {});
   const nKlb = await page.evaluate(() => (S.klbScan.rows || []).length);
   if (nKlb) {
+    if (!(await page.$('#klbAllBtn.on'))) await page.click('#klbAllBtn');           // every crossing, ranked
+    await page.waitForSelector('#scBody .sc-row .sc-score');
+    const scores = await page.$$eval('#scBody [data-kli]', rs => rs.map(r => +r.querySelector('.sc-score').textContent));
+    const ranked = await page.evaluate(() => S.klbList.map(r => r.score - (r.chased ? 15 : 0)));
+    check(scores.length === nKlb && ranked.every((x, i) => i === 0 || ranked[i - 1] >= x), `screener: HTF-KLB ranked best-first by score (${scores.slice(0, 5).join(', ')}…)`);
+    check(/Track record, last \d+ sessions/.test(await page.textContent('#scBody')), 'screener: HTF-KLB shows the score bands\' track record');
     check(/Closed [\d,.]+ (above|below) the (green|red) line|Entry [\d,.]+/.test(await page.textContent('#scBody .sc-row')), `screener: HTF-KLB crossings listed (${nKlb})`);
     await shot('32-screener-klb');
     await page.click('#scBody [data-kli="0"]');

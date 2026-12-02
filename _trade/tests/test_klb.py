@@ -101,7 +101,8 @@ class Scan(unittest.TestCase):
         self.assertEqual(v["opts"]["htf"], "240")                                     # 15m chart -> 4h levels
         self.assertGreaterEqual(r["rvol"], 0.8)
         names = [x["name"].split(" ")[0] for x in r["checks"]]
-        self.assertEqual(names[:4], ["Volume", "VWAP", "With", "Before"])
+        self.assertEqual(names[:6], ["Volume", "VWAP", "With", "Daily", "Strong", "Before"])
+        self.assertTrue(0 <= r["score"] <= 100)
         res = movers.klb.compute(bars, 15, dict(settings, htf="240"))
         today = [c for c in res["crosses"] if datetime.fromtimestamp(c["t"], ist).strftime("%Y-%m-%d") == last_day]
         first_sig = next((c for c in today if c["why"] == "signal"), None)
@@ -145,6 +146,52 @@ class Scan(unittest.TestCase):
         m.run_klb(alert=True)
         self.assertEqual(len(got), 1)
         self.assertEqual(got[0][0]["sym"], "LIQUID")
+
+
+class Score(unittest.TestCase):
+    """The quality score that ranks the list, and the track record that shows whether it works."""
+
+    def setUp(self):
+        import sys
+        sys.path.insert(0, os.path.dirname(HERE))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "_scanner"))
+        import movers
+        self.m = movers
+
+    def test_score(self):
+        ck = lambda ok, vol: [{"k": "vol", "ok": vol >= 1.5, "x": vol}] + [{"k": k, "ok": ok} for k in ("vwap", "nifty", "trend", "close", "time")]
+        self.assertEqual(self.m.klb_score(ck(True, 3.0), True), 100)         # everything right
+        self.assertEqual(self.m.klb_score(ck(False, 1.0), False), 0)          # nothing right
+        self.assertEqual(self.m.klb_score(ck(True, 3.0), False), 80)          # a crossing, not a signal
+        self.assertEqual(self.m.klb_score(ck(True, 2.0), True), 90)           # volume 2× = half the volume points
+        unknown = [{"k": k, "ok": None} for k in ("vwap", "nifty", "trend", "close", "time")] + [{"k": "vol", "ok": None, "x": None}]
+        self.assertEqual(self.m.klb_score(unknown, False), 40)                 # can't tell = half
+
+    def test_first_touch(self):
+        day = 1795292100
+        bar = lambda k, h, l, c: {"t": day + k * 900, "o": c, "h": h, "l": l, "c": c, "v": 1}
+        bars = [bar(0, 101, 99, 100), bar(1, 101, 99.5, 100.5), bar(2, 102.2, 100, 102)]
+        self.assertTrue(self.m.first_touch(bars, 0, 1, 2.0))                   # +2 reached before -2
+        self.assertFalse(self.m.first_touch(bars, 0, -1, 2.0))                 # a short: 102 = -1R first
+        bars[1] = bar(1, 102.5, 97.5, 100)                                     # one candle touches both: a loss
+        self.assertFalse(self.m.first_touch(bars, 0, 1, 2.0))
+        self.assertIsNone(self.m.first_touch(bars[:1], 0, 1, 2.0))             # nothing after it
+
+    def test_ranked_with_a_track_record(self):
+        from datetime import datetime, timedelta, timezone
+        ist = timezone(timedelta(hours=5, minutes=30))
+        stocks = {f"S{i}": (f"NSE_EQ:{i}", SameAsTheChart.candles(i, tf=15)) for i in range(1, 12)}
+        last = max(cl[-1]["t"] for _, cl in stocks.values()) + 900
+        m = self.m.Movers(None, None, lambda: datetime.fromtimestamp(last + 30, ist), lambda: {},
+                          klb_opts_fn=lambda: {"rrMin": 0, "rrMax": 0})
+        m.c15, m.nifty15 = stocks, SameAsTheChart.candles(99, tf=15)
+        v = m.run_klb()
+        keys = [r["score"] - (15 if r.get("chased") else 0) for r in v["rows"]]
+        self.assertEqual(keys, sorted(keys, reverse=True))                     # best first
+        self.assertEqual([b["band"] for b in v["track"]], ["70+", "50–69", "under 50"])
+        self.assertGreater(sum(b["n"] for b in v["track"]), 50)                # past sessions replayed
+        for b in v["track"]:
+            self.assertTrue(b["n"] == 0 or 0 <= b["pct"] <= 100)
 
 
 if __name__ == "__main__":

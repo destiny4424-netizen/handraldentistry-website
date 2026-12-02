@@ -408,3 +408,10 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .nw-up { color: var(--warn); font-weight: 600; }
 .nw-row { display: block; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text); text-decoration: none; }
 .nw-row:last-child { border-bottom: 0; }
+/* quality score */
+.sc-score { display: inline-block; min-width: 26px; text-align: center; font-size: 12px; font-weight: 800; border-radius: 7px; padding: 1px 5px; margin-right: 2px; }
+.sc-score.hi { background: var(--upbg); color: var(--up); } .sc-score.mid { background: var(--warnbg); color: var(--warn); }
+.sc-score.lo { background: var(--bg2); color: var(--muted); }
+.sc-done { opacity: .6; }
+.klb-track { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin: -2px 2px 8px; }
+.klb-track b { color: var(--text); } .klb-track b.up { color: var(--up); } .klb-track b.down { color: var(--down); }
