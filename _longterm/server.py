@@ -1,0 +1,681 @@
+"""Long Term Picks: find Indian stocks worth holding for years, with fundamentals, technicals and red flags.
+
+    python3 server.py                 http://localhost:3080 (demo data until it has Dhan keys)
+    python3 server.py --demo          always demo data
+
+An app of its own (not the Trading Desk, not the Options Lab). It never places orders.
+
+Where the data comes from:
+  - The list of stocks: every NSE equity (series EQ) in Dhan's instrument list, refreshed daily.
+  - Fundamentals: each company's Screener.in page (ten years of results, balance sheet, cash flow, ratios,
+    shareholding), read slowly in the background (one page every few seconds) and kept for 7 days. The first
+    full pass over ~2,000 stocks takes a few hours; searching a stock reads it at once.
+  - Prices: Dhan daily candles (about 3 years), refreshed once a day after the close, plus NIFTY for
+    relative strength.
+Analysis: fundamentals.py (page reader and ratios), technicals.py (trend), scoring.py (scorecard, red flags,
+screens). Page: static/index.html.
+
+Dhan keys, in order: keys saved in this app (Settings; LT_DATA_DIR/settings.json), else Meridian's saved keys
+(LT_SHARED_SETTINGS, default /var/lib/orderblock-scanner/settings.json or ~/.orderblock-scanner/settings.json),
+read-only and re-read when that file changes. No keys: demo data (made-up companies).
+
+Environment:
+  LT_HOST / LT_PORT       where to listen (127.0.0.1:3080)
+  LT_DATA_DIR             settings and the downloaded data (~/.long-term-picks)
+  LT_CLOUD=1              behind Caddy on the droplet: open to anyone with the address (no sign-in, as the other
+                          trading apps); Dhan keys can't be changed from the web there
+  LT_DEMO=1               demo data even with keys
+  LT_FUND_GAP             seconds between Screener pages (4)
+Only Python's standard library is used.
+"""
+import csv
+import json
+import os
+import re
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import demo
+import fundamentals
+import scoring
+import technicals
+
+HERE = Path(__file__).resolve().parent
+IST = timezone(timedelta(hours=5, minutes=30))
+API = "https://api.dhan.co/v2"
+SCRIP_MASTER = "https://images.dhan.co/api-data/api-scrip-master.csv"
+SCREENER = "https://www.screener.in/company/{}/{}"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
+NIFTY_SID = "13"
+
+HOST = os.environ.get("LT_HOST", "127.0.0.1")
+PORT = int(os.environ.get("LT_PORT", "3080"))
+DATA = Path(os.environ.get("LT_DATA_DIR") or Path.home() / ".long-term-picks")
+CLOUD = os.environ.get("LT_CLOUD") == "1"
+FORCE_DEMO = os.environ.get("LT_DEMO", "").lower() in ("1", "true", "yes") or "--demo" in sys.argv
+FUND_GAP = float(os.environ.get("LT_FUND_GAP", "4"))
+FUND_TTL = 7 * 86400                                   # fundamentals change once a quarter; re-read weekly
+SHARED = [Path(p) for p in (os.environ.get("LT_SHARED_SETTINGS") or "").split(os.pathsep) if p] or \
+    [Path("/var/lib/orderblock-scanner/settings.json"), Path.home() / ".orderblock-scanner" / "settings.json"]
+SYMBOL_RE = re.compile(r"^[A-Z0-9&_\-]{1,24}$")
+TEST_SYMBOL = re.compile(r"^(NSETEST|TEST)|DUMMY", re.I)
+
+DATA.mkdir(parents=True, exist_ok=True)
+(DATA / "fund").mkdir(exist_ok=True)
+(DATA / "px").mkdir(exist_ok=True)
+SETTINGS_FILE = DATA / "settings.json"
+SET_LOCK = threading.Lock()
+
+
+# ── Settings and Dhan keys ────────────────────────────────────────────────────────────────────
+def load_settings():
+    try:
+        return json.loads(SETTINGS_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(**changes):
+    with SET_LOCK:
+        s = load_settings()
+        s.update(changes)
+        s = {k: v for k, v in s.items() if v not in (None, "")}
+        tmp = SETTINGS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(s, indent=1))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, SETTINGS_FILE)
+        return s
+
+
+_shared = {"path": None, "mtime": None, "keys": (None, None)}
+
+
+def keys():
+    """(client id, access token, where from). Own keys first, then Meridian's."""
+    own = load_settings()
+    if own.get("client_id") and own.get("access_token"):
+        return str(own["client_id"]), own["access_token"], "this app"
+    for p in SHARED:
+        try:
+            m = p.stat().st_mtime
+        except OSError:
+            continue
+        if _shared["path"] != p or _shared["mtime"] != m:
+            try:
+                d = json.loads(p.read_text())
+                _shared.update(path=p, mtime=m, keys=(d.get("client_id"), d.get("access_token")))
+            except (OSError, ValueError):
+                continue
+        cid, tok = _shared["keys"]
+        if cid and tok:
+            return str(cid), tok, "Meridian"
+    return None, None, None
+
+
+def is_demo():
+    return FORCE_DEMO or not keys()[1]
+
+
+DEMO = is_demo()                                       # fixed at start: switching needs a restart
+
+
+# ── Small file store ──────────────────────────────────────────────────────────────────────────
+def _path(kind, sym):
+    return DATA / kind / (re.sub(r"[^A-Za-z0-9_\-]", lambda m: f"%{ord(m.group()):02X}", sym) + ".json")
+
+
+def read(kind, sym):
+    try:
+        return json.loads(_path(kind, sym).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def write(kind, sym, obj):
+    p = _path(kind, sym)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, separators=(",", ":")))
+    os.replace(tmp, p)
+
+
+# ── Dhan ──────────────────────────────────────────────────────────────────────────────────────
+class DhanError(Exception):
+    def __init__(self, message, fatal=True):
+        super().__init__(message)
+        self.fatal = fatal
+
+
+_dhan_lock, _dhan_last = threading.Lock(), [0.0]
+
+
+def dhan_post(path, body, retries=3):
+    cid, tok, _ = keys()
+    if not tok:
+        raise DhanError("No Dhan keys.")
+    req = urllib.request.Request(API + path, data=json.dumps(body).encode(), method="POST",
+                                 headers={"access-token": tok, "client-id": str(cid),
+                                          "Content-Type": "application/json", "Accept": "application/json"})
+    for attempt in range(retries):
+        with _dhan_lock:                               # data APIs: a few requests a second at most
+            wait = 0.35 - (time.time() - _dhan_last[0])
+            if wait > 0:
+                time.sleep(wait)
+            _dhan_last[0] = time.time()
+        try:
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            text = e.read().decode(errors="replace")
+            if e.code == 429 or "DH-904" in text:
+                time.sleep(3 * (attempt + 1))
+                continue
+            if e.code in (401, 403) or "DH-901" in text:
+                raise DhanError("Dhan rejected the access token (it may have expired). Meridian renews its token "
+                                "daily; or paste a new one in Settings.") from None
+            if "DH-902" in text:
+                raise DhanError("This Dhan account has no Data API subscription.") from None
+            raise DhanError(f"Dhan error {e.code}: {text[:200]}", fatal=False) from None
+        except (urllib.error.URLError, TimeoutError) as e:
+            if attempt == retries - 1:
+                raise DhanError(f"Can't reach Dhan: {getattr(e, 'reason', e)}") from None
+            time.sleep(2)
+    raise DhanError("Dhan kept rate-limiting the requests", fatal=False)
+
+
+def dhan_daily(sid, segment="NSE_EQ", instrument="EQUITY", days=1120):
+    now = datetime.now(IST)
+    d = dhan_post("/charts/historical", {"securityId": str(sid), "exchangeSegment": segment, "instrument": instrument,
+                                         "expiryCode": 0, "oi": False,
+                                         "fromDate": (now - timedelta(days=days)).strftime("%Y-%m-%d"),
+                                         "toDate": (now + timedelta(days=1)).strftime("%Y-%m-%d")})
+    ks = ("timestamp", "open", "high", "low", "close", "volume")
+    if not isinstance(d, dict) or not all(isinstance(d.get(k), list) for k in ks):
+        return []
+    return [{"t": int(t), "o": o, "h": h, "l": l, "c": c, "v": v} for t, o, h, l, c, v in zip(*(d[k] for k in ks)) if c]
+
+
+# ── The list of stocks ────────────────────────────────────────────────────────────────────────
+UNIVERSE = {}                                          # symbol -> {"name", "sid"}
+STATE = {"universe_at": None, "universe_error": None, "fund_running": False, "fund_current": None,
+         "fund_error": None, "screener_pause_until": 0, "px_running": False, "px_error": None, "px_day": None}
+
+
+def load_universe():
+    if DEMO:
+        UNIVERSE.update({s: {"name": n, "sid": i} for s, n, i in demo.universe()})
+        STATE["universe_at"] = time.time()
+        return
+    cache = DATA / "scrip-master.csv"
+    if not cache.exists() or time.time() - cache.stat().st_mtime > 20 * 3600:
+        with urllib.request.urlopen(urllib.request.Request(SCRIP_MASTER, headers={"User-Agent": UA}), timeout=120) as r:
+            tmp = cache.with_suffix(".tmp")
+            tmp.write_bytes(r.read())
+            os.replace(tmp, cache)
+    got = {}
+    with open(cache, newline="", encoding="utf-8", errors="replace") as f:
+        for row in csv.DictReader(f):
+            if row.get("SEM_EXM_EXCH_ID") != "NSE" or row.get("SEM_SEGMENT") != "E" or row.get("SEM_SERIES") != "EQ":
+                continue
+            sym = (row.get("SEM_TRADING_SYMBOL") or "").strip().upper()
+            if not sym or TEST_SYMBOL.search(sym) or not SYMBOL_RE.match(sym):
+                continue
+            got[sym] = {"name": (row.get("SM_SYMBOL_NAME") or row.get("SEM_CUSTOM_SYMBOL") or sym).strip(),
+                        "sid": str(row.get("SEM_SMST_SECURITY_ID") or "")}
+    if got:
+        UNIVERSE.clear()
+        UNIVERSE.update(got)
+        STATE["universe_at"] = time.time()
+
+
+# ── Screener.in fundamentals ──────────────────────────────────────────────────────────────────
+_scr_lock, _scr_last = threading.Lock(), [0.0]
+
+
+class SourceError(Exception):
+    pass
+
+
+def _get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html,application/xhtml+xml",
+                                               "Accept-Language": "en-IN,en;q=0.9"})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        return r.read().decode("utf-8", errors="replace")
+
+
+def screener_page(sym):
+    """Parsed Screener page: consolidated figures if the company reports them, else standalone."""
+    if time.time() < STATE["screener_pause_until"]:
+        raise SourceError("Screener asked us to slow down; trying again in a few minutes.")
+    tried = []
+    for kind in ("consolidated/", ""):
+        with _scr_lock:
+            wait = FUND_GAP - (time.time() - _scr_last[0])
+            if wait > 0:
+                time.sleep(wait)
+            _scr_last[0] = time.time()
+        try:
+            html = _get(SCREENER.format(urllib.parse.quote(sym, safe=""), kind))
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                STATE["screener_pause_until"] = time.time() + 600
+                raise SourceError("Screener asked us to slow down; pausing for 10 minutes.") from None
+            if e.code == 404:
+                tried.append("not found")
+                continue
+            raise SourceError(f"Screener answered {e.code}.") from None
+        except (urllib.error.URLError, TimeoutError) as e:
+            raise SourceError(f"Can't reach Screener: {getattr(e, 'reason', e)}") from None
+        try:
+            d = fundamentals.parse(html)
+        except ValueError:
+            tried.append("unreadable")
+            continue
+        pl = d.get("profit-loss") or {}
+        if kind and len([v for v in (pl.get("rows") or {}).get("Net Profit", []) if v is not None]) < 3:
+            continue                                   # no consolidated accounts: the standalone page has them
+        d["basis"] = "consolidated" if kind else "standalone"
+        return d
+    raise SourceError(f"Screener has no page for {sym} ({', '.join(tried) or 'no figures'}).")
+
+
+def get_fund(sym, fetch=True, max_age=FUND_TTL):
+    """{"at", "data"} or {"at", "error"} for a stock; fetches if missing or old (and fetch is True)."""
+    if DEMO:
+        u = UNIVERSE.get(sym)
+        return {"at": time.time(), "data": demo.fundamentals(sym, u["name"])} if u else None
+    hit = read("fund", sym)
+    fresh = hit and time.time() - hit.get("at", 0) < (max_age if hit.get("data") else 86400)
+    if fresh or not fetch:
+        return hit
+    try:
+        rec = {"at": time.time(), "data": screener_page(sym)}
+    except SourceError as e:
+        if "slow down" in str(e) or "reach" in str(e):
+            if hit:
+                return hit
+            raise
+        rec = {"at": time.time(), "error": str(e)}
+    write("fund", sym, rec)
+    ROWS.pop(sym, None)
+    return rec
+
+
+def get_px(sym, fetch=True):
+    """{"day", "candles"} of a stock; refreshed once a trading day after the close."""
+    if DEMO:
+        f = get_fund(sym) or {}
+        d = f.get("data") or {}
+        return {"day": today_key(), "candles": demo.candles(sym, (d.get("top") or {}).get("price"), d.get("kind"))}
+    hit = read("px", sym)
+    if (hit and hit.get("day") == today_key()) or not fetch:
+        return hit
+    sid = (UNIVERSE.get(sym) or {}).get("sid")
+    if not sid:
+        return hit
+    rows = dhan_daily(sid)
+    rec = {"day": today_key(), "at": time.time(), "candles": [{"t": c["t"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c["v"]}
+                                                              for c in rows]}
+    write("px", sym, rec)
+    ROWS.pop(sym, None)
+    return rec
+
+
+def today_key():
+    """The trading day whose close the prices should include: today after 16:00 IST, else the day before."""
+    now = datetime.now(IST)
+    d = now.date() if now.hour >= 16 else now.date() - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d.isoformat()
+
+
+_nifty = {"day": None, "closes": []}
+
+
+def nifty_closes():
+    if DEMO:
+        if not _nifty["closes"]:
+            _nifty["closes"] = [c["c"] for c in demo.index_candles()]
+        return _nifty["closes"]
+    if _nifty["day"] != today_key():
+        hit = read("px", "_NIFTY")
+        if not hit or hit.get("day") != today_key():
+            try:
+                rows = dhan_daily(NIFTY_SID, "IDX_I", "INDEX")
+                hit = {"day": today_key(), "candles": [{"t": c["t"], "c": c["c"]} for c in rows]}
+                write("px", "_NIFTY", hit)
+            except DhanError as e:
+                STATE["px_error"] = str(e)
+        if hit:
+            _nifty.update(day=hit.get("day"), closes=[c["c"] for c in hit.get("candles") or []])
+    return _nifty["closes"]
+
+
+# ── Analysis ──────────────────────────────────────────────────────────────────────────────────
+ROWS = {}                                             # symbol -> (stamp, row) cache of scored stocks
+_rows_lock = threading.Lock()
+
+
+def analyse(sym, fund, px):
+    d = fund["data"]
+    m = fundamentals.metrics(d)
+    t = technicals.analyse((px or {}).get("candles"), nifty_closes()) if px else None
+    if t and m.get("price") is None:
+        m["price"] = t["price"]
+    if t and m.get("market_cap") and m.get("price") and t.get("price"):
+        m["market_cap"] = round(m["market_cap"] * t["price"] / m["price"])   # keep market cap in step with today's price
+        if m.get("pe"):
+            m["pe"] = round(m["pe"] * t["price"] / m["price"], 1)
+            m["earnings_yield"] = round(100 / m["pe"], 2) if m["pe"] > 0 else None
+            g5 = m["profit_cagr_5"] if m.get("profit_cagr_5") is not None else m.get("profit_cagr_3")
+            m["peg"] = round(m["pe"] / g5, 2) if m["pe"] > 0 and g5 and g5 > 0 else None
+        m["price"] = t["price"]
+    s = scoring.score(m, t)
+    return {"sym": sym, "m": m, "t": t, "s": s, "d": d}
+
+
+def row(sym):
+    """Scored row from stored data (no fetching), cached until the files change."""
+    fund = get_fund(sym, fetch=False)
+    if not fund or not fund.get("data"):
+        return None
+    px = get_px(sym, fetch=False)
+    stamp = (fund.get("at"), (px or {}).get("day"))
+    with _rows_lock:
+        hit = ROWS.get(sym)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    try:
+        r = analyse(sym, fund, px)
+    except Exception as e:                            # noqa: BLE001 - one odd page must not break the screen
+        print("Analyse", sym, e, flush=True)
+        return None
+    with _rows_lock:
+        ROWS[sym] = (stamp, r)
+    return r
+
+
+def compact(r):
+    m, t, s, d = r["m"], r["t"] or {}, r["s"], r["d"]
+    return {"sym": r["sym"], "name": d.get("name") or (UNIVERSE.get(r["sym"]) or {}).get("name"),
+            "sector": d.get("sector"), "industry": d.get("industry"), "fin": m.get("financial"),
+            "mcap": m.get("market_cap"), "price": m.get("price"), "pe": m.get("pe"), "peg": m.get("peg"),
+            "roce": m.get("roe") if m.get("financial") else m.get("roce"), "roe": m.get("roe"),
+            "sales5": m.get("sales_cagr_5"), "profit5": m.get("profit_cagr_5"), "de": m.get("debt_equity"),
+            "promoter": m.get("promoter"), "divy": m.get("div_yield"), "fscore": m.get("fscore"),
+            "from_high": t.get("from_high_pct"), "from_200": t.get("from_200_pct"),
+            "trend_up": bool(t.get("above_200") and t.get("dma200_rising")) if t else None, "rs": t.get("rs_1y"),
+            "score": s["score"], "verdict": s["verdict"], "tone": s["tone"],
+            "groups": {g["id"]: g["score"] for g in s["groups"]},
+            "flags": len(s["flags"]), "serious": sum(1 for f in s["flags"] if f["level"] == "serious"),
+            "coffee": m.get("coffee_can")}
+
+
+_screen_cache = {"at": 0, "rows": None}
+
+
+def all_rows():
+    if _screen_cache["rows"] is not None and time.time() - _screen_cache["at"] < 30:
+        return _screen_cache["rows"]
+    rows = [r for r in (row(s) for s in list(UNIVERSE)) if r]
+    _screen_cache.update(at=time.time(), rows=rows)
+    return rows
+
+
+def screen(sid):
+    rows = all_rows()
+    if sid == "magic":
+        picked = scoring.magic_formula(rows)
+    else:
+        picked = [r for r in rows if scoring.in_screen(sid, r)]
+        picked.sort(key=lambda r: -(r["s"]["score"] or 0))
+    return [compact(r) for r in picked]
+
+
+def stock(sym):
+    """Full analysis of one stock, fetching what is missing first."""
+    sym = sym.upper().strip()
+    if not SYMBOL_RE.match(sym):
+        return {"error": "Unknown symbol."}
+    if sym not in UNIVERSE and not DEMO:
+        hits = search(sym, 1)
+        if hits and hits[0]["name"].upper() == sym:
+            sym = hits[0]["sym"]
+    notes = []
+    try:
+        fund = get_fund(sym)
+    except SourceError as e:
+        return {"error": str(e), "sym": sym}
+    if not fund or not fund.get("data"):
+        return {"error": (fund or {}).get("error") or f"No data for {sym}.", "sym": sym}
+    px = None
+    try:
+        px = get_px(sym)
+    except DhanError as e:
+        px = get_px(sym, fetch=False)
+        notes.append(f"Prices: {e}")
+    if not px or not px.get("candles"):
+        notes.append("No price history from Dhan for this stock: the trend checks are left out.")
+    r = analyse(sym, fund, px)
+    m, t, s, d = r["m"], r["t"], r["s"], r["d"]
+    with _rows_lock:
+        ROWS[sym] = ((fund.get("at"), (px or {}).get("day")), r)
+    _screen_cache["at"] = 0
+    keep = {k: v for k, v in m.items() if k != "fscore_tests"}
+    return {"sym": sym, "name": d.get("name") or (UNIVERSE.get(sym) or {}).get("name") or sym,
+            "sector": d.get("sector"), "industry": d.get("industry"), "basis": d.get("basis"),
+            "metrics": keep, "fscore_tests": m.get("fscore_tests"), "tech": t, "score": s,
+            "entry": scoring.entry_note(m, t, s["verdict"]), "history": fundamentals.history(d),
+            "chart": technicals.chart((px or {}).get("candles")), "pros": d.get("pros") or [], "cons": d.get("cons") or [],
+            "fund_at": fund.get("at"), "px_day": (px or {}).get("day"), "notes": notes, "demo": DEMO,
+            "screener": None if DEMO else SCREENER.format(urllib.parse.quote(sym, safe=""), "")}
+
+
+def search(q, n=12):
+    q = q.strip().upper()
+    if not q:
+        return []
+    starts, contains = [], []
+    for sym, u in UNIVERSE.items():
+        name = u["name"].upper()
+        if sym.startswith(q) or name.startswith(q):
+            starts.append((sym != q, len(sym), sym))
+        elif q in sym or q in name:
+            contains.append((len(sym), sym))
+    hits = [s for *_, s in sorted(starts)] + [s for _, s in sorted(contains)]
+    out = []
+    for s in hits[:n]:
+        r = row(s)
+        out.append({"sym": s, "name": UNIVERSE[s]["name"], "score": r["s"]["score"] if r else None,
+                    "verdict": r["s"]["verdict"] if r else None})
+    return out
+
+
+# ── Background crawlers ───────────────────────────────────────────────────────────────────────
+def fund_loop():
+    """Read every stock's Screener page in turn, oldest first, one every few seconds; repeat weekly."""
+    while True:
+        try:
+            if not UNIVERSE:
+                load_universe()
+            todo = []
+            for sym in UNIVERSE:
+                hit = read("fund", sym)
+                age = time.time() - hit.get("at", 0) if hit else 1e12
+                if age > (FUND_TTL if hit and hit.get("data") else 86400 * 3 if hit else 0):
+                    todo.append((-age, sym))
+            todo.sort()
+            STATE["fund_todo"] = len(todo)
+            STATE["fund_running"] = bool(todo)
+            for i, (_, sym) in enumerate(todo):
+                STATE.update(fund_current=sym, fund_todo=len(todo) - i)
+                try:
+                    get_fund(sym)
+                    STATE["fund_error"] = None
+                except SourceError as e:
+                    STATE["fund_error"] = str(e)
+                    time.sleep(max(30, STATE["screener_pause_until"] - time.time()))
+            STATE.update(fund_running=False, fund_current=None, fund_todo=0)
+        except Exception as e:                        # noqa: BLE001 - keep crawling whatever happens
+            STATE["fund_error"] = f"{type(e).__name__}: {e}"
+            print("Fundamentals crawl:", e, flush=True)
+        time.sleep(600)
+
+
+def px_loop():
+    """After each close, refresh daily prices of every stock that has fundamentals."""
+    while True:
+        try:
+            day = today_key()
+            if STATE["px_day"] != day:
+                nifty_closes()
+                syms = [s for s in UNIVERSE if (read("fund", s) or {}).get("data")]
+                STATE["px_running"] = True
+                for i, sym in enumerate(syms):
+                    STATE["px_progress"] = [i, len(syms)]
+                    try:
+                        get_px(sym)
+                    except DhanError as e:
+                        STATE["px_error"] = str(e)
+                        if e.fatal:
+                            break
+                else:
+                    STATE.update(px_day=day, px_error=None)
+                STATE["px_running"] = False
+        except Exception as e:                        # noqa: BLE001
+            STATE.update(px_running=False, px_error=f"{type(e).__name__}: {e}")
+            print("Prices:", e, flush=True)
+        time.sleep(900)
+
+
+def universe_loop():
+    while True:
+        time.sleep(12 * 3600)
+        try:
+            load_universe()
+            STATE["universe_error"] = None
+        except Exception as e:                        # noqa: BLE001
+            STATE["universe_error"] = str(e)
+
+
+def status():
+    cid, _, src = keys()
+    files = list((DATA / "fund").glob("*.json")) if not DEMO else []
+    have = len(UNIVERSE) if DEMO else sum(1 for s in UNIVERSE if _path("fund", s).exists())
+    return {"demo": DEMO, "cloud": CLOUD, "keys_from": src, "client_id": (cid[:2] + "…" + cid[-2:]) if cid else None,
+            "universe": len(UNIVERSE), "fundamentals": have, "files": len(files),
+            "scored": len(all_rows()),
+            "fund_running": STATE["fund_running"], "fund_current": STATE["fund_current"],
+            "fund_todo": STATE.get("fund_todo"), "fund_error": STATE["fund_error"],
+            "screener_paused": STATE["screener_pause_until"] > time.time(),
+            "px_running": STATE["px_running"], "px_progress": STATE.get("px_progress"), "px_error": STATE["px_error"],
+            "px_day": STATE["px_day"], "universe_error": STATE["universe_error"],
+            "fund_gap": FUND_GAP}
+
+
+# ── Web server ────────────────────────────────────────────────────────────────────────────────
+STATIC = {"/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+          "/icon.svg": ("icon.svg", "image/svg+xml"), "/icon.png": ("icon.png", "image/png")}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "LongTermPicks"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def send(self, code, body, ctype="application/json", headers=()):
+        data = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def allowed(self):
+        """No sign-in. On the droplet Caddy forwards everyone (the app listens on 127.0.0.1 only); on a PC only
+        this PC is served."""
+        return CLOUD or self.client_address[0] in ("127.0.0.1", "::1")
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        q = parse_qs(url.query)
+        if url.path == "/healthz":
+            return self.send(200, b"ok", "text/plain")
+        if url.path in STATIC:
+            f, ctype = STATIC[url.path]
+            p = HERE / "static" / f
+            return self.send(200, p.read_bytes(), ctype) if p.exists() else self.send(404, {"error": "not found"})
+        if not self.allowed():
+            return self.send(403, {"error": "Only this computer can open Long Term Picks."})
+        try:
+            if url.path in ("/", "/index.html"):
+                self.send(200, (HERE / "static" / "index.html").read_bytes(), "text/html; charset=utf-8")
+            elif url.path == "/api/screens":
+                self.send(200, {"screens": scoring.SCREENS, "groups": scoring.GROUPS})
+            elif url.path == "/api/screen":
+                sid = (q.get("id") or ["all"])[0]
+                rows = screen(sid if any(s["id"] == sid for s in scoring.SCREENS) else "all")
+                self.send(200, {"rows": rows, "status": status()})
+            elif url.path == "/api/search":
+                self.send(200, {"hits": search((q.get("q") or [""])[0])})
+            elif url.path == "/api/stock":
+                self.send(200, stock((q.get("symbol") or [""])[0]))
+            elif url.path == "/api/status":
+                self.send(200, status())
+            else:
+                self.send(404, {"error": "not found"})
+        except Exception as e:                        # noqa: BLE001 - answer, don't hang the page
+            print("GET", url.path, e, flush=True)
+            self.send(500, {"error": f"{type(e).__name__}: {e}"})
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if not self.headers.get("Content-Type", "").startswith("application/json"):
+            return self.send(400, {"error": "Bad request"})
+        if not self.allowed():
+            return self.send(403, {"error": "Only this computer can open Long Term Picks."})
+        try:
+            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 10000)) or b"{}")
+            assert isinstance(body, dict)
+        except (ValueError, AssertionError):
+            return self.send(400, {"error": "Bad request"})
+        if path == "/api/settings":
+            if CLOUD:
+                return self.send(403, {"error": "On the server the app uses Meridian's Dhan keys."})
+            cid, tok = str(body.get("client_id") or "").strip(), str(body.get("access_token") or "").strip()
+            if not cid or not tok:
+                return self.send(400, {"error": "Enter both the client id and the access token."})
+            save_settings(client_id=cid, access_token=tok)
+            return self.send(200, {"ok": True, "note": "Saved. Restart the app to switch from demo to live data."})
+        self.send(404, {"error": "not found"})
+
+
+def main():
+    try:
+        load_universe()
+    except Exception as e:                            # noqa: BLE001 - retried by the crawler
+        STATE["universe_error"] = str(e)
+        print("Stock list:", e, flush=True)
+    if not DEMO:
+        for fn in (fund_loop, px_loop, universe_loop):
+            threading.Thread(target=fn, daemon=True).start()
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv.daemon_threads = True
+    print(f"Long Term Picks on http://{HOST}:{PORT} ({'demo data' if DEMO else 'live data'})", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -304,6 +304,18 @@ Meridian's Dhan keys when Meridian is on the same droplet. Details: `_options/RE
 curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistry-website/main/_options/deploy/install.sh | sudo bash
 ```
 
+## Long Term Picks (long-term stock picker on the droplet)
+
+`_longterm/` is a separate app for finding Indian stocks worth holding for years. It scores every NSE stock out of 100 on
+fundamentals (quality, growth, financial strength, value) and the long-term trend, lists red flags, offers ready-made
+screens (Coffee Can, Magic Formula, quality at a fair price, debt-free growers and more), and has a search bar for a full
+report on any one stock. It never places orders. Fundamentals come from Screener.in, prices from Dhan (Meridian's keys
+when Meridian is on the same droplet). Details: `_longterm/README.md`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistry-website/main/_longterm/deploy/install.sh | sudo bash
+```
+
 ## Handral Trading Desk (trading app on the droplet)
 
 `_trade/` is a personal trading app on your Dhan account, in its own service, separate from the scanner.

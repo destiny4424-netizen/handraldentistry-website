@@ -1,0 +1,36 @@
+[Unit]
+Description=Long Term Picks (long-term stock picker for Indian stocks)
+After=network-online.target
+Wants=network-online.target
+# Never give up restarting, however often it crashes.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# The scanner's user, so the app can read Meridian's saved Dhan keys (read-only) and share its daily token.
+User=scanner
+Group=scanner
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=LT_CLOUD=1
+Environment=LT_HOST=127.0.0.1
+# 3080: clinic 3030, Handral Books 3020, scanner 3040, trading desks 3050/3051, options lab 3070.
+Environment=LT_PORT=3080
+Environment=LT_DATA_DIR=/var/lib/long-term-picks
+Environment=LT_SHARED_SETTINGS=/var/lib/orderblock-scanner/settings.json
+# LT_PUBLIC_URL is written here by web.sh; the file survives updates.
+EnvironmentFile=-/etc/default/long-term-picks
+ExecStart=/usr/bin/python3 /opt/long-term-picks/repo/_longterm/server.py
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+
+# Hardening: the app can only write to its data folder.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/long-term-picks
+
+[Install]
+WantedBy=multi-user.target
