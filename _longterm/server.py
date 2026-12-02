@@ -45,8 +45,11 @@ from urllib.parse import parse_qs, urlparse
 
 import demo
 import fundamentals
+import planner
 import scoring
 import sectors
+import signals
+import webpush
 import technicals
 
 HERE = Path(__file__).resolve().parent
@@ -669,9 +672,264 @@ def status():
             "fund_gap": round(SCR["gap"], 1), "screener_resume": round(max(0, SCR["crawl_until"] - time.time()) / 60)}
 
 
+# ── Plans, holdings, signals and phone alerts ─────────────────────────────────────────────────
+# Each phone (browser) has a random device id kept in its own storage; the server keeps that device's plan, ★ list,
+# holdings and push subscription in devices.json, so the daily signal check knows whom to tell about which stock.
+DEVICE_RE = re.compile(r"^[A-Za-z0-9\-]{8,64}$")
+DEV_FILE = DATA / "devices.json"
+SIG_FILE = DATA / "signals.json"
+_dev_lock = threading.Lock()
+PUSH = webpush.Push(str(DATA), load_settings, save_settings, os.environ.get("LT_PUBLIC_URL") or "https://localhost")
+
+
+def _load_json(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def _save_json(path, obj):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, separators=(",", ":")))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+DEVICES = _load_json(DEV_FILE, {})
+SIGS = _load_json(SIG_FILE, {"day": None, "history": []})
+
+
+def device(did):
+    if not DEVICE_RE.match(str(did or "")):
+        raise ValueError("bad device")
+    with _dev_lock:
+        return DEVICES.setdefault(did, {"watch": [], "holdings": [], "plan": None, "prefs": None, "endpoint": None,
+                                        "sent": [], "seen": time.time()})
+
+
+def save_devices():
+    with _dev_lock:
+        if len(DEVICES) > 2000:                        # forget the longest-unseen phones
+            for k, _ in sorted(DEVICES.items(), key=lambda kv: kv[1].get("seen", 0))[:len(DEVICES) - 2000]:
+                DEVICES.pop(k, None)
+        _save_json(DEV_FILE, DEVICES)
+
+
+def rows_by_sym():
+    return {r["sym"]: r for r in all_rows()}
+
+
+def make_plan(did, prefs):
+    dev = device(did)
+    rows = all_rows()
+    for r in rows:
+        r.setdefault("name", fundamentals._dedupe(r["d"].get("name") or (UNIVERSE.get(r["sym"]) or {}).get("name") or r["sym"]))
+    plan = planner.build(rows, prefs, sector_of=lambda r: sector_of(r["sym"], r["d"]))
+    plan["made"] = time.time()
+    dev.update(prefs=plan["prefs"], plan=plan, seen=time.time())
+    save_devices()
+    return plan
+
+
+def holding_advice(h, r, candles, horizon):
+    v = signals.holding_view(candles, h["price"], h.get("t"), horizon) or {}
+    advice, tone = "Hold. Review each quarter's results.", "good"
+    recent = [x for x in SIGS.get("history", []) if x["sym"] == h["sym"] and x["side"] == "exit"][-1:]
+    if r and (r["s"]["score"] or 0) < 45:
+        advice, tone = "Consider exiting: the business has weakened (score under 45).", "bad"
+    elif r and any(f["level"] == "serious" for f in r["s"]["flags"]):
+        advice, tone = "Check the red flag: it may be a reason to exit.", "warn"
+    if v.get("stop_hit"):
+        advice, tone = (f"Exit: it closed below your trailing stop (₹{v['stop']:,.0f}, {v['trail_pct']}% under its "
+                        f"highest close since you bought)."), "bad"
+    elif recent and recent[0]["kind"] == "breakdown":
+        advice, tone = "Consider exiting: it closed well below its 200-day average (trend broken).", "bad"
+    elif recent and recent[0]["kind"] == "stretched":
+        advice, tone = "Consider booking part of the profit: it is far above its 200-day average.", "warn"
+    elif recent and recent[0]["kind"] == "death":
+        advice, tone = "Watch closely: the 50-day average crossed below the 200-day. Tighten the stop.", "warn"
+    return dict(v, advice=advice, tone=tone)
+
+
+def me(did):
+    dev = device(did)
+    dev["seen"] = time.time()
+    by = rows_by_sym()
+    horizon = (dev.get("prefs") or {}).get("horizon", "3-5")
+    holds = []
+    for h in dev["holdings"]:
+        r = by.get(h["sym"])
+        px = get_px(h["sym"], fetch=False) or {}
+        holds.append(dict(h, name=(r or {}).get("name") or fundamentals._dedupe(((r or {}).get("d") or {}).get("name") or h["sym"]),
+                          score=r["s"]["score"] if r else None, **holding_advice(h, r, px.get("candles"), horizon)))
+    mine = my_syms(dev)
+    hist = SIGS.get("history", [])
+    return {"prefs": dev.get("prefs"), "plan": dev.get("plan"), "watch": dev["watch"], "holdings": holds,
+            "alerts": [x for x in hist if x["sym"] in mine][-40:][::-1],
+            "market": [x for x in hist if x.get("good") and x["side"] == "buy"][-40:][::-1],
+            "signals_day": SIGS.get("day"),
+            "push": {"available": PUSH.available() and not DEMO, "key": PUSH.public_key() if PUSH.available() else None,
+                     "on": bool(dev.get("endpoint") and any(x["endpoint"] == dev["endpoint"] for x in PUSH.subs))},
+            "horizons": {k: v["label"] for k, v in planner.HORIZONS.items()},
+            "risks": {k: v["label"] for k, v in planner.RISKS.items()}, "sectors": sectors.SECTORS, "demo": DEMO}
+
+
+def my_syms(dev):
+    picks = [x["sym"] for x in ((dev.get("plan") or {}).get("picks") or [])]
+    return set(picks) | set(dev.get("watch") or []) | {h["sym"] for h in dev.get("holdings") or []}
+
+
+def run_signals(notify=True):
+    """Once a day after the prices: find today's signals, keep 60 days of them, and tell each phone about its stocks."""
+    day = STATE.get("px_day") or today_key()
+    if SIGS.get("day") == day:
+        return
+    by = rows_by_sym()
+    wanted = set(by)
+    for dev in list(DEVICES.values()):
+        wanted |= my_syms(dev)
+    today, back = [], 0
+    if DEMO:                                           # demo: fill the last month so the page has something to show
+        SIGS["history"], back = [], 30
+    for sym in sorted(wanted):
+        px = get_px(sym, fetch=False) or {}
+        r = by.get(sym)
+        cs = px.get("candles") or []
+        found = []
+        for k in range(back, -1, -1):
+            part = cs[:len(cs) - k] if k else cs
+            for sg in signals.detect(part):
+                sg["day"] = datetime.fromtimestamp(part[-1]["t"], IST).date().isoformat() if k else day
+                found.append(sg)
+        for sg in found:
+            good = bool(r and (r["s"]["score"] or 0) >= 60 and not any(f["level"] == "serious" for f in r["s"]["flags"]))
+            name = fundamentals._dedupe((r["d"].get("name") if r else None) or (UNIVERSE.get(sym) or {}).get("name") or sym)
+            today.append(dict(sg, sym=sym, name=name, good=good, score=r["s"]["score"] if r else None,
+                              verdict=r["s"]["verdict"] if r else None))
+    today.sort(key=lambda x: (x["day"], x["sym"]))
+    SIGS["history"] = [x for x in SIGS.get("history", []) if x["day"] >= (datetime.now(IST) - timedelta(days=60)).date().isoformat()
+                       and x["day"] != day] + today
+    today = [x for x in today if x["day"] == day]
+    SIGS["day"] = day
+    _save_json(SIG_FILE, SIGS)
+    if notify and not DEMO:
+        notify_devices(today, by)
+
+
+def notify_devices(today, by):
+    for did, dev in list(DEVICES.items()):
+        ep = dev.get("endpoint")
+        if not ep:
+            continue
+        mine, held = my_syms(dev), {h["sym"]: h for h in dev.get("holdings") or []}
+        horizon = (dev.get("prefs") or {}).get("horizon", "3-5")
+        lines = []
+        for x in today:
+            if x["sym"] in mine and (x["side"] == "exit" and (x["sym"] in held or x["kind"] != "stretched") or x["side"] == "buy"):
+                verb = "Buy signal" if x["side"] == "buy" else ("Exit signal" if x["sym"] in held else "Caution")
+                lines.append((f"{x['sym']}-{x['kind']}-{x['day']}", f"{verb} · {x['sym']}: {x['title']}", f"{x['name']} {x['text']}."))
+        for sym, h in held.items():
+            px = get_px(sym, fetch=False) or {}
+            v = signals.holding_view(px.get("candles"), h["price"], h.get("t"), horizon) or {}
+            if v.get("stop_hit_today"):
+                lines.append((f"{sym}-trail-{SIGS['day']}", f"Exit signal · {sym}: trailing stop hit",
+                              f"Closed at ₹{v['last']:,.0f}, more than {v['trail_pct']}% below its highest close since you bought "
+                              f"(₹{v['peak']:,.0f})."))
+            r = by.get(sym)
+            if r and ((r["s"]["score"] or 0) < 45 or any(f["level"] == "serious" for f in r["s"]["flags"])):
+                lines.append((f"{sym}-weak-{r['s']['score']}", f"Check {sym}: the business has weakened",
+                              "Its score fell under 45 or a serious red flag appeared. Open the app to see why."))
+        if (dev.get("prefs") or {}).get("alerts_market"):
+            top = sorted((x for x in today if x["side"] == "buy" and x["good"] and x["sym"] not in mine and (x["score"] or 0) >= 70),
+                         key=lambda x: -(x["score"] or 0))[:3]
+            for x in top:
+                lines.append((f"{x['sym']}-{x['kind']}-{x['day']}", f"Top stock · {x['sym']}: {x['title']}",
+                              f"{x['name']} (score {x['score']}) {x['text']}."))
+        sent = set(dev.get("sent") or [])
+        new = [x for x in lines if x[0] not in sent]
+        if not new:
+            continue
+        if len(new) == 1:
+            PUSH.send(new[0][1], new[0][2], tag=new[0][0], url="/#interact", only=[ep])
+        else:
+            PUSH.send(f"{len(new)} alerts for your stocks", "\n".join(t for _, t, _ in new[:5]) +
+                      ("\n…" if len(new) > 5 else ""), tag=f"daily-{SIGS['day']}", url="/#interact", only=[ep])
+        dev["sent"] = (list(sent) + [k for k, _, _ in new])[-300:]
+    save_devices()
+
+
+def signals_loop():
+    """Runs the day's signal check once the day's prices are in (live), or at once on the stored prices."""
+    while True:
+        try:
+            if (DEMO or STATE.get("px_day") == today_key()) and SIGS.get("day") != (STATE.get("px_day") or today_key()):
+                run_signals()
+        except Exception as e:                        # noqa: BLE001
+            print("Signals:", e, flush=True)
+        time.sleep(300 if not DEMO else 3600)
+
+
+def post_me(path, body):
+    """The POST endpoints of the Interact tab. -> (code, answer)."""
+    did = str(body.get("device") or "")
+    try:
+        dev = device(did)
+    except ValueError:
+        return 400, {"error": "This browser has no device id; reload the page."}
+    if path == "/api/plan":
+        return 200, make_plan(did, body)
+    if path == "/api/me/watch":
+        dev["watch"] = [w for w in (body.get("watch") or []) if isinstance(w, str) and SYMBOL_RE.match(w)][:200]
+    elif path == "/api/me/prefs":
+        p = dict(dev.get("prefs") or planner.clean({}))
+        p["alerts_market"] = bool(body.get("alerts_market"))
+        dev["prefs"] = p
+    elif path == "/api/me/holding":
+        sym = str(body.get("sym") or "").upper()
+        if not SYMBOL_RE.match(sym):
+            return 400, {"error": "Unknown symbol."}
+        dev["holdings"] = [h for h in dev["holdings"] if h["sym"] != sym]
+        if not body.get("remove"):
+            try:
+                price, qty = float(body.get("price")), int(float(body.get("qty") or 0))
+                assert price > 0 and 0 <= qty < 10 ** 9
+            except (TypeError, ValueError, AssertionError):
+                return 400, {"error": "Enter the price you paid."}
+            dev["holdings"].append({"sym": sym, "price": round(price, 2), "qty": qty, "t": int(time.time()) - 86400,
+                                    "date": datetime.now(IST).strftime("%d %b %Y")})
+            dev["holdings"] = dev["holdings"][-60:]
+    elif path == "/api/push/subscribe":
+        if DEMO:
+            return 400, {"error": "Alerts work with live data only (this is the demo)."}
+        err = PUSH.subscribe(body.get("subscription"), body.get("name") or "")
+        if err:
+            return 400, {"error": err}
+        dev["endpoint"] = body["subscription"]["endpoint"]
+        save_devices()
+        PUSH.send("Long Term Picks alerts are on", "You'll get a notification when a stock in your plan, watchlist or "
+                  "holdings gives a buy or exit signal (checked each evening after the close).", tag="welcome",
+                  only=[dev["endpoint"]])
+    elif path == "/api/push/unsubscribe":
+        if dev.get("endpoint"):
+            PUSH.unsubscribe(dev["endpoint"])
+        dev["endpoint"] = None
+    elif path == "/api/push/test":
+        if not dev.get("endpoint"):
+            return 400, {"error": "Alerts aren't on for this phone yet."}
+        PUSH.send("VBL · Bounced off support (test)", "This is how an alert looks. Real ones come after the close.",
+                  tag="test", only=[dev["endpoint"]])
+    else:
+        return 404, {"error": "not found"}
+    dev["seen"] = time.time()
+    save_devices()
+    return 200, {"ok": True}
+
+
 # ── Web server ────────────────────────────────────────────────────────────────────────────────
 STATIC = {"/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
-          "/icon.svg": ("icon.svg", "image/svg+xml"), "/icon.png": ("icon.png", "image/png")}
+          "/icon.svg": ("icon.svg", "image/svg+xml"), "/icon.png": ("icon.png", "image/png"),
+          "/sw.js": ("sw.js", "text/javascript")}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -720,6 +978,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, {"hits": search((q.get("q") or [""])[0])})
             elif url.path == "/api/stock":
                 self.send(200, stock((q.get("symbol") or [""])[0]))
+            elif url.path == "/api/me":
+                try:
+                    self.send(200, me((q.get("device") or [""])[0]))
+                except ValueError:
+                    self.send(400, {"error": "This browser has no device id; reload the page."})
             elif url.path == "/api/status":
                 self.send(200, status())
             else:
@@ -739,6 +1002,9 @@ class Handler(BaseHTTPRequestHandler):
             assert isinstance(body, dict)
         except (ValueError, AssertionError):
             return self.send(400, {"error": "Bad request"})
+        if path.startswith(("/api/plan", "/api/me/", "/api/push/")):
+            code, ans = post_me(path, body)
+            return self.send(code, ans)
         if path == "/api/settings":
             if CLOUD:
                 return self.send(403, {"error": "On the server the app uses Meridian's Dhan keys."})
@@ -759,6 +1025,9 @@ def main():
     if not DEMO:
         for fn in (fund_loop, px_loop, universe_loop):
             threading.Thread(target=fn, daemon=True).start()
+    if PUSH.available():
+        PUSH.public_key()                              # make the server's push key now
+    threading.Thread(target=signals_loop, daemon=True).start()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     print(f"Long Term Picks on http://{HOST}:{PORT} ({'demo data' if DEMO else 'live data'})", flush=True)

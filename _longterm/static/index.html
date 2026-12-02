@@ -126,9 +126,28 @@
   @keyframes s { to { transform: rotate(360deg); } }
   .progress { height: 8px; background: var(--line); border-radius: 9px; overflow: hidden; margin: 8px 0; }
   .progress i { display: block; height: 100%; background: var(--gold); }
+  .form2 { display: grid; gap: 10px; max-width: 720px; }
+  .fl { font-weight: 600; font-size: 14px; display: grid; gap: 6px; }
+  .fl input, .mini input { background: var(--card); color: var(--text); border: 1px solid var(--line2); border-radius: 9px;
+                           padding: 9px 10px; font: inherit; font-size: 16px; max-width: 260px; }
+  .pick { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 10px 0; background: var(--card); }
+  .pick .top { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+  .pick .nums { display: flex; gap: 16px; flex-wrap: wrap; margin: 8px 0; font-size: 14px; }
+  .pick .nums b { display: block; font-size: 16px; }
+  .pick .nums span { color: var(--muted); font-size: 12px; }
+  .pick ul { margin: 6px 0; padding-left: 18px; font-size: 13px; color: #d8d3c7; }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .mini { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; margin-top: 8px; }
+  .mini label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .mini input { width: 130px; font-size: 15px; padding: 7px 9px; }
+  .sig { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; cursor: pointer; }
+  .sig:last-child { border-bottom: 0; }
+  .sig small { color: var(--muted); display: block; }
   .form { display: grid; gap: 8px; max-width: 420px; }
   @media (max-width: 640px) {
     header { position: static; }
+    nav { gap: 2px; flex-wrap: nowrap; }
+    nav button { padding: 7px 8px; font-size: 13.5px; }
     main { padding: 12px; }
     .brand small { display: none; }
     .hero h2 { font-size: 20px; }
@@ -154,6 +173,7 @@
     </div>
     <nav id="nav">
       <button data-v="screens" class="on">Screens</button>
+      <button data-v="interact">Interact</button>
       <button data-v="stock">Stock</button>
       <button data-v="guide">How we pick</button>
       <button data-v="status">Data</button>
@@ -191,6 +211,39 @@
   </section>
 
   <!-- Stock -->
+  <section id="v-interact" hidden>
+    <div class="card">
+      <h2>Tell me what you're looking for</h2>
+      <p class="small muted" style="margin-top:-4px">The app picks stocks to fit, says how much to put in each, when to buy
+        and when to exit, and alerts this phone when one of them gives a buy or exit signal.</p>
+      <div class="form2">
+        <label class="fl">Money to invest (₹)
+          <input id="pCap" type="text" inputmode="numeric" placeholder="e.g. 2,00,000" autocomplete="off"></label>
+        <div class="chips" id="pCapQuick">
+          <button class="chip" data-v="50000">₹50k</button><button class="chip" data-v="100000">₹1 lakh</button>
+          <button class="chip" data-v="500000">₹5 lakh</button><button class="chip" data-v="1000000">₹10 lakh</button>
+          <button class="chip" data-v="2500000">₹25 lakh</button></div>
+        <div class="fl">How long will you stay invested?</div>
+        <div class="seg" id="pHz"></div>
+        <div class="fl">How much ups and downs can you take?</div>
+        <div class="seg" id="pRisk"></div>
+        <div class="small muted" id="pRiskNote"></div>
+        <div class="fl">Sectors <span class="small muted">(leave empty for any; tap to choose)</span></div>
+        <div class="chips" id="pSec"></div>
+        <div><button class="btn" id="pGo">Suggest my stocks</button></div>
+      </div>
+    </div>
+    <div id="planOut"></div>
+    <div class="card" id="alertCard"></div>
+    <div class="card" id="holdCard"></div>
+    <div class="grid">
+      <div class="card"><h3>Signals on my stocks</h3><div id="mySigs"></div></div>
+      <div class="card"><h3>Buy signals in good stocks (all market)</h3>
+        <p class="small muted" style="margin-top:-6px">Score 60+ and no serious red flag. Checked each evening after the close.</p>
+        <div id="mktSigs"></div></div>
+    </div>
+  </section>
+
   <section id="v-stock" hidden>
     <div id="stockBody"><div class="empty">Search a stock above to see its full long-term analysis,<br>or click any row in Screens.</div></div>
   </section>
@@ -335,6 +388,7 @@ function show(v) {
   document.querySelectorAll("main > section").forEach(s => s.hidden = s.id !== "v-" + v);
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
   if (v === "status") loadStatus();
+  if (v === "interact" && typeof loadMe === "function" && ME) loadMe();
   window.scrollTo(0, 0);
 }
 $("#nav").onclick = e => { const b = e.target.closest("button"); if (b) { show(b.dataset.v); if (b.dataset.v === "stock") history.replaceState(null, "", location.pathname + (curSym ? "#" + curSym : "")); } };
@@ -421,7 +475,8 @@ $("#tbl tbody").onclick = e => {
 $("#fSector").onchange = () => { store.set("lt.sector", $("#fSector").value); renderTable(); };
 $("#fCap").onclick = e => { const b = e.target.closest("button"); if (!b) return; capSel = b.dataset.c; store.set("lt.cap", capSel); renderTable(); };
 $("#fText").oninput = () => renderTable();
-function toggleStar(sym) { stars.has(sym) ? stars.delete(sym) : stars.add(sym); store.set("lt.stars", [...stars]); }
+function toggleStar(sym) { stars.has(sym) ? stars.delete(sym) : stars.add(sym); store.set("lt.stars", [...stars]); syncStars(); }
+function syncStars() { if (typeof post === "function") post("/api/me/watch", {watch: [...stars]}); }
 
 // ── Search ──────────────────────────────────────────────────────────────
 let hits = [], hi = -1, searchTimer;
@@ -573,6 +628,7 @@ function renderStock(j) {
           <span class="small muted"> checked ${Math.round(s.checked * 100)}% of the scorecard · fundamentals ${s.fundamental_pct ?? "–"}% · trend ${s.trend_pct ?? "–"}%</span></div>
       </div></div>
       <div class="note" style="margin-top:12px"><b>How to buy:</b> ${esc(j.entry)}</div>
+      ${j.partial ? "" : `<div class="hold"><div class="acts"><button class="btn ghost" data-buy="${esc(j.sym)}" data-px="${m.price ?? ""}" data-q="1">I bought this (track it, get exit alerts)</button></div><div class="mini" hidden></div></div>`}
       ${s.flags.length ? `<div style="margin-top:8px">${s.flags.map(f => `<div class="flag ${f.level}">⚑ ${esc(f.text)}</div>`).join("")}</div>` : j.partial ? "" : `<div class="small pos" style="margin-top:8px">No red flags found.</div>`}
       ${j.notes.map(n => `<div class="small muted" style="margin-top:6px">${esc(n)}</div>`).join("")}
     </div>
@@ -635,9 +691,156 @@ $("#saveKeys").onclick = async () => {
   $("#keysMsg").textContent = j.error || j.note; $("#keysMsg").className = "small " + (j.error ? "neg" : "pos");
 };
 
+// ── Interact: requirements → plan, holdings, alerts ─────────────────────
+const DEVICE = (() => { let d = store.get("lt.device", null); if (!d) { d = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)); store.set("lt.device", d); } return d; })();
+const post = (url, body) => api(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(Object.assign({device: DEVICE}, body))});
+const RISK_NOTE = {low: "Mostly large companies (70% large, 30% mid): smaller falls, steadier growth.",
+  medium: "A mix: 50% large, 30% mid, 20% small caps.", high: "More mid and small caps (30 / 35 / 35): bigger swings, more growth potential."};
+const inr = v => "₹" + Math.round(v).toLocaleString("en-IN");
+let ME = null, pref = store.get("lt.prefs", {capital: "", horizon: "3-5", risk: "medium", sectors: []});
+
+async function loadMe() {
+  ME = await api("/api/me?device=" + encodeURIComponent(DEVICE));
+  if (ME.error) return;
+  if (ME.prefs && !store.get("lt.prefs", null)) pref = Object.assign(pref, ME.prefs);
+  drawForm();
+  if (ME.plan) drawPlan(ME.plan);
+  drawAlerts(); drawHoldings(); drawSigs();
+}
+function drawForm() {
+  if (!ME) return;
+  $("#pCap").value = pref.capital ? Number(pref.capital).toLocaleString("en-IN") : "";
+  $("#pHz").innerHTML = Object.entries(ME.horizons).map(([k, l]) => `<button data-k="${k}" class="${pref.horizon === k ? "on" : ""}">${esc(l)}</button>`).join("");
+  $("#pRisk").innerHTML = Object.entries(ME.risks).map(([k, l]) => `<button data-k="${k}" class="${pref.risk === k ? "on" : ""}">${esc(l)} risk</button>`).join("");
+  $("#pRiskNote").textContent = RISK_NOTE[pref.risk] || "";
+  $("#pSec").innerHTML = ME.sectors.filter(x => x !== "Other").map(x => `<button class="chip ${pref.sectors.includes(x) ? "on" : ""}" data-s="${esc(x)}">${esc(x)}</button>`).join("");
+}
+$("#pCap").oninput = () => { const v = $("#pCap").value.replace(/[^0-9]/g, ""); pref.capital = v ? +v : ""; };
+$("#pCap").onblur = () => drawForm();
+$("#pCapQuick").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { pref.capital = +b.dataset.v; drawForm(); } };
+$("#pHz").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { pref.horizon = b.dataset.k; drawForm(); } };
+$("#pRisk").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { pref.risk = b.dataset.k; drawForm(); } };
+$("#pSec").onclick = e => { const b = e.target.closest("[data-s]"); if (!b) return; const x = b.dataset.s;
+  pref.sectors = pref.sectors.includes(x) ? pref.sectors.filter(y => y !== x) : [...pref.sectors, x]; drawForm(); };
+$("#pGo").onclick = async () => {
+  if (!pref.capital || pref.capital < 5000) { $("#planOut").innerHTML = `<div class="card neg">Enter the money to invest (at least ₹5,000).</div>`; return; }
+  store.set("lt.prefs", pref);
+  $("#planOut").innerHTML = `<div class="card"><span class="spin"></span>Finding stocks that fit…</div>`;
+  const plan = await post("/api/plan", pref);
+  if (plan.error) { $("#planOut").innerHTML = `<div class="card neg">${esc(plan.error)}</div>`; return; }
+  ME.plan = plan; drawPlan(plan); drawSigs();
+  $("#planOut").scrollIntoView({behavior: "smooth"});
+};
+function drawPlan(p) {
+  if (!p.picks.length) {
+    $("#planOut").innerHTML = `<div class="card"><h3>No stocks fit yet</h3><p class="small">${p.pool ? "Try more sectors or a larger amount." : "The app is still reading company results; try again in a while, or choose fewer limits."}</p></div>`;
+    return;
+  }
+  const mix = arr => arr.map(([k, v]) => `<span class="pill t-muted">${esc(CAPS[k] ? CAPS[k] + " cap" : k)} ${Math.round(v / Math.max(p.invested, 1) * 100)}%</span>`).join(" ");
+  const held = new Set((ME.holdings || []).map(h => h.sym));
+  $("#planOut").innerHTML = `<div class="card">
+    <h2>Your plan: ${p.picks.length} stocks</h2>
+    <p class="small">${inr(p.prefs.capital)} · ${esc(p.horizon_label)} · ${esc(p.risk_label)} risk. <b>${inr(p.invested)}</b> in stocks,
+      ${inr(p.cash)} left as cash (whole shares only). Buy each in <b>${p.parts} monthly parts</b>; exit on a <b>${p.trail}% trailing stop</b>
+      or if the business weakens. Chosen from ${p.pool} stocks that passed the checks.</p>
+    <div class="small" style="display:flex;gap:6px;flex-wrap:wrap">${mix(p.cap_mix)}</div>
+    <div class="small" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${mix(p.sector_mix)}</div>
+    ${p.picks.map(x => `<div class="pick" data-sym="${esc(x.sym)}">
+      <div class="top"><div><b style="font-size:17px">${esc(x.sym)}</b> <span class="small muted">${esc(x.name)}</span></div>
+        <div><span class="pill t-muted">${esc(CAPS[x.cap] || "")} cap</span> <span class="pill t-muted">${esc(x.sector)}</span>
+        <span class="pill t-${x.tone}">Score ${x.score}</span></div></div>
+      <div class="nums"><div><span>Put in</span><b>${inr(x.amount)}</b></div><div><span>Shares</span><b>${x.shares}</b></div>
+        <div><span>Price</span><b>₹${fmt(x.price, 2)}</b></div><div><span>First part</span><b>${x.buy_now ? x.part_shares + " now" : "wait"}</b></div></div>
+      <div class="flag ${x.buy_now ? "" : "warn"}" style="${x.buy_now ? "background:#16241f;color:#bfe7d5" : ""}">${x.buy_now ? "✓ " : "⏳ "}${esc(x.action)}</div>
+      <ul>${x.why.map(w => `<li>${esc(w)}</li>`).join("")}</ul>
+      <div class="small muted"><b>When to exit:</b> ${esc(x.exit)}</div>
+      <div class="acts"><button class="btn ghost" data-open="${esc(x.sym)}">Full report</button>
+        <button class="btn ghost" data-buy="${esc(x.sym)}" data-px="${x.price}" data-q="${x.part_shares || 1}">${held.has(x.sym) ? "Bought ✓ (edit)" : "I bought this"}</button></div>
+      <div class="mini" hidden></div></div>`).join("")}
+  </div>`;
+}
+function buyForm(box, sym, px, q) {
+  box.hidden = false;
+  box.innerHTML = `<label>Price paid (₹)<input type="text" inputmode="decimal" value="${px}"></label><label>Shares<input type="text" inputmode="numeric" value="${q}"></label>
+    <button class="btn">Save</button><span class="small"></span>`;
+  box.querySelector("button").onclick = async () => {
+    const [p, n] = [...box.querySelectorAll("input")].map(i => i.value.replace(/,/g, ""));
+    const j = await post("/api/me/holding", {sym, price: p, qty: n});
+    if (j.error) { box.querySelector("span").textContent = j.error; box.querySelector("span").className = "small neg"; return; }
+    box.innerHTML = `<span class="small pos">Saved. You'll get exit alerts for ${esc(sym)} on this phone.</span>`;
+    await loadMe();
+  };
+}
+document.addEventListener("click", e => {
+  const o = e.target.closest("[data-open]"); if (o) { openStock(o.dataset.open); return; }
+  const b = e.target.closest("[data-buy]");
+  if (b) { const box = b.closest(".pick, .hold").querySelector(".mini"); buyForm(box, b.dataset.buy, b.dataset.px, b.dataset.q); return; }
+  const r = e.target.closest("[data-unhold]");
+  if (r && confirm(`Remove ${r.dataset.unhold} from your holdings?`)) post("/api/me/holding", {sym: r.dataset.unhold, remove: true}).then(loadMe);
+  const sg = e.target.closest(".sig[data-sym]"); if (sg) openStock(sg.dataset.sym);
+});
+function drawHoldings() {
+  const hs = ME.holdings || [];
+  $("#holdCard").innerHTML = `<h3>My holdings</h3>${hs.length ? hs.map(h => `<div class="pick hold">
+    <div class="top"><div><b>${esc(h.sym)}</b> <span class="small muted">${esc(h.name)}</span></div>
+      <span class="pill t-${h.tone}">${h.tone === "good" ? "Hold" : h.tone === "bad" ? "Exit?" : "Watch"}</span></div>
+    <div class="nums"><div><span>Bought</span><b>₹${fmt(h.price, 2)}${h.qty ? " × " + h.qty : ""}</b></div><div><span>Now</span><b>₹${fmt(h.last, 2)}</b></div>
+      <div><span>Gain</span><b>${sign(h.gain_pct)}</b></div><div><span>Trailing stop</span><b>₹${fmt(h.stop, 0)}</b></div></div>
+    <div class="small">${esc(h.advice)}</div>
+    <div class="acts"><button class="btn ghost" data-open="${esc(h.sym)}">Report</button><button class="btn ghost" data-buy="${esc(h.sym)}" data-px="${h.price}" data-q="${h.qty}">Edit</button>
+      <button class="btn ghost" data-unhold="${esc(h.sym)}">Sold / remove</button></div><div class="mini" hidden></div></div>`).join("")
+    : `<p class="small muted">Tap “I bought this” on a suggestion (or on any stock's report) to track it here. You'll get exit alerts for it: trailing stop, trend broken, or the business weakening.</p>`}`;
+}
+const sigLine = x => `<div class="sig" data-sym="${esc(x.sym)}"><b class="${x.side === "buy" ? "pos" : "neg"}">${x.side === "buy" ? "▲" : "▼"} ${esc(x.sym)} · ${esc(x.title)}</b>
+  <small>${esc(x.day)} · ${esc(x.name)} ${esc(x.text)}.${x.score != null ? " Score " + x.score + "." : ""}</small></div>`;
+function drawSigs() {
+  $("#mySigs").innerHTML = (ME.alerts || []).slice(0, 15).map(sigLine).join("") || `<p class="small muted">None yet. Signals for your plan, ★ watchlist and holdings show here (last 60 days).</p>`;
+  $("#mktSigs").innerHTML = (ME.market || []).slice(0, 15).map(sigLine).join("") || `<p class="small muted">None in the last days.</p>`;
+}
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+const keyBytes = k => { const p = "=".repeat((4 - k.length % 4) % 4), b = atob((k + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...b].map(c => c.charCodeAt(0))); };
+async function swReg() { if (!("serviceWorker" in navigator)) return null; try { return await navigator.serviceWorker.register("/sw.js"); } catch { return null; } }
+function drawAlerts(msg) {
+  const p = ME.push, mkt = !!(ME.prefs || {}).alerts_market;
+  $("#alertCard").innerHTML = `<h3>Alerts on this phone</h3>
+    <p class="small">You get a notification when a stock in your <b>plan</b>, <b>★ watchlist</b> or <b>holdings</b>:</p>
+    <ul class="plain small"><li><span class="pos">▲</span> starts an uptrend (closes above a 200-day average that's turning up), makes a golden cross,
+      breaks out to a 52-week high on big volume, or <b>bounces off support</b> (its 50- or 200-day average);</li>
+      <li><span class="neg">▼</span> breaks its uptrend, makes a death cross, hits your trailing stop, gets stretched (book part profit),
+      or its business weakens.</li></ul>
+    <p class="small muted">Checked once a day after the market closes, on daily closes. These are trend rules, not predictions.</p>
+    ${msg ? `<p id="alertMsg" class="small ${msg.startsWith("✓") ? "pos" : "neg"}">${esc(msg)}</p>` : ""}
+    <div class="acts">${p.on ? `<span class="pill t-good">Alerts are on</span><button class="btn ghost" id="pushTest">Send a test</button><button class="btn ghost" id="pushOff">Turn off</button>`
+      : `<button class="btn" id="pushOn">Turn on alerts</button>`}</div>
+    <label class="small" style="display:flex;gap:8px;margin-top:10px"><input type="checkbox" id="mktAlerts" ${mkt ? "checked" : ""}> Also alert me to the day's best buy signals across the market (up to 3 a day, score 70+)</label>
+    ${!p.on && isIOS() && !isStandalone() ? `<p class="small muted">On iPhone: first add the app to your Home Screen (Share → Add to Home Screen), open it from there, then turn alerts on.</p>` : ""}`;
+  if ($("#pushOn")) $("#pushOn").onclick = () => enablePush().then(() => loadMe()).catch(e => drawAlerts(e.message));
+  if ($("#pushOff")) $("#pushOff").onclick = async () => { await post("/api/push/unsubscribe", {}); try { const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch {} loadMe(); };
+  if ($("#pushTest")) $("#pushTest").onclick = async () => { const j = await post("/api/push/test", {}); drawAlerts(j.error || "✓ Test sent."); };
+  $("#mktAlerts").onchange = () => post("/api/me/prefs", {alerts_market: $("#mktAlerts").checked}).then(loadMe);
+}
+async function enablePush() {
+  if (ME.demo) throw new Error("Alerts work with live data only (this is the demo).");
+  if (isIOS() && !isStandalone()) throw new Error("Add Long Term Picks to your Home Screen first (Share → Add to Home Screen), then turn alerts on from that icon.");
+  if (!("Notification" in window) || !("PushManager" in window)) throw new Error("This browser can't receive notifications.");
+  if (!ME.push.available || !ME.push.key) throw new Error("Notifications aren't available on the server yet (it may still be installing a part; try again in 10 minutes).");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("Notifications are blocked. Allow them in Settings → Notifications → Long Term.");
+  const reg = await swReg(); if (!reg) throw new Error("Couldn't start the notification service.");
+  await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(ME.push.key)});
+  const j = await post("/api/push/subscribe", {subscription: sub.toJSON(), name: isIOS() ? "iPhone" : (navigator.platform || "phone")});
+  if (j.error) throw new Error(j.error);
+}
+swReg();
+
 loadScreens();
-if (location.hash.length > 1) openStock(decodeURIComponent(location.hash.slice(1)));
-window.addEventListener("hashchange", () => { const h = decodeURIComponent(location.hash.slice(1)); if (h && (h !== curSym || $("#v-stock").hidden)) openStock(h); });
+loadMe().then(syncStars);
+const onHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (h === "interact") { show("interact"); loadMe(); } else if (h && (h !== curSym || $("#v-stock").hidden)) openStock(h); };
+if (location.hash.length > 1) onHash();
+window.addEventListener("hashchange", onHash);
 </script>
 </body>
 </html>
