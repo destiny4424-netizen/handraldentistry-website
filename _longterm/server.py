@@ -456,16 +456,45 @@ def compact(r):
             "score": s["score"], "verdict": s["verdict"], "tone": s["tone"],
             "groups": {g["id"]: g["score"] for g in s["groups"]},
             "flags": len(s["flags"]), "serious": sum(1 for f in s["flags"] if f["level"] == "serious"),
-            "coffee": m.get("coffee_can")}
+            "coffee": m.get("coffee_can"), "cap": r.get("cap") or cap_class(m.get("market_cap"))}
 
 
 _screen_cache = {"at": 0, "rows": None}
+
+
+# Size classes, as SEBI / AMFI rank them by market cap: large 1-100, mid 101-250, small 251-500 (the NIFTY
+# Smallcap 250 range), micro beyond. Ranks are used once most stocks have been read; before that (and in demo)
+# the approximate market caps at those ranks stand in.
+CAP_RANKS = (("large", 100), ("mid", 250), ("small", 500))
+CAP_CR = (("large", 100000), ("mid", 33000), ("small", 10000))
+CAP_NAMES = {"large": "Large cap", "mid": "Mid cap", "small": "Small cap", "micro": "Micro cap"}
+_cap_cache = {}
+
+
+def cap_class(mcap, rank=None):
+    if mcap is None:
+        return None
+    if rank is not None:
+        return next((c for c, n in CAP_RANKS if rank <= n), "micro")
+    return next((c for c, cr in CAP_CR if mcap >= cr), "micro")
+
+
+def assign_caps(rows):
+    """Puts a size class on every row: by rank when at least 80% of the list has been read, else by market cap."""
+    ranked = not DEMO and len(rows) >= 0.8 * max(len(UNIVERSE), 1)
+    order = sorted((r for r in rows if r["m"].get("market_cap") is not None), key=lambda r: -r["m"]["market_cap"])
+    _cap_cache.clear()
+    for i, r in enumerate(order, 1):
+        r["cap"] = cap_class(r["m"]["market_cap"], i if ranked else None)
+        _cap_cache[r["sym"]] = r["cap"]
+    _cap_cache["_by"] = "rank" if ranked else "market cap"
 
 
 def all_rows():
     if _screen_cache["rows"] is not None and time.time() - _screen_cache["at"] < 30:
         return _screen_cache["rows"]
     rows = [r for r in (row(s) for s in list(UNIVERSE)) if r]
+    assign_caps(rows)
     _screen_cache.update(at=time.time(), rows=rows)
     return rows
 
@@ -521,6 +550,7 @@ def stock(sym):
             "metrics": keep, "fscore_tests": m.get("fscore_tests"), "tech": t, "score": s,
             "entry": scoring.entry_note(m, t, s["verdict"]), "history": fundamentals.history(d),
             "chart": technicals.chart((px or {}).get("candles")), "pros": d.get("pros") or [], "cons": d.get("cons") or [],
+            "cap": None if d.get("partial") else (_cap_cache.get(sym) or cap_class(m.get("market_cap"))),
             "partial": bool(d.get("partial")), "fund_at": fund.get("at"), "px_day": (px or {}).get("day"), "notes": notes, "demo": DEMO,
             "screener": None if DEMO else SCREENER.format(urllib.parse.quote(sym, safe=""), "")}
 
@@ -673,7 +703,7 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/screen":
                 sid = (q.get("id") or ["all"])[0]
                 rows = screen(sid if any(s["id"] == sid for s in scoring.SCREENS) else "all")
-                self.send(200, {"rows": rows, "status": status()})
+                self.send(200, {"rows": rows, "status": status(), "caps_by": _cap_cache.get("_by", "market cap")})
             elif url.path == "/api/search":
                 self.send(200, {"hits": search((q.get("q") or [""])[0])})
             elif url.path == "/api/stock":

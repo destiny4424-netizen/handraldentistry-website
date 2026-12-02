@@ -26,8 +26,31 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
     assert(true, "screens switch");
     // sorting
     await p.click('#tbl th[data-k="roce"]');
-    const roces = await p.$$eval("#tbl tbody tr[data-sym] td:nth-child(7)", t => t.map(x => parseFloat(x.textContent.replace(/,/g, ""))).filter(v => !isNaN(v)));
+    const roces = await p.$$eval("#tbl tbody tr[data-sym] td:nth-child(8)", t => t.map(x => parseFloat(x.textContent.replace(/,/g, ""))).filter(v => !isNaN(v)));
     assert(roces.every((v, i) => !i || roces[i - 1] >= v), "sorted by ROCE");
+    // size and sector filters
+    await p.click('#screens .chip[data-id="all"]');
+    await p.waitForFunction(() => !document.querySelector("#tbl .spin"));
+    const total = await p.locator("#tbl tbody tr[data-sym]").count();
+    let parts = 0;
+    for (const c of ["large", "mid", "small", "micro"]) {
+      await p.click(`#fCap button[data-c="${c}"]`);
+      const sizes = await p.$$eval("#tbl tbody tr[data-sym] td:nth-child(7)", t => t.map(x => x.textContent.trim()));
+      assert(sizes.every(x => x.toLowerCase() === c), `${c} cap filter shows only ${c} caps (${sizes.length})`);
+      parts += sizes.length;
+    }
+    assert(parts === total, `sizes add up to all stocks (${parts} = ${total})`);
+    await p.click('#fCap button[data-c=""]');
+    const sector = await p.$eval("#fSector option:nth-child(2)", o => o.value);
+    await p.selectOption("#fSector", sector);
+    const secs = await p.$$eval("#tbl tbody tr[data-sym]", t => t.length);
+    assert(secs > 0 && secs < total, `sector filter (${sector}): ${secs} stocks`);
+    await p.reload();
+    await p.waitForSelector("#tbl tbody tr[data-sym]");
+    assert(await p.$eval("#fSector", e => e.value) === sector, "sector choice remembered");
+    await p.selectOption("#fSector", "");
+    await p.click('#screens .chip[data-id="top"]');
+    await p.waitForFunction(() => !document.querySelector("#tbl .spin"));
     // watchlist star
     await p.click("#tbl tbody tr[data-sym] .star");
     await p.check("#fStar");

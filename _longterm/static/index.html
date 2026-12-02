@@ -58,6 +58,11 @@
   .chip { background: var(--card); border: 1px solid var(--line2); color: var(--text); padding: 6px 11px; border-radius: 99px;
           cursor: pointer; font: inherit; font-size: 13px; }
   .chip.on { background: var(--gold); color: #17130b; border-color: var(--gold); font-weight: 650; }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; flex-basis: 100%; }
+  .seg button { background: var(--card); color: var(--text); border: 1px solid var(--line2); border-radius: 99px;
+                padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button.on { background: var(--gold); border-color: var(--gold); color: #17130b; font-weight: 650; }
+  .capnote { flex-basis: 100%; margin-top: -4px; }
   .filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 10px 0 12px; font-size: 14px; }
   select, .filters input[type=text], .form input { background: var(--card); color: var(--text); border: 1px solid var(--line2);
           border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 14px; }
@@ -163,20 +168,21 @@
     <div class="chips" id="screens"></div>
     <div class="muted small" id="screenDesc"></div>
     <div class="filters">
-      <label>Size <select id="fCap">
-        <option value="0">All</option><option value="500">≥ ₹500 Cr</option><option value="1000" selected>≥ ₹1,000 Cr</option>
-        <option value="5000">≥ ₹5,000 Cr (mid+)</option><option value="20000">≥ ₹20,000 Cr (large)</option></select></label>
-      <label>Sector <select id="fSector"><option value="">All</option></select></label>
+<div class="seg" id="fCap" role="group" aria-label="Company size">
+        <button data-c="">All sizes</button><button data-c="large">Large cap</button><button data-c="mid">Mid cap</button>
+        <button data-c="small">Small cap</button><button data-c="micro">Micro cap</button></div>
+      <label>Sector <select id="fSector"><option value="">All sectors</option></select></label>
       <label><input type="checkbox" id="fClean" checked> Hide serious red flags</label>
       <label><input type="checkbox" id="fStar"> ★ My watchlist only</label>
       <input type="text" id="fText" placeholder="Filter this list…">
       <span class="muted small" id="count"></span>
+      <span class="muted small capnote" id="capNote"></span>
     </div>
     <div class="tablewrap"><table id="tbl">
       <thead><tr>
         <th class="l" data-k="star"></th><th class="l" data-k="sym">Stock</th><th data-k="score">Score</th>
         <th class="l" data-k="verdict">Verdict</th><th class="l" data-k="sector">Sector</th>
-        <th data-k="mcap">Mkt cap ₹Cr</th><th data-k="roce" title="ROCE (ROE for banks and NBFCs)">ROCE %</th>
+        <th data-k="mcap">Mkt cap ₹Cr</th><th class="l" data-k="cap">Size</th><th data-k="roce" title="ROCE (ROE for banks and NBFCs)">ROCE %</th>
         <th data-k="sales5">Sales 5y</th><th data-k="profit5">Profit 5y</th><th data-k="de">Debt/Eq</th>
         <th data-k="pe">P/E</th><th data-k="peg">PEG</th><th data-k="promoter">Promoter</th>
         <th data-k="from_high">From high</th><th data-k="trend_up">Trend</th>
@@ -318,6 +324,8 @@ const store = {get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d
 const api = async (url, opt) => { const r = await fetch(url, opt); const j = await r.json(); if (!r.ok && !j.error) j.error = r.statusText; return j; };
 const scoreColor = s => s == null ? "var(--muted)" : s >= 70 ? "var(--good)" : s >= 55 ? "var(--blue)" : s >= 45 ? "var(--warn)" : "var(--bad)";
 
+const CAPS = {large: "Large", mid: "Mid", small: "Small", micro: "Micro"};
+let capSel = store.get("lt.cap", ""), CAPS_BY = "market cap";
 let SCREENS = [], ROWS = [], screenId = store.get("lt.screen", "top"), sortKey = "score", sortDir = -1;
 let stars = new Set(store.get("lt.stars", []));
 
@@ -346,25 +354,32 @@ async function loadScreen() {
   document.querySelectorAll("#screens .chip").forEach(b => b.classList.toggle("on", b.dataset.id === screenId));
   const sc = SCREENS.find(s => s.id === screenId);
   $("#screenDesc").textContent = sc ? sc.desc : "";
-  $("#tbl tbody").innerHTML = `<tr><td colspan="15" class="l"><span class="spin"></span>Loading…</td></tr>`;
+  $("#tbl tbody").innerHTML = `<tr><td colspan="16" class="l"><span class="spin"></span>Loading…</td></tr>`;
   const j = await api("/api/screen?id=" + (screenId === "_stars" ? "all" : screenId));
   ROWS = j.rows || [];
   if (screenId === "_stars") ROWS = ROWS.filter(r => stars.has(r.sym));
   $("#demoBadge").hidden = !j.status?.demo;
+  CAPS_BY = j.caps_by || "market cap";
   const sectors = [...new Set(ROWS.map(r => r.sector).filter(Boolean))].sort();
-  const cur = $("#fSector").value;
-  $("#fSector").innerHTML = `<option value="">All</option>` + sectors.map(s => `<option ${s === cur ? "selected" : ""}>${esc(s)}</option>`).join("");
+  const cur = $("#fSector").value || store.get("lt.sector", "");
+  $("#fSector").innerHTML = `<option value="">All sectors</option>` + sectors.map(s => `<option ${s === cur ? "selected" : ""}>${esc(s)}</option>`).join("")
+    + (cur && !sectors.includes(cur) ? `<option selected>${esc(cur)}</option>` : "");
   if (screenId === "magic") { sortKey = null; }
   renderTable(j.status);
 }
 
 function renderTable(st) {
-  const cap = +$("#fCap").value, sec = $("#fSector").value, clean = $("#fClean").checked, only = $("#fStar").checked;
+  document.querySelectorAll("#fCap button").forEach(b => b.classList.toggle("on", b.dataset.c === capSel));
+  $("#capNote").textContent = CAPS_BY === "rank"
+    ? "Size by market-cap rank (SEBI): large 1–100, mid 101–250, small 251–500, micro beyond."
+    : "Size by market cap (about where SEBI's ranks fall): large ≥ ₹1,00,000 Cr, mid ≥ ₹33,000 Cr, small ≥ ₹10,000 Cr, micro below. Switches to exact ranks once most stocks are read.";
+  const sec = $("#fSector").value, clean = $("#fClean").checked, only = $("#fStar").checked;
   const txt = $("#fText").value.trim().toUpperCase();
-  let rows = ROWS.filter(r => (r.mcap ?? 0) >= cap && (!sec || r.sector === sec) && (!clean || !r.serious) &&
+  let rows = ROWS.filter(r => (!capSel || r.cap === capSel) && (!sec || r.sector === sec) && (!clean || !r.serious) &&
     (!only || stars.has(r.sym)) && (!txt || r.sym.includes(txt) || (r.name || "").toUpperCase().includes(txt) || (r.industry || "").toUpperCase().includes(txt)));
   if (sortKey) rows.sort((a, b) => {
-    const x = a[sortKey], y = b[sortKey];
+    const order = {large: 1, mid: 2, small: 3, micro: 4};
+    const x = sortKey === "cap" ? order[a.cap] : a[sortKey], y = sortKey === "cap" ? order[b.cap] : b[sortKey];
     if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
     return (typeof x === "string" ? x.localeCompare(y) : x - y) * sortDir;
   });
@@ -382,14 +397,14 @@ function renderTable(st) {
     <td><span class="bar"><i style="width:${r.score ?? 0}%;background:${scoreColor(r.score)}"></i></span><b>${r.score ?? "–"}</b></td>
     <td class="l"><span class="pill t-${r.tone}">${esc(r.verdict)}</span>${r.flags ? ` <span class="small ${r.serious ? "neg" : "muted"}" title="red flags">⚑${r.flags}</span>` : ""}</td>
     <td class="l small">${esc(r.industry || r.sector || "")}</td>
-    <td>${fmt(r.mcap, 0)}</td><td>${fmt(r.roce)}</td><td>${fmt(r.sales5, 0, "%")}</td><td>${fmt(r.profit5, 0, "%")}</td>
+    <td>${fmt(r.mcap, 0)}</td><td class="l small">${CAPS[r.cap] || "–"}</td><td>${fmt(r.roce)}</td><td>${fmt(r.sales5, 0, "%")}</td><td>${fmt(r.profit5, 0, "%")}</td>
     <td>${r.fin ? '<span class="muted">bank</span>' : fmt(r.de, 2)}</td><td>${fmt(r.pe)}</td><td>${fmt(r.peg, 2)}</td>
     <td>${r.promoter ? fmt(r.promoter, 1, "%") : "–"}</td><td>${sign(r.from_high, 0)}</td>
     <td>${r.trend_up == null ? "–" : r.trend_up ? '<span class="pos">▲ up</span>' : '<span class="neg">▼</span>'}</td></tr>`).join("");
 }
 $("#tbl thead").onclick = e => {
   const th = e.target.closest("th"); if (!th || th.dataset.k === "star") return;
-  const k = th.dataset.k; sortDir = sortKey === k ? -sortDir : (["sym", "sector", "verdict", "de", "pe", "peg"].includes(k) ? 1 : -1); sortKey = k;
+  const k = th.dataset.k; sortDir = sortKey === k ? -sortDir : (["sym", "sector", "verdict", "de", "pe", "peg", "cap"].includes(k) ? 1 : -1); sortKey = k;
   renderTable();
 };
 $("#tbl tbody").onclick = e => {
@@ -397,7 +412,9 @@ $("#tbl tbody").onclick = e => {
   if (s) { e.stopPropagation(); toggleStar(s.dataset.star); renderTable(); return; }
   const tr = e.target.closest("tr[data-sym]"); if (tr) openStock(tr.dataset.sym);
 };
-["#fCap", "#fSector", "#fClean", "#fStar"].forEach(id => $(id).onchange = () => renderTable());
+["#fClean", "#fStar"].forEach(id => $(id).onchange = () => renderTable());
+$("#fSector").onchange = () => { store.set("lt.sector", $("#fSector").value); renderTable(); };
+$("#fCap").onclick = e => { const b = e.target.closest("button"); if (!b) return; capSel = b.dataset.c; store.set("lt.cap", capSel); renderTable(); };
 $("#fText").oninput = () => renderTable();
 function toggleStar(sym) { stars.has(sym) ? stars.delete(sym) : stars.add(sym); store.set("lt.stars", [...stars]); }
 
@@ -546,7 +563,7 @@ function renderStock(j) {
     <div class="card"><div class="hero">${ring(s.score, s.tone)}
       <div style="flex:1;min-width:220px">
         <h2>${esc(j.name)} <button class="star ${stared ? "on" : ""}" id="starBtn" title="Add to watchlist" style="font-size:22px">${stared ? "★" : "☆"}</button></h2>
-        <div class="meta">${esc(j.sym)} · ${esc([j.sector, j.industry].filter(Boolean).join(" · ") || "sector unknown")} · ₹${fmt(m.price, 2)} · ₹${fmt(m.market_cap, 0)} Cr</div>
+        <div class="meta">${esc(j.sym)} · ${esc([j.sector, j.industry].filter(Boolean).join(" · ") || "sector unknown")} · ₹${fmt(m.price, 2)} · ₹${fmt(m.market_cap, 0)} Cr${j.cap ? " · " + CAPS[j.cap] + " cap" : ""}</div>
         <div style="margin-top:8px"><span class="pill t-${s.tone}" style="font-size:14px">${esc(s.verdict)}</span>
           <span class="small muted"> checked ${Math.round(s.checked * 100)}% of the scorecard · fundamentals ${s.fundamental_pct ?? "–"}% · trend ${s.trend_pct ?? "–"}%</span></div>
       </div></div>
