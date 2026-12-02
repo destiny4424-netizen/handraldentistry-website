@@ -115,6 +115,9 @@
   @keyframes blink { 50% { opacity: .3; } }
   .flash-up { animation: fup .9s; } .flash-dn { animation: fdn .9s; }
   @keyframes fup { from { color: #5cc79f; } } @keyframes fdn { from { color: #ee8a87; } }
+  .ckgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 10px 18px; margin-top: 8px; }
+  .ck { font-size: 13px; margin: 4px 0; color: var(--text); } .ck .mut { font-size: 12px; }
+  .ck b.y { color: #5cc79f; } .ck b.n { color: #ee8a87; }
   .foot { color: var(--muted); font-size: 12px; margin-top: 24px; }
 </style>
 </head>
@@ -204,6 +207,13 @@
     <div class="panel" id="sigPanel" style="margin-bottom:14px">
       <h2>Today's signals <span class="chip" id="sigState"></span></h2>
       <div id="sigBody" class="sub">Loading…</div>
+    </div>
+    <div class="panel" id="onPanel" style="margin-bottom:14px">
+      <h2>Overnight: BTST / STBT <span class="chip" id="onState"></span></h2>
+      <p class="sub">Buy a call after a strong close (or a put after a weak one) that the option sellers back, at the 15:20 price of an
+        expiry at least 5 days away. Sell next morning: on the 9:20 close if in profit, at once on a 5-minute close back through the
+        entry close, otherwise by 9:45. Skipped on Fridays, before holidays and when options are expensive.</p>
+      <div id="onBody" class="sub">Loading…</div>
     </div>
     <div class="panel">
       <h2>Intraday plans with a small stop-loss</h2>
@@ -826,6 +836,18 @@ function btRender() {
       <p class="sub">A new spread is sold every morning, so positions overlap${R.cycle === "MONTH" ? " (up to a month of them on BANK NIFTY)" : ""}; each row is one spread, per lot.
         Spreads whose protective wing was outside Dhan's ±10 strikes are skipped.</p>
       ${btTable(sp)}<div id="btEqS" style="margin-top:12px"></div></div>
+    ${R.btst ? `<div class="panel" style="margin-top:14px"><h2>BTST / STBT: hold overnight after a strong or weak close</h2>
+      <p class="sub">Bought on the 15:15 close when every check passes, sold next morning (9:20 gap profit, a close back through
+        yesterday's close, or 9:45). ${R.btst.nights} nights checked, ${R.btst.qualified} qualified${R.btst.expiry_blocked ?
+        `; ${R.btst.expiry_blocked} more night${R.btst.expiry_blocked === 1 ? "" : "s"} met every rule but the expiry was under 5 days away. The data holds only the nearest
+        expiry, so those nights can't be tested here (live, the app buys a later expiry)` : ""}.</p>
+      ${btTable(R.btst.rows)}<div id="btEqO" style="margin-top:12px"></div>
+      ${R.btst.trades.length ? `<div class="tbl" style="max-height:360px;margin-top:10px"><table><tr><th style="text-align:left">Bought</th><th style="text-align:left">Trade</th>
+        <th>Index in → out</th><th>Price in → out</th><th style="text-align:left">Sold</th><th style="text-align:left">Exit</th><th>Net / lot</th></tr>` +
+        R.btst.trades.slice().reverse().map(t => `<tr><td style="text-align:left">${t.date} 15:20</td><td style="text-align:left"><b>${esc(t.leg)}</b></td>
+        <td>${fmt(t.nifty_in)} → ${fmt(t.nifty_out)}</td><td>${fmt(t.px_in, 1)} → ${fmt(t.px_out, 1)}</td>
+        <td style="text-align:left">${t.out_date} ${hmOf(t.m_out + 5)}</td><td style="text-align:left">${esc(t.why)}</td><td class="${cls(t.net)}">${rs(t.net)}</td></tr>`).join("") + `</table></div>` : ""}
+    </div>` : ""}
     <div class="panel" style="margin-top:14px"><h2>Trades</h2>
       <div class="row" style="margin-bottom:8px"><label class="field" style="flex:0 1 240px">Setup<select id="btF">
         ${["all", "bounce", "reject", "breakout", "breakdown", "condor", "bullput", "bearcall"].map(k => `<option value="${k}" ${k === btFilter ? "selected" : ""}>${k === "all" ? "All" : esc(SETUP[k])}</option>`).join("")}</select></label>
@@ -842,12 +864,13 @@ function btRender() {
       <li>"Held to expiry" is the pure seller-edge test; "managed" is what you'd actually trade. If held wins but managed loses, the exits are too tight.</li>
       <li>Walls come only from the 21 strikes around ATM that Dhan keeps (about ±500 points), the live page sees the full chain.
         Lot size is today's for every date. Past results don't promise future ones.</li></ol></div>`;
-  btCurve($("btEqB"), buys); btCurve($("btEqS"), sp); relabel();
+  btCurve($("btEqB"), buys); btCurve($("btEqS"), sp); if (R.btst && $("btEqO")) btCurve($("btEqO"), R.btst.rows); relabel();
   document.querySelectorAll("[data-bv]").forEach(b => b.onclick = () => { btVar.buys = b.dataset.bv; btRender(); });
   document.querySelectorAll("[data-sv]").forEach(b => b.onclick = () => { btVar.spreads = b.dataset.sv; btRender(); });
   $("btF").onchange = () => { btFilter = $("btF").value; btRender(); };
 }
-const SETUP = {bounce: "Bounce off the put wall", reject: "Rejection at the call wall", breakout: "Short-covering breakout", breakdown: "Put-wall breakdown",
+const hmOf = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const SETUP = {btst: "BTST: strong close (buy call)", stbt: "STBT: weak close (buy put)", bounce: "Bounce off the put wall", reject: "Rejection at the call wall", breakout: "Short-covering breakout", breakdown: "Put-wall breakdown",
   condor: "Iron condor at the walls", bullput: "Bull put spread under support", bearcall: "Bear call spread over resistance"};
 
 // ── Price lab ─────────────────────────────────────────────────────────────────────────────────
@@ -976,7 +999,7 @@ $("ixSwitch").addEventListener("click", e => {
   IX = b.dataset.ix; store.set("index", IX); D = null; BT = null; seeded = false; legs = []; chainTable.done = false;
   $("expiry").innerHTML = ""; $("btOut").innerHTML = ""; $("summary").innerHTML = '<li class="mut">Loading…</li>';
   ["kpis", "oiChart", "painChart", "flowSplit", "flowTbl", "chainTbl", "buyPlans", "spreadPlans", "gexBox"].forEach(id => $(id).innerHTML = "");
-  relabel(); load(); btLoad(); loadSignals();
+  relabel(); load(); btLoad(); loadSignals(); loadBtst();
 });
 async function status() {
   try { const r = await fetch("/api/status", {credentials: "same-origin"}); if (!r.ok) return; const d = await r.json();
@@ -1012,6 +1035,34 @@ async function api(path, body) {
   return d;
 }
 async function mySub() { try { const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription(); return sub ? sub.endpoint : ""; } catch { return ""; } }
+// ── Overnight BTST / STBT panel ───────────────────────────────────────────────────────────────
+async function loadBtst() {
+  const ix = IX;
+  try { const d = await api(`/api/btst?index=${ix}`); if (ix !== IX) return; renderBtst(d); } catch (e) { $("onBody").textContent = e.message; }
+}
+function renderBtst(d) {
+  const ev = d.eval;
+  $("onState").textContent = !d.live ? `demo: example from ${d.demo_day}` : !ev ? "checks start 14:15 · decided at the 15:15 close"
+    : ev.final ? `decided at ${ev.at}` : `if it closed now (${ev.at})`;
+  const ck = c => `<div class="ck"><b class="${c.ok ? "y" : "n"}">${c.ok ? "✓" : "✗"}</b> ${esc(c.name)} <span class="mut">· ${esc(c.detail)}</span></div>`;
+  let h = "";
+  const o = d.open;
+  if (o) h += `<div class="livepx" style="margin-top:0"><span class="tag">HOLDING</span><span class="big">BUY ${fmt(o.strike)} ${o.kind}</span>
+      <span class="note">since ${o.date} 15:20 at ₹${fmt(o.px_in, 1)} (expiry ${o.expiry}) · out on the 9:20 close if in profit, at once on a 5-min close
+      ${o.kind === "CE" ? "below" : "above"} ${fmt(o.index_in)}, else by 9:45 · risk about ${rs(o.risk_lot)} a lot</span></div>`;
+  const p = d.plan;
+  if (ev && ev.signal && p && !o) h += `<div class="livepx" style="margin-top:0"><span class="tag">${ev.signal === "CE" ? "BTST" : "STBT"} SIGNAL</span>
+      <span class="big">BUY ${fmt(p.strike)} ${p.kind} @ ${fmt(p.px_in, 1)}</span><span class="note">${ev.at} close at ${fmt(ev.spot)} ·
+      expiry ${ev.expiry_days} days away · risk on a normal overnight gap about ${rs(p.risk_lot)} a lot</span></div>`;
+  if (ev) h += `<div class="ckgrid"><div><b style="color:var(--text)">Both directions</b>${ev.common.map(ck).join("")}</div>
+      <div><b class="pos">Buy a call (BTST)</b>${ev.bull.map(ck).join("")}</div><div><b class="neg">Buy a put (STBT)</b>${ev.bear.map(ck).join("")}</div></div>`;
+  else if (!o) h += `<p class="sub" style="margin:0">The checklist appears from the 14:15 candle and is final on the 15:15 candle.</p>`;
+  if (d.history && d.history.length) h += `<div class="tbl" style="margin-top:10px"><table><tr><th style="text-align:left">Bought</th><th style="text-align:left">Trade</th>
+      <th>Price in → out</th><th style="text-align:left">Sold</th><th style="text-align:left">Exit</th><th>Per lot</th></tr>` + d.history.map(t => `<tr>
+      <td style="text-align:left">${t.date} 15:20</td><td style="text-align:left"><b>${esc(t.leg)}</b></td><td>${fmt(t.px_in, 1)} → ${fmt(t.px_out, 1)}</td>
+      <td style="text-align:left">${t.out_date} ${hmOf(t.m_out + 5)}</td><td style="text-align:left">${esc(t.why)}</td><td class="${cls(t.net)}">${rs(t.net)}</td></tr>`).join("") + `</table></div>`;
+  $("onBody").innerHTML = h;
+}
 async function loadSignals() {
   const ix = IX;
   try {
@@ -1080,8 +1131,8 @@ relabel();
 ["cap", "riskPct"].forEach(id => { $(id).value = store.get(id, $(id).value); $(id).addEventListener("input", () => { store.set(id, $(id).value); if (D) renderPlans(); }); });
 $("addLeg").onclick = () => { if (!D) return; const k = D.vol.atm; legs.push({side: -1, k, kind: "CE", lots: 1, px: chainPx(k, "CE")}); renderBuilder(); };
 go(store.get("tab", "live"));
-load(); loadSignals(); loadPaper();
-timer = setInterval(() => { if (!document.hidden) { load(); loadSignals(); loadPaper(); } }, 60000);
+load(); loadSignals(); loadPaper(); loadBtst();
+timer = setInterval(() => { if (!document.hidden) { load(); loadSignals(); loadPaper(); loadBtst(); } }, 60000);
 </script>
 </body>
 </html>

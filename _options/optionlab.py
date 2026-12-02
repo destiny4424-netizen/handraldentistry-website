@@ -516,7 +516,8 @@ def buy_setups(s, cw, pw, pain, move_1sd, call_walls=(), put_walls=(), reach=Non
 SETUP_NAMES = {"bounce": "Bounce off the put wall", "reject": "Rejection at the call wall",
                "breakout": "Short-covering breakout", "breakdown": "Put-wall breakdown",
                "condor": "Iron condor at the walls", "bullput": "Bull put spread under support",
-               "bearcall": "Bear call spread over resistance"}
+               "bearcall": "Bear call spread over resistance",
+               "btst": "BTST: strong close (buy call)", "stbt": "STBT: weak close (buy put)"}
 
 
 def wing_pts(move_1sd, step=STEP):

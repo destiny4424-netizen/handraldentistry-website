@@ -51,6 +51,33 @@ Probabilities are model probabilities (lognormal), not predictions.
   - The walls are read from the 9:25 candle, so the app must be running from the open.
   - On a holiday the price doesn't move, so nothing fires.
 
+## BTST / STBT (overnight)
+A sixth setup, in `btst.py`, shown on Trade plans ("Overnight") and replayed in the Backtest tab:
+- **Buy a call (BTST)** after a strong close, or **a put (STBT)** after a weak one, at the 15:20 price, when every check on
+  the 15:15 candle passes:
+  - **Both directions:**
+    - a trend day (range ≥ 0.6 × the day's expected move);
+    - options not expensive (ATM IV ≤ realised volatility + 1);
+    - not a Friday or the day before a holiday;
+    - an expiry at least 5 days away.
+  - **Call:**
+    - close in the top 20% of the day and above the day's average price;
+    - above today's call wall or yesterday's high;
+    - in the last hour, near-the-money put open interest added more than call open interest, and PCR rising.
+  - **Put:** the mirror.
+- **The option:** one strike in the money, or at the money when the index closes exactly on a strike, of the nearest expiry
+  at least 5 days away (NIFTY on Monday: next week's; BANK NIFTY in the final week: next month's). Why 5 days: holding
+  overnight costs about 30% of an ATM premium with one day left, 11% with five, 7% with eight, and up to 23% over a weekend.
+- **Size:** the premium lost if the index gaps one overnight standard deviation against the trade.
+- **Next morning:** sell on the 9:20 close if in profit, at once on a 5-minute close back through the entry close, otherwise
+  on the 9:45 close.
+- **Alerts and paper account:** an entry alert at about 15:20 and an exit alert in the morning. The paper account takes both,
+  and its stale-position rule leaves overnight trades alone.
+- **The checklist:** shown live from the 14:15 candle ("if it closed now") and final at 15:20.
+- **Saved:** the open position is kept in `btst.json`, so a restart doesn't lose it.
+- **Backtest limit:** the expired-options data holds only the nearest expiry, so nights when it is under 5 days away can't
+  be tested. They are counted and shown.
+
 ## Paper trading account
 The **Paper account** tab is a pretend account that takes every live trade alert, for NIFTY and BANK NIFTY, with fake money.
 Nothing is sent to Dhan.
@@ -71,6 +98,7 @@ Nothing is sent to Dhan.
 - `server.py`: web server (standard library only), Dhan calls, caching, backtest jobs, alerts, paper account.
 - `optionlab.py`: pricing, greeks, IV, probabilities, walls, money flow, plans (strike step and index are parameters).
 - `optionbacktest.py`: fetch, cache and replay of the expired-options candles.
+- `btst.py`: the BTST / STBT overnight setup (checklist, sizing, morning exits, backtest).
 - `paper.py`: the paper trading account.
 - `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).
 - `webpush.py`: phone notifications (a copy of `_trade/webpush.py`; needs python3-cryptography, which the installer adds).
