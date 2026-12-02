@@ -41,7 +41,7 @@ import news as stocknews                                # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "30 Nov 2026 · Screener: news, deals and upcoming events; option plans on every pick"
+VERSION = "2 Dec 2026 · Screener ranked best-first by a quality score, with its track record"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"

@@ -129,6 +129,13 @@ options shown under its chart). It needs the Dhan Data API subscription.
     time of day or more (the Market's "good volume" rule; the header says how many were left out).
   - **Once a stock a day** (owner: a stock given at 9:30 isn't given again): its first signal of the day, or before
     one, its first crossing. One alert a stock a day.
+  - **Ranked best-first by a quality score (0–100)** (owner: too many junk stocks, too many going the wrong way):
+    HTF-KLB signal 20, breakout volume 20 (1× → 3× the usual), VWAP 12, with NIFTY 15, **daily trend** 15 (price vs
+    its last-5-session average close), **strong close** 10 (top / bottom 40% of the candle), before 2 PM 8; a check
+    that can't be told counts half. Only 50+ shows unless **Show all**; a chased signal is marked and ranked lower.
+  - **Track record:** every past session in the 12 days of candles is replayed the same way (each stock's row that
+    day), and the header shows how each score band did: how often price went 1R (1.5 × the 15-minute ATR) in favour
+    before 1R against, the same day. If the higher bands don't win more often, the score isn't helping.
   - **Intraday checks** on every row (✓ / ✗): breakout candle volume 1.5× the usual for that time of day; close on
     the right side of the day's VWAP; with NIFTY's direction (NIFTY then vs its open; one extra request a scan);
     before 2 PM; and for signals, price not already 1R past the entry. A signal passing all of them is

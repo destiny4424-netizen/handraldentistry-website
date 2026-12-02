@@ -186,6 +186,8 @@ class Scanner:
                 "entry": _num(plan.get("entry")), "sl": _num(plan.get("sl")), "t1": _num(plan.get("t1")), "t2": _num(plan.get("t2")),
                 "status": "Setup" if new else (r.get("status") or ""), "r": r.get("result_r"),
                 "basis": plan.get("basis") or r.get("basis") or "", "action": plan.get("action") or "", "opt": opt,
+                # the scanner's own quality score (0-100) and whether the pick goes with NIFTY's direction
+                "score": _num(card.get("base") or card.get("score") or r.get("score")), "nifty": card.get("nifty") or "",
                 # the scanner's own event flags (results soon, RBI day, crude / rupee) and headlines on this pick
                 "flags": [{"ok": f.get("ok"), "text": f.get("text")} for f in (card.get("flags") or []) if isinstance(f, dict)][:3],
                 "news": [{"title": n.get("title"), "source": n.get("source"), "ts": n.get("ts"), "link": n.get("link"),

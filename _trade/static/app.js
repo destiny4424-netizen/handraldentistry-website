@@ -1687,10 +1687,20 @@ function scStatus(x) {
   const s = x.status || '', c = /^Not /i.test(s) ? '' : /SL|stop/i.test(s) ? 'down' : /T1|T2|Triggered|Target/i.test(s) ? 'up' : '';
   return `<span class="sc-st ${c}">${esc(s.replace('Waiting for trigger', 'Waiting'))}</span>`;
 }
+// Intraday / Swing ranking: live picks (waiting, triggered, T1 hit) first, finished ones after; best score first.
+function scFinished(x) { return x.r !== null && x.r !== undefined || /SL|T2|Not triggered|Cancel|closed|exit/i.test(x.status || ''); }
+function scRank(rows) {
+  return rows.map((x, i) => [x, i]).sort((a, b) => (scFinished(a[0]) - scFinished(b[0])) || ((b[0].score || 0) - (a[0].score || 0)) || (a[1] - b[1])).map(p => p[0]);
+}
+function scoreBadge(sc) {
+  if (sc === null || sc === undefined) return '';
+  const n = Math.round(sc);
+  return `<span class="sc-score ${n >= 70 ? 'hi' : n >= 50 ? 'mid' : 'lo'}" title="Quality score">${n}</span>`;
+}
 function scRows(rows, empty) {
   if (!rows.length) return `<div class="muted small sc-empty">${empty}</div>`;
-  return `<div class="list sc-list">${rows.map((x, i) => `<div class="item sc-row" data-sci="${i}">
-      <div class="sc-top"><b>${esc(x.sym)}</b> <span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side}</span>${scStatus(x)}</div>
+  return `<div class="list sc-list">${rows.map((x, i) => `<div class="item sc-row ${scFinished(x) ? 'sc-done' : ''}" data-sci="${i}">
+      <div class="sc-top">${scoreBadge(x.score)}<b>${esc(x.sym)}</b> <span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side}</span>${x.nifty === 'against' ? '<span class="pill warn">against NIFTY</span>' : ''}${scStatus(x)}</div>
       ${scLevels(x)}
       ${x.opt ? `<div class="sc-opt">Option <b>${esc(x.opt.label)}</b> · entry ${px(x.opt.entry)} · SL <span class="down">${px(x.opt.sl)}</span> · T1 <span class="up">${px(x.opt.t1)}</span>${x.opt.lot ? ` · lot ${x.opt.lot}` : ''}</div>` : ''}
       ${newsLine(x.sym, x.news, x.flags)}
@@ -1755,28 +1765,32 @@ function renderKlbScan(el) {
   const v = S.klbScan;
   if (!v) { el.innerHTML = '<div class="muted small">Loading…</div>'; return; }
   if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
-  const all = v.rows || [], sig = all.filter(r => r.signal), only = pref('klbSigOnly', false);
-  const rows = only ? sig : all, o = v.opts || {};
+  const all = v.rows || [], sig = all.filter(r => r.signal), only = pref('klbSigOnly', false), showAll = pref('klbAll', false);
+  const best = all.filter(r => (r.score || 0) >= 50);
+  const rows = (only ? sig : all).filter(r => showAll || (r.score || 0) >= 50), o = v.opts || {};
   S.klbList = rows;
   const day = v.day ? new Date(v.day + 'T00:00').toLocaleDateString('en-IN', {weekday: 'short', day: 'numeric', month: 'short'}) : '';
   const res = r => r.status === 'OPEN' ? '<span class="sc-st up">open</span>'
     : `<span class="sc-st ${cls(r.r)}">${{TARGET: 'TP', STOPPED: 'SL', TRAILED: 'Trail', 'TIMED OUT': 'Time'}[r.status] || r.status} ${r.r > 0 ? '+' : ''}${r.r}R</span>`;
   const chk = r => (r.checks || []).length ? `<div class="klb-chk">${r.checks.map(x => `<span class="${x.ok === null ? 'muted' : x.ok ? 'up' : 'down'}">${x.ok === null ? '·' : x.ok ? '✓' : '✗'} ${esc(x.name)}</span>`).join('')}</div>` : '';
   el.innerHTML = `<div class="muted small sc-head">${v.stocks ? `${v.stocks} F&amp;O stocks${v.thin ? `, ${v.thin} left out for low volume` : ''} · ` : ''}15m chart, 4h key levels · ${day}${v.at ? ` · checked ${esc(v.at)}, every 15 min` : ''}${v.job ? ` · ${esc(v.job)}` : ''}</div>
-    <div class="klb-sum"><span><b>${all.length}</b> crossing${all.length === 1 ? '' : 's'}</span><span><b class="${sig.length ? 'up' : ''}">${sig.length}</b> signal${sig.length === 1 ? '' : 's'}</span>
-      <button class="chip-toggle ${only ? 'on' : ''}" id="klbOnly">Signals only</button></div>
+    <div class="klb-sum"><span><b>${best.length}</b> scoring 50+ of ${all.length}</span><span><b class="${sig.length ? 'up' : ''}">${sig.length}</b> signal${sig.length === 1 ? '' : 's'}</span>
+      <button class="chip-toggle ${only ? 'on' : ''}" id="klbOnly">Signals only</button><button class="chip-toggle ${showAll ? 'on' : ''}" id="klbAllBtn">Show all</button></div>
+    ${(v.track || []).some(b => b.n) ? `<div class="klb-track">Track record, last ${v.sessions || ''} sessions (1R profit before 1R loss, same day):
+      ${v.track.map(b => `<span><b>${esc(b.band)}</b> ${b.n ? `<b class="${b.pct >= 55 ? 'up' : b.pct < 45 ? 'down' : ''}">${b.pct}%</b> of ${b.n}` : '–'}</span>`).join('')}</div>` : ''}
     ${rows.length ? `<div class="list sc-list">${rows.map((r, i) => `<div class="item sc-row" data-kli="${i}">
-      <div class="sc-top"><b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${r.strong ? '<span class="pill klb-strong">★ Strong</span>' : ''}<span class="muted small">${esc(r.at)}${r.rvol ? ` · ${r.rvol}× vol today` : ''}</span>
+      <div class="sc-top">${scoreBadge(r.score)}<b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${r.strong ? '<span class="pill klb-strong">★ Strong</span>' : ''}${r.chased ? '<span class="pill warn">chased</span>' : ''}<span class="muted small">${esc(r.at)}${r.rvol ? ` · ${r.rvol}× vol today` : ''}</span>
         ${r.signal ? res(r) : '<span class="sc-st">crossed</span>'}</div>
       ${r.signal ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>TP <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>`
         : `<div class="sc-lv"><span>Closed <b>${px(r.close)}</b> ${r.side === 'BUY' ? 'above the green' : 'below the red'} line <b class="${r.side === 'BUY' ? 'up' : 'down'}">${px(r.level)}</b></span></div>
            <div class="muted small">Not a signal: ${esc(r.why || '')}</div>`}${chk(r)}${newsLine(r.sym)}</div>`).join('')}</div>`
-      : `<div class="muted small sc-empty">${only ? 'No HTF-KLB signals today yet.' : 'No stock has crossed its green or red line today yet.'}</div>`}
+      : `<div class="muted small sc-empty">${only ? 'No HTF-KLB signals today yet.' : all.length ? `No crossing scores 50+ yet (${all.length} lower ones: tap Show all).` : 'No stock has crossed its green or red line today yet.'}</div>`}
     <div class="muted small sc-day">Good-volume stocks only (₹${(v.liq || {}).min_turnover_cr || 200} cr and ${(v.liq || {}).min_avg_lakh || 5} lakh shares a day on average, today at ${(v.liq || {}).min_rvol || 0.8}× the usual pace or more), each stock once a day.
       A crossing = a 15-minute candle closing beyond the previous 4-hour candle's high (green) or low (red).
       A signal = your HTF-KLB rules all pass (body ≥ ${o.dispMult} × ATR, past the ${o.bufATR} × ATR buffer, stop ≥ ${o.minStopATR} × ATR, R:R ${o.rrMin}–${o.rrMax || '∞'}); new signals ring your phone.
-      ★ Strong = a signal that also passes the intraday checks: breakout candle volume 1.5× the usual for that time, on the right side of VWAP, with NIFTY's direction, before 2 PM, and not already 1R past the entry. Change the inputs with ⚙ on any chart.</div>`;
+      Score (0–100) ranks them: signal 20, breakout volume 20 (1× → 3×), VWAP 12, with NIFTY 15, daily trend 15, strong close 10, before 2 PM 8; the track record shows how each band did. ★ Strong = a signal that also passes the intraday checks: breakout candle volume 1.5× the usual for that time, on the right side of VWAP, with NIFTY's direction, before 2 PM, and not already 1R past the entry. Change the inputs with ⚙ on any chart.</div>`;
   $('#klbOnly').onclick = () => { setPref('klbSigOnly', !only); renderScreener(); };
+  $('#klbAllBtn').onclick = () => { setPref('klbAll', !showAll); renderScreener(); };
 }
 function renderScreener() {
   const v = S.sc, seg = S.scSeg, el = $('#scBody');
@@ -1798,13 +1812,13 @@ function renderScreener() {
   const head = warn + `<div class="muted small sc-head">${v.last_scan ? `Scanned ${esc(v.last_scan)}` : esc(v.message || 'Waiting for the first scan')}${v.next_scan ? ` · next ${esc(v.next_scan)}` : ''}${v.demo ? ' · <b>demo data</b>' : ''}${v.error ? ` · <span class="down">${esc(v.error)}</span>` : ''}</div>`;
   let list;
   if (seg === 'intraday') {
-    S.scList = v.intraday.rows;
+    S.scList = scRank(v.intraday.rows);
     const d = v.intraday.today || {};
     list = (v.rows_old && S.scList.length ? `<div class="section-title">Picks from ${esc(new Date(v.rows_day + 'T00:00').toLocaleDateString('en-IN', {weekday: 'short', day: 'numeric', month: 'short'}))} (not today)</div>` : '') + scRows(S.scList, 'No intraday picks yet today. Scans run every 15 minutes from 9:30.') +
       (d.count ? `<div class="muted small sc-day">${v.rows_old ? 'That day' : 'Today'}: ${d.count} picks · ${d.triggered || 0} triggered · ${d.wins || 0} won · ${d.losses || 0} lost · <b class="${cls(d.total_r)}">${d.total_r > 0 ? '+' : ''}${d.total_r || 0}R</b></div>` : '');
   } else {
-    S.scList = [...v.swing.rows, ...v.swing.running];
-    list = `<div class="section-title">Today's setups</div>${scRows(v.swing.rows, `Swing setups come from ${esc(v.swing.from || '11:00')}; the final list is at 3 PM.`)}
+    S.scList = [...scRank(v.swing.rows), ...v.swing.running];
+    list = `<div class="section-title">Today's setups</div>${scRows(scRank(v.swing.rows), `Swing setups come from ${esc(v.swing.from || '11:00')}; the final list is at 3 PM.`)}
       <div class="section-title">Running</div>${scRows(v.swing.running, 'No swing trade running.')}`;
     if (v.swing.caution) list += `<div class="muted small sc-day">${esc(v.swing.caution)}</div>`;
   }
