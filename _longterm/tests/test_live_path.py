@@ -112,5 +112,31 @@ class Live(unittest.TestCase):
         self.assertTrue(st["partial"])
         self.assertTrue(any("403" in n for n in st["notes"]))
 
+class Caps(unittest.TestCase):
+    def test_by_market_cap(self):
+        self.assertEqual(server.cap_class(250000), "large")
+        self.assertEqual(server.cap_class(50000), "mid")
+        self.assertEqual(server.cap_class(12000), "small")
+        self.assertEqual(server.cap_class(900), "micro")
+        self.assertIsNone(server.cap_class(None))
+
+    def test_by_rank_once_most_are_read(self):
+        server.DEMO = False
+        server.UNIVERSE.clear()
+        server.UNIVERSE.update({f"S{i}": {"name": "x", "sid": str(i)} for i in range(600)})
+        rows = [{"sym": f"S{i}", "m": {"market_cap": 1000.0 + i}} for i in range(600)]   # all tiny, but ranked
+        server.assign_caps(rows)
+        by = {r["sym"]: r["cap"] for r in rows}
+        self.assertEqual(by["S599"], "large")                  # biggest
+        self.assertEqual(by["S500"], "large")                  # rank 100
+        self.assertEqual(by["S499"], "mid")                    # rank 101
+        self.assertEqual(by["S350"], "mid")                    # rank 250
+        self.assertEqual(by["S349"], "small")
+        self.assertEqual(by["S99"], "micro")                   # rank 501
+        server.assign_caps(rows[:100])                         # only a sixth read: market cap decides
+        self.assertEqual(rows[0]["cap"], "micro")
+        server.DEMO = True
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,7 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
   Avoid for now, plus **how to buy** (in parts; the zone between the 50- and 200-day averages; wait if stretched).
 - **Ready-made screens**: Top picks, Coffee Can (sales +10% and ROCE 15% every year for 10 years), Quality at a fair
   price, Magic Formula (Greenblatt), Debt-free growers, Dividend compounders, Quality in an uptrend, Great business
-  wait for price, and a ★ watchlist. Filters for size, sector and red flags; every column sorts.
+  wait for price, and a ★ watchlist. Filters: **Large / Mid / Small / Micro cap** (SEBI ranks: 1–100, 101–250, 251–500, beyond; by market cap until most stocks are read), **sector** (remembered on the device) and red flags; every column sorts.
 - **Search bar**: type a symbol or company name for the full report: scorecard, every check, charts (price with 50/200-day
   averages, 12 years of sales and profit, ROCE by year, promoter holding by quarter), key numbers, Screener's own notes,
   and a **handpicking checklist** (moat, pricing power, management, related parties, capital allocation, disruption,
