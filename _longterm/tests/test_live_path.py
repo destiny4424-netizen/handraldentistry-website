@@ -23,6 +23,9 @@ class Live(unittest.TestCase):
         server.UNIVERSE.update({"EXAMPLE": {"name": "EXAMPLE INDUSTRIES", "sid": "123"},
                                 "M&M": {"name": "MAHINDRA & MAHINDRA", "sid": "456"}})
         server.ROWS.clear()
+        server.SCR.update(gap=0.0, crawl_until=0.0, user_until=0.0, strikes=0, ok_run=0, waiting=0)
+        for f in os.listdir(os.path.join(_tmp.name, "fund")):
+            os.remove(os.path.join(_tmp.name, "fund", f))
         server._screen_cache.update(at=0, rows=None)
 
         def get(url):
@@ -60,16 +63,54 @@ class Live(unittest.TestCase):
         st = server.stock("MISSING")
         self.assertIn("error", st)
 
-    def test_screener_rate_limit_pauses(self):
-        def limited(url):
-            raise urllib.error.HTTPError(url, 429, "slow", None, None)
-        server._get = limited
-        server.STATE["screener_pause_until"] = 0
-        st = server.stock("EXAMPLE")
-        self.assertIn("slow down", st["error"])
-        self.assertGreater(server.STATE["screener_pause_until"], 0)
+    def _reset_pause(self):
+        server.SCR.update(gap=0.0, crawl_until=0.0, user_until=0.0, strikes=0, ok_run=0, waiting=0)
         server.STATE["screener_pause_until"] = 0
 
+    def test_rate_limit_shows_price_checks(self):
+        self._reset_pause()
+
+        def limited(url):
+            raise urllib.error.HTTPError(url, 429, "slow", {"Retry-After": "30"}, None)
+        server._get = limited
+        st = server.stock("EXAMPLE")
+        self.assertNotIn("error", st)                            # price checks only, not an error page
+        self.assertTrue(st["partial"])
+        self.assertIsNotNone(st["tech"])
+        self.assertTrue(any("slow down" in n for n in st["notes"]))
+        self.assertTrue(any(c["group"] == "trend" and c["points"] is not None for c in st["score"]["criteria"]))
+        self.assertEqual(server.screen("all"), [])               # a partial stock never enters the screens
+        # the background reader backs off for 10 minutes; a search only for what Screener asked (45 s minimum)
+        self.assertGreater(server.SCR["crawl_until"] - server.SCR["user_until"], 400)
+        with self.assertRaises(server.SourceError):
+            server.screener_page("EXAMPLE")
+        server.SCR["user_until"] = 0                             # time passes for searches
+        server._get = lambda url: PAGE
+        self.assertEqual(server.screener_page("EXAMPLE", user=True)["name"], "Example Industries Ltd")
+        with self.assertRaises(server.SourceError):              # ... while the crawler is still waiting
+            server.screener_page("EXAMPLE")
+        self._reset_pause()
+
+    def test_backoff_grows(self):
+        self._reset_pause()
+        server.SCR["gap"] = 6.0
+        e = urllib.error.HTTPError("u", 429, "slow", {}, None)
+        server._slow_down(e)
+        first = server.SCR["crawl_until"]
+        server._slow_down(e)
+        self.assertGreater(server.SCR["crawl_until"], first + 500)
+        self.assertGreater(server.SCR["gap"], 6.0)
+        self._reset_pause()
+
+    def test_blocked_server(self):
+        self._reset_pause()
+
+        def blocked(url):
+            raise urllib.error.HTTPError(url, 403, "no", {}, None)
+        server._get = blocked
+        st = server.stock("EXAMPLE")
+        self.assertTrue(st["partial"])
+        self.assertTrue(any("403" in n for n in st["notes"]))
 
 if __name__ == "__main__":
     unittest.main()

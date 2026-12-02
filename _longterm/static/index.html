@@ -434,7 +434,11 @@ async function openStock(sym) {
   $("#stockBody").innerHTML = `<div class="empty"><span class="spin"></span>Analysing ${esc(sym)}… (reading results and prices can take a few seconds the first time)</div>`;
   const j = await api("/api/stock?symbol=" + encodeURIComponent(sym));
   if (curSym !== sym) return;
-  if (j.error) { $("#stockBody").innerHTML = `<div class="card"><h2>${esc(sym)}</h2><p class="neg">${esc(j.error)}</p></div>`; return; }
+  if (j.error) {
+    $("#stockBody").innerHTML = `<div class="card"><h2>${esc(sym)}</h2><p class="neg">${esc(j.error)}</p>${j.retry ? `<button class="btn" id="retryBtn">Try again</button>` : ""}</div>`;
+    if (j.retry) $("#retryBtn").onclick = () => openStock(sym);
+    return;
+  }
   $("#demoBadge").hidden = !j.demo;
   renderStock(j);
 }
@@ -547,7 +551,7 @@ function renderStock(j) {
           <span class="small muted"> checked ${Math.round(s.checked * 100)}% of the scorecard · fundamentals ${s.fundamental_pct ?? "–"}% · trend ${s.trend_pct ?? "–"}%</span></div>
       </div></div>
       <div class="note" style="margin-top:12px"><b>How to buy:</b> ${esc(j.entry)}</div>
-      ${s.flags.length ? `<div style="margin-top:8px">${s.flags.map(f => `<div class="flag ${f.level}">⚑ ${esc(f.text)}</div>`).join("")}</div>` : `<div class="small pos" style="margin-top:8px">No red flags found.</div>`}
+      ${s.flags.length ? `<div style="margin-top:8px">${s.flags.map(f => `<div class="flag ${f.level}">⚑ ${esc(f.text)}</div>`).join("")}</div>` : j.partial ? "" : `<div class="small pos" style="margin-top:8px">No red flags found.</div>`}
       ${j.notes.map(n => `<div class="small muted" style="margin-top:6px">${esc(n)}</div>`).join("")}
     </div>
     <div class="grid">
@@ -574,6 +578,13 @@ function renderStock(j) {
           ${j.screener ? `<a href="${esc(j.screener)}" target="_blank" rel="noopener">Open on Screener</a>` : ""}</p>
       </div>
     </div>`;
+  if (j.partial) {
+    const b = document.createElement("div");
+    b.className = "flag warn"; b.style.marginTop = "10px";
+    b.innerHTML = `Only the price checks are shown: the company's results couldn't be read just now. <button class="btn ghost" id="retryBtn" style="margin-left:6px;padding:4px 10px">Try again</button>`;
+    $("#stockBody .card").appendChild(b);
+    $("#retryBtn").onclick = () => openStock(j.sym);
+  }
   $("#starBtn").onclick = () => { toggleStar(j.sym); const on = stars.has(j.sym); $("#starBtn").textContent = on ? "★" : "☆"; $("#starBtn").classList.toggle("on", on); };
   document.querySelectorAll("[data-chk]").forEach(cb => cb.onchange = () => {
     const c = store.get("lt.check." + j.sym, {}); c[cb.dataset.chk] = cb.checked; store.set("lt.check." + j.sym, c);
@@ -591,7 +602,7 @@ async function loadStatus() {
     <p>Company results read: <b>${fmt(s.fundamentals, 0)}</b> (${pct}%) · scored: <b>${fmt(s.scored, 0)}</b></p>
     <div class="progress"><i style="width:${pct}%"></i></div>
     ${s.fund_running ? `<p class="small"><span class="spin"></span>Reading ${esc(s.fund_current || "")}… ${fmt(s.fund_todo, 0)} to go (one page every ${s.fund_gap}s; results are re-read weekly).</p>` : ""}
-    ${s.screener_paused ? `<p class="small neg">Screener asked us to slow down; paused for a few minutes.</p>` : ""}
+    ${s.screener_paused ? `<p class="small neg">Screener asked us to slow down. The background reader is paused for about ${s.screener_resume} min and then reads more slowly; searches still try straight away.</p>` : ""}
     ${s.fund_error ? `<p class="small neg">Results: ${esc(s.fund_error)}</p>` : ""}
     <p class="small">Prices: ${s.px_running ? `<span class="spin"></span>updating ${s.px_progress ? s.px_progress[0] + " / " + s.px_progress[1] : ""}` : s.px_day ? "up to " + esc(s.px_day) : "not yet"}${s.px_error ? ` · <span class="neg">${esc(s.px_error)}</span>` : ""}</p>
     <p class="small muted">Dhan keys: ${s.keys_from ? "from " + esc(s.keys_from) + " (" + esc(s.client_id) + ")" : "none"}</p>`;

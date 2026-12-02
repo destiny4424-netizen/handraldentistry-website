@@ -25,7 +25,7 @@ Environment:
   LT_CLOUD=1              behind Caddy on the droplet: open to anyone with the address (no sign-in, as the other
                           trading apps); Dhan keys can't be changed from the web there
   LT_DEMO=1               demo data even with keys
-  LT_FUND_GAP             seconds between Screener pages (4)
+  LT_FUND_GAP             seconds between Screener pages for the background reader (6; slows itself if told to)
 Only Python's standard library is used.
 """
 import csv
@@ -61,7 +61,7 @@ PORT = int(os.environ.get("LT_PORT", "3080"))
 DATA = Path(os.environ.get("LT_DATA_DIR") or Path.home() / ".long-term-picks")
 CLOUD = os.environ.get("LT_CLOUD") == "1"
 FORCE_DEMO = os.environ.get("LT_DEMO", "").lower() in ("1", "true", "yes") or "--demo" in sys.argv
-FUND_GAP = float(os.environ.get("LT_FUND_GAP", "4"))
+FUND_GAP = float(os.environ.get("LT_FUND_GAP", "6"))
 FUND_TTL = 7 * 86400                                   # fundamentals change once a quarter; re-read weekly
 SHARED = [Path(p) for p in (os.environ.get("LT_SHARED_SETTINGS") or "").split(os.pathsep) if p] or \
     [Path("/var/lib/orderblock-scanner/settings.json"), Path.home() / ".orderblock-scanner" / "settings.json"]
@@ -250,29 +250,69 @@ def _get(url):
         return r.read().decode("utf-8", errors="replace")
 
 
-def screener_page(sym):
-    """Parsed Screener page: consolidated figures if the company reports them, else standalone."""
-    if time.time() < STATE["screener_pause_until"]:
-        raise SourceError("Screener asked us to slow down; trying again in a few minutes.")
+SCR = {"gap": FUND_GAP, "crawl_until": 0.0, "user_until": 0.0, "strikes": 0, "ok_run": 0, "waiting": 0}
+
+
+def _retry_after(e):
+    try:
+        return max(5.0, min(float(e.headers.get("Retry-After") or 0), 7200.0)) if e.headers else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _slow_down(e):
+    """Screener said 429. The background reader backs off hard (10 min, doubling up to 2 hours, and reads more
+    slowly from then on); a search waits only what Screener asks for (at most 2 minutes)."""
+    ra = _retry_after(e)
+    SCR["strikes"] = min(SCR["strikes"] + 1, 5)
+    SCR["ok_run"] = 0
+    SCR["gap"] = min(SCR["gap"] * 1.6, 30.0)
+    now = time.time()
+    SCR["crawl_until"] = now + max(ra, 600 * 2 ** (SCR["strikes"] - 1))
+    SCR["user_until"] = now + min(max(ra, 45.0), 120.0)
+    STATE["screener_pause_until"] = SCR["crawl_until"]
+
+
+def screener_page(sym, user=False):
+    """Parsed Screener page: consolidated figures if the company reports them, else standalone.
+    user=True for a search: it jumps ahead of the background reader and isn't held by its long pause."""
+    now = time.time()
+    until = SCR["user_until"] if user else SCR["crawl_until"]
+    if now < until:
+        raise SourceError(f"Screener asked us to slow down; try again in {max(1, round((until - now) / 60))} min.")
     tried = []
     for kind in ("consolidated/", ""):
-        with _scr_lock:
-            wait = FUND_GAP - (time.time() - _scr_last[0])
-            if wait > 0:
-                time.sleep(wait)
-            _scr_last[0] = time.time()
+        if user:
+            SCR["waiting"] += 1
+        try:
+            while not user and SCR["waiting"]:           # searches go first
+                time.sleep(0.5)
+            with _scr_lock:
+                wait = (1.5 if user else SCR["gap"]) - (time.time() - _scr_last[0])
+                if wait > 0:
+                    time.sleep(wait)
+                _scr_last[0] = time.time()
+        finally:
+            if user:
+                SCR["waiting"] -= 1
         try:
             html = _get(SCREENER.format(urllib.parse.quote(sym, safe=""), kind))
         except urllib.error.HTTPError as e:
             if e.code == 429:
-                STATE["screener_pause_until"] = time.time() + 600
-                raise SourceError("Screener asked us to slow down; pausing for 10 minutes.") from None
+                _slow_down(e)
+                raise SourceError("Screener asked us to slow down; try again in a minute or two.") from None
             if e.code == 404:
                 tried.append("not found")
                 continue
+            if e.code == 403:
+                raise SourceError("Screener refused the request (403): it may be blocking this server.") from None
             raise SourceError(f"Screener answered {e.code}.") from None
         except (urllib.error.URLError, TimeoutError) as e:
             raise SourceError(f"Can't reach Screener: {getattr(e, 'reason', e)}") from None
+        SCR["ok_run"] += 1
+        if SCR["ok_run"] >= 50 and SCR["gap"] > FUND_GAP:   # calm again: speed back up slowly
+            SCR["gap"], SCR["ok_run"] = max(FUND_GAP, SCR["gap"] / 1.25), 0
+            SCR["strikes"] = max(0, SCR["strikes"] - 1)
         try:
             d = fundamentals.parse(html)
         except ValueError:
@@ -286,7 +326,7 @@ def screener_page(sym):
     raise SourceError(f"Screener has no page for {sym} ({', '.join(tried) or 'no figures'}).")
 
 
-def get_fund(sym, fetch=True, max_age=FUND_TTL):
+def get_fund(sym, fetch=True, max_age=FUND_TTL, user=False):
     """{"at", "data"} or {"at", "error"} for a stock; fetches if missing or old (and fetch is True)."""
     if DEMO:
         u = UNIVERSE.get(sym)
@@ -296,9 +336,9 @@ def get_fund(sym, fetch=True, max_age=FUND_TTL):
     if fresh or not fetch:
         return hit
     try:
-        rec = {"at": time.time(), "data": screener_page(sym)}
+        rec = {"at": time.time(), "data": screener_page(sym, user=user)}
     except SourceError as e:
-        if "slow down" in str(e) or "reach" in str(e):
+        if "slow down" in str(e) or "reach" in str(e) or "403" in str(e):
             if hit:
                 return hit
             raise
@@ -451,11 +491,15 @@ def stock(sym):
             sym = hits[0]["sym"]
     notes = []
     try:
-        fund = get_fund(sym)
+        fund = get_fund(sym, user=True)
     except SourceError as e:
-        return {"error": str(e), "sym": sym}
+        fund = None
+        notes.append(f"Company results not read yet: {e} Showing the price checks only for now.")
+    if (not fund or not fund.get("data")) and sym in UNIVERSE and not (fund or {}).get("error"):
+        fund = {"at": None, "data": {"name": (UNIVERSE.get(sym) or {}).get("name") or sym, "partial": True}}
     if not fund or not fund.get("data"):
-        return {"error": (fund or {}).get("error") or f"No data for {sym}.", "sym": sym}
+        err = (fund or {}).get("error") or (notes[0] if notes else f"No data for {sym}.")
+        return {"error": err, "sym": sym, "retry": bool(notes)}
     px = None
     try:
         px = get_px(sym)
@@ -466,6 +510,8 @@ def stock(sym):
         notes.append("No price history from Dhan for this stock: the trend checks are left out.")
     r = analyse(sym, fund, px)
     m, t, s, d = r["m"], r["t"], r["s"], r["d"]
+    if d.get("partial"):
+        s["score"] = None                              # a price-only score would look like a real one
     with _rows_lock:
         ROWS[sym] = ((fund.get("at"), (px or {}).get("day")), r)
     _screen_cache["at"] = 0
@@ -475,7 +521,7 @@ def stock(sym):
             "metrics": keep, "fscore_tests": m.get("fscore_tests"), "tech": t, "score": s,
             "entry": scoring.entry_note(m, t, s["verdict"]), "history": fundamentals.history(d),
             "chart": technicals.chart((px or {}).get("candles")), "pros": d.get("pros") or [], "cons": d.get("cons") or [],
-            "fund_at": fund.get("at"), "px_day": (px or {}).get("day"), "notes": notes, "demo": DEMO,
+            "partial": bool(d.get("partial")), "fund_at": fund.get("at"), "px_day": (px or {}).get("day"), "notes": notes, "demo": DEMO,
             "screener": None if DEMO else SCREENER.format(urllib.parse.quote(sym, safe=""), "")}
 
 
@@ -522,7 +568,7 @@ def fund_loop():
                     STATE["fund_error"] = None
                 except SourceError as e:
                     STATE["fund_error"] = str(e)
-                    time.sleep(max(30, STATE["screener_pause_until"] - time.time()))
+                    time.sleep(max(30, SCR["crawl_until"] - time.time()))
             STATE.update(fund_running=False, fund_current=None, fund_todo=0)
         except Exception as e:                        # noqa: BLE001 - keep crawling whatever happens
             STATE["fund_error"] = f"{type(e).__name__}: {e}"
@@ -578,7 +624,7 @@ def status():
             "screener_paused": STATE["screener_pause_until"] > time.time(),
             "px_running": STATE["px_running"], "px_progress": STATE.get("px_progress"), "px_error": STATE["px_error"],
             "px_day": STATE["px_day"], "universe_error": STATE["universe_error"],
-            "fund_gap": FUND_GAP}
+            "fund_gap": round(SCR["gap"], 1), "screener_resume": round(max(0, SCR["crawl_until"] - time.time()) / 60)}
 
 
 # ── Web server ────────────────────────────────────────────────────────────────────────────────

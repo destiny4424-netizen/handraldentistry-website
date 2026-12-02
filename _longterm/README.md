@@ -32,9 +32,9 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
 ## Where the data comes from
 - **The list**: every NSE equity (series EQ) in Dhan's instrument list, refreshed daily.
 - **Fundamentals**: each company's Screener.in page (consolidated accounts when reported, else standalone). The server
-  reads one page every 4 seconds in the background, oldest first, and re-reads each stock weekly; the first full pass
-  over ~2,000 stocks takes a few hours and the screens fill in as it goes. A searched stock is read at once. If Screener
-  answers "too many requests" it pauses 10 minutes. Screener is a third-party website: its pages can change, and heavy
+  reads one page every 6 seconds in the background (slower after Screener says "too many requests"), oldest first, and re-reads each stock weekly; the first full pass
+  over ~2,000 stocks takes several hours and the screens fill in as it goes. A searched stock is read at once, ahead of the background reader. If Screener
+  answers "too many requests" the background reader pauses (10 minutes, doubling up to 2 hours) while searches wait at most 2 minutes; meanwhile a search shows the price checks only. Screener is a third-party website: its pages can change, and heavy
   automated reading may be against its terms, so the gap is kept slow (`LT_FUND_GAP`).
 - **Prices**: Dhan daily candles (about 3 years) for every stock with fundamentals, refreshed once a day after 16:00 IST,
   and NIFTY for relative strength. Dhan keys: this app's own (Data tab, PC only) or Meridian's (read-only, as the
