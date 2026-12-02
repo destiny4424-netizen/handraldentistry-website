@@ -22,7 +22,7 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
   Avoid for now, plus **how to buy** (in parts; the zone between the 50- and 200-day averages; wait if stretched).
 - **Ready-made screens**: Top picks, Coffee Can (sales +10% and ROCE 15% every year for 10 years), Quality at a fair
   price, Magic Formula (Greenblatt), Debt-free growers, Dividend compounders, Quality in an uptrend, Great business
-  wait for price, and a ★ watchlist. Filters: **Large / Mid / Small / Micro cap** (SEBI ranks: 1–100, 101–250, 251–500, beyond; by market cap until most stocks are read), **sector** (remembered on the device) and red flags; every column sorts.
+  wait for price, and a ★ watchlist. Filters: **Large / Mid / Small / Micro cap** (SEBI ranks: 1–100, 101–250, 251–500, beyond; by market cap until most stocks are read), **sector** (a fixed list of 22: Banks, Financial services, IT, Healthcare & Pharma, Telecom, Energy, Power, Metals & Mining, Auto, FMCG, Chemicals, Cement, Realty, Construction, Capital goods & defence, Consumer durables, Retail, Media, Textiles, Logistics, Paper & others, Other; each stock is sorted in by `sectors.py` from its NSE industry on Screener, else its name; remembered on the device) and red flags; every column sorts.
 - **Search bar**: type a symbol or company name for the full report: scorecard, every check, charts (price with 50/200-day
   averages, 12 years of sales and profit, ROCE by year, promoter holding by quarter), key numbers, Screener's own notes,
   and a **handpicking checklist** (moat, pricing power, management, related parties, capital allocation, disruption,
@@ -41,7 +41,7 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
   Options Lab does). No keys: demo data with made-up companies.
 - Data is kept in `LT_DATA_DIR` (`/var/lib/long-term-picks` on the droplet): one small file per stock.
 
-Files: `fundamentals.py` (reads a Screener page, works out ratios and the F-score), `technicals.py` (trend),
+Files: `fundamentals.py` (reads a Screener page, works out ratios and the F-score), `technicals.py` (trend), `sectors.py` (sector list and matching),
 `scoring.py` (criteria, red flags, verdicts, screens), `server.py` (data, crawlers, web), `demo.py`, `static/index.html`.
 
 ## Run it

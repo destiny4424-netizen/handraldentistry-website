@@ -45,6 +45,8 @@ class Live(unittest.TestCase):
         self.assertNotIn("error", st)
         self.assertEqual(st["name"], "Example Industries Ltd")
         self.assertEqual(st["basis"], "consolidated")
+        self.assertEqual(st["sector"], "Capital goods & defence")
+        self.assertEqual(st["industry"], "Heavy Electrical Equipment")
         self.assertTrue(self.urls[0].endswith("/company/EXAMPLE/consolidated/"))
         self.assertIsNotNone(st["tech"])
         self.assertAlmostEqual(st["metrics"]["price"], 1234, delta=1)
@@ -53,6 +55,16 @@ class Live(unittest.TestCase):
         self.assertEqual(len(self.urls), n)                      # kept for a week
         rows = server.screen("all")
         self.assertEqual([r["sym"] for r in rows], ["EXAMPLE"])
+
+    def test_old_reader_pages_are_re_read(self):
+        server.stock("EXAMPLE")
+        rec = server.read("fund", "EXAMPLE")
+        rec.pop("v")
+        server.write("fund", "EXAMPLE", rec)                     # as stored by the first version
+        n = len(self.urls)
+        server.stock("EXAMPLE")
+        self.assertGreater(len(self.urls), n)
+        self.assertEqual(server.read("fund", "EXAMPLE")["v"], server.PARSER)
 
     def test_symbol_with_ampersand(self):
         server.stock("M&M")

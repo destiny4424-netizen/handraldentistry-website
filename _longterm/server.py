@@ -46,6 +46,7 @@ from urllib.parse import parse_qs, urlparse
 import demo
 import fundamentals
 import scoring
+import sectors
 import technicals
 
 HERE = Path(__file__).resolve().parent
@@ -62,6 +63,7 @@ DATA = Path(os.environ.get("LT_DATA_DIR") or Path.home() / ".long-term-picks")
 CLOUD = os.environ.get("LT_CLOUD") == "1"
 FORCE_DEMO = os.environ.get("LT_DEMO", "").lower() in ("1", "true", "yes") or "--demo" in sys.argv
 FUND_GAP = float(os.environ.get("LT_FUND_GAP", "6"))
+PARSER = 2                                             # bump to re-read pages when the reader learns more
 FUND_TTL = 7 * 86400                                   # fundamentals change once a quarter; re-read weekly
 SHARED = [Path(p) for p in (os.environ.get("LT_SHARED_SETTINGS") or "").split(os.pathsep) if p] or \
     [Path("/var/lib/orderblock-scanner/settings.json"), Path.home() / ".orderblock-scanner" / "settings.json"]
@@ -332,11 +334,12 @@ def get_fund(sym, fetch=True, max_age=FUND_TTL, user=False):
         u = UNIVERSE.get(sym)
         return {"at": time.time(), "data": demo.fundamentals(sym, u["name"])} if u else None
     hit = read("fund", sym)
-    fresh = hit and time.time() - hit.get("at", 0) < (max_age if hit.get("data") else 86400)
+    fresh = hit and time.time() - hit.get("at", 0) < (max_age if hit.get("data") else 86400) \
+        and (not hit.get("data") or hit.get("v", 1) >= PARSER)
     if fresh or not fetch:
         return hit
     try:
-        rec = {"at": time.time(), "data": screener_page(sym, user=user)}
+        rec = {"at": time.time(), "v": PARSER, "data": screener_page(sym, user=user)}
     except SourceError as e:
         if "slow down" in str(e) or "reach" in str(e) or "403" in str(e):
             if hit:
@@ -443,10 +446,17 @@ def row(sym):
     return r
 
 
+def sector_of(sym, d):
+    c = d.get("classes") or {}
+    return sectors.classify(c.get("Industry") or d.get("industry"), c.get("Broad Industry"),
+                            c.get("Sector") or d.get("sector"), c.get("Broad Sector"),
+                            d.get("name") or (UNIVERSE.get(sym) or {}).get("name"))
+
+
 def compact(r):
     m, t, s, d = r["m"], r["t"] or {}, r["s"], r["d"]
-    return {"sym": r["sym"], "name": d.get("name") or (UNIVERSE.get(r["sym"]) or {}).get("name"),
-            "sector": d.get("sector"), "industry": d.get("industry"), "fin": m.get("financial"),
+    return {"sym": r["sym"], "name": fundamentals._dedupe(d.get("name") or (UNIVERSE.get(r["sym"]) or {}).get("name") or ""),
+            "sector": sector_of(r["sym"], d), "industry": d.get("industry") or d.get("sector"), "fin": m.get("financial"),
             "mcap": m.get("market_cap"), "price": m.get("price"), "pe": m.get("pe"), "peg": m.get("peg"),
             "roce": m.get("roe") if m.get("financial") else m.get("roce"), "roe": m.get("roe"),
             "sales5": m.get("sales_cagr_5"), "profit5": m.get("profit_cagr_5"), "de": m.get("debt_equity"),
@@ -545,8 +555,8 @@ def stock(sym):
         ROWS[sym] = ((fund.get("at"), (px or {}).get("day")), r)
     _screen_cache["at"] = 0
     keep = {k: v for k, v in m.items() if k != "fscore_tests"}
-    return {"sym": sym, "name": d.get("name") or (UNIVERSE.get(sym) or {}).get("name") or sym,
-            "sector": d.get("sector"), "industry": d.get("industry"), "basis": d.get("basis"),
+    return {"sym": sym, "name": fundamentals._dedupe(d.get("name") or (UNIVERSE.get(sym) or {}).get("name") or sym),
+            "sector": sector_of(sym, d), "industry": d.get("industry") or d.get("sector"), "basis": d.get("basis"),
             "metrics": keep, "fscore_tests": m.get("fscore_tests"), "tech": t, "score": s,
             "entry": scoring.entry_note(m, t, s["verdict"]), "history": fundamentals.history(d),
             "chart": technicals.chart((px or {}).get("candles")), "pros": d.get("pros") or [], "cons": d.get("cons") or [],
@@ -586,6 +596,8 @@ def fund_loop():
             for sym in UNIVERSE:
                 hit = read("fund", sym)
                 age = time.time() - hit.get("at", 0) if hit else 1e12
+                if hit and hit.get("data") and hit.get("v", 1) < PARSER:
+                    age = max(age, FUND_TTL + 1)              # read by an older reader: re-read, after new stocks
                 if age > (FUND_TTL if hit and hit.get("data") else 86400 * 3 if hit else 0):
                     todo.append((-age, sym))
             todo.sort()
@@ -699,7 +711,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path in ("/", "/index.html"):
                 self.send(200, (HERE / "static" / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif url.path == "/api/screens":
-                self.send(200, {"screens": scoring.SCREENS, "groups": scoring.GROUPS})
+                self.send(200, {"screens": scoring.SCREENS, "groups": scoring.GROUPS, "sectors": sectors.SECTORS})
             elif url.path == "/api/screen":
                 sid = (q.get("id") or ["all"])[0]
                 rows = screen(sid if any(s["id"] == sid for s in scoring.SCREENS) else "all")
