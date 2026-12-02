@@ -589,6 +589,13 @@ function check(ok, what) {
     check(await page.$eval('#tf button.on', b => b.dataset.tf) === '15', 'screener: an HTF-KLB row opens that stock on the 15m chart');
     await page.click('.sh-close');
   }
+  // Retest ✓: breakouts and golden crosses counted only after a retest held
+  await page.click('#scSeg button[data-v="retest"]');
+  const rtOk = await page.waitForFunction(() => /15m candles · levels/.test((document.querySelector('#scBody') || {}).textContent || ''),
+    null, {timeout: 30000, polling: 1000}).then(() => true, () => false);
+  check(rtOk && /confirmed/.test(await page.textContent('#scBody .klb-sum')) && /fake-out/.test(await page.textContent('#scBody')),
+    'screener: Retest ✓ list (confirmed / waiting / fake-outs) with how a breakout is confirmed');
+  await shot('33-screener-retest');
   await page.click('#scSeg button[data-v="intraday"]');
 
   // Check a stock: the scanner's rules on any stock, right away

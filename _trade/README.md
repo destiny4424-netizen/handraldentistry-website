@@ -57,6 +57,18 @@ same droplet), compactly:
 - **When the scanner stops scanning:** if its last scan failed, it's still scanning, or (in market hours) it hasn't
   scanned for 25 minutes, a box at the top shows the scanner's own message and the problems from its health report
   (Dhan token, last scan, stocks that couldn't be fetched), with **Scan now**. Picks from an earlier day are labelled.
+- **Retest ✓ (Screener):** breakouts of key levels and golden / death crosses, counted only once a retest held
+  (`retest.py`; owner: "most of them go above the level for a minute and come back"). On closed 15-minute candles of
+  every good-volume F&O stock: (1) a candle **closes** through the level (a wick doesn't count); (2) within 8 candles
+  price comes back to it (within 0.15 × ATR) and no candle closes back through it; (3) a candle closes beyond that
+  retest candle's high (low). Then: ✅ **confirmed**, a phone alert (once a stock a day), entry = that close, stop just
+  past the retest (0.1 × ATR), target = the next level if 1.5–3R away, else 2R. A close back through the level (more
+  than 0.15 × ATR) is a ❌ **fake-out**; no retest within 2 hours is "ran away" (not chased). After a fake-out, a later
+  clean break counts again. Levels: yesterday's / last week's high and low and the daily swing highs / lows (the
+  scanner's `breakout.htf_levels`, on daily candles built from the 15-minute ones). Golden cross: the 15-minute 50 EMA
+  crossing the 200 EMA after being clearly the other side (0.25 × ATR within 25 candles; tangled averages in a flat
+  stock don't count), confirmed the same way with the 50 EMA as the level that must hold. The 15-minute candles are
+  now read for 20 days (for the 200 EMA): same number of Dhan requests. Tests: `tests/test_retest.py`.
 - **News, deals and upcoming events** on every pick (Intraday, Swing, HTF-KLB), the stock check and every stock's
   chart sheet ("News & events"), with the scanner's own helpers (`news.py` → `_scanner/events.py`): headlines from
   Google News for the last 7 days, tagged good / bad / results / **deal** (block or bulk deal, stake, order win,
