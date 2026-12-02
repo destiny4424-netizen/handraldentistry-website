@@ -326,6 +326,7 @@ const scoreColor = s => s == null ? "var(--muted)" : s >= 70 ? "var(--good)" : s
 
 const CAPS = {large: "Large", mid: "Mid", small: "Small", micro: "Micro"};
 let capSel = store.get("lt.cap", ""), CAPS_BY = "market cap";
+let SECTOR_LIST = [];
 let SCREENS = [], ROWS = [], screenId = store.get("lt.screen", "top"), sortKey = "score", sortDir = -1;
 let stars = new Set(store.get("lt.stars", []));
 
@@ -342,6 +343,7 @@ $("#nav").onclick = e => { const b = e.target.closest("button"); if (b) { show(b
 async function loadScreens() {
   const j = await api("/api/screens");
   SCREENS = j.screens;
+  SECTOR_LIST = j.sectors || [];
   SCREENS.push({id: "_stars", name: "★ Watchlist", desc: "Stocks you starred (kept on this device)."});
   $("#screens").innerHTML = SCREENS.map(s => `<button class="chip" data-id="${s.id}">${esc(s.name)}</button>`).join("");
   $("#screenList").innerHTML = SCREENS.filter(s => s.id !== "_stars" && s.id !== "all").map(s => `<p><b>${esc(s.name)}.</b> ${esc(s.desc)}</p>`).join("");
@@ -360,10 +362,11 @@ async function loadScreen() {
   if (screenId === "_stars") ROWS = ROWS.filter(r => stars.has(r.sym));
   $("#demoBadge").hidden = !j.status?.demo;
   CAPS_BY = j.caps_by || "market cap";
-  const sectors = [...new Set(ROWS.map(r => r.sector).filter(Boolean))].sort();
   const cur = $("#fSector").value || store.get("lt.sector", "");
-  $("#fSector").innerHTML = `<option value="">All sectors</option>` + sectors.map(s => `<option ${s === cur ? "selected" : ""}>${esc(s)}</option>`).join("")
-    + (cur && !sectors.includes(cur) ? `<option selected>${esc(cur)}</option>` : "");
+  const counts = {}; ROWS.forEach(r => counts[r.sector] = (counts[r.sector] || 0) + 1);
+  const list = [...SECTOR_LIST, ...Object.keys(counts).filter(x => x && !SECTOR_LIST.includes(x))];
+  $("#fSector").innerHTML = `<option value="">All sectors</option>` +
+    list.map(x => `<option value="${esc(x)}" ${x === cur ? "selected" : ""}>${esc(x)} (${counts[x] || 0})</option>`).join("");
   if (screenId === "magic") { sortKey = null; }
   renderTable(j.status);
 }
@@ -373,6 +376,8 @@ function renderTable(st) {
   $("#capNote").textContent = CAPS_BY === "rank"
     ? "Size by market-cap rank (SEBI): large 1–100, mid 101–250, small 251–500, micro beyond."
     : "Size by market cap (about where SEBI's ranks fall): large ≥ ₹1,00,000 Cr, mid ≥ ₹33,000 Cr, small ≥ ₹10,000 Cr, micro below. Switches to exact ranks once most stocks are read.";
+  const counts = {}; ROWS.forEach(r => { if (!capSel || r.cap === capSel) counts[r.sector] = (counts[r.sector] || 0) + 1; });
+  [...$("#fSector").options].forEach(o => { if (o.value) o.textContent = `${o.value} (${counts[o.value] || 0})`; });
   const sec = $("#fSector").value, clean = $("#fClean").checked, only = $("#fStar").checked;
   const txt = $("#fText").value.trim().toUpperCase();
   let rows = ROWS.filter(r => (!capSel || r.cap === capSel) && (!sec || r.sector === sec) && (!clean || !r.serious) &&

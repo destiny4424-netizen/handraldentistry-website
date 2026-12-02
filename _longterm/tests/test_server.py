@@ -57,7 +57,9 @@ class Server(unittest.TestCase):
         for s in self.get("/api/screens")["screens"]:
             rows = self.get("/api/screen?id=" + s["id"])["rows"]
             self.assertIsInstance(rows, list)
+        self.assertIn("Metals & Mining", self.get("/api/screens")["sectors"])
         rows = self.get("/api/screen?id=all")["rows"]
+        self.assertTrue({"Banks", "IT", "Metals & Mining", "Energy (oil, gas, coal)"} <= {r["sector"] for r in rows})
         self.assertEqual(len(rows), 48)
         self.assertTrue(all(0 <= r["score"] <= 100 for r in rows))
 

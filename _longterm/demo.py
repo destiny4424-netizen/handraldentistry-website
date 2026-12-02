@@ -6,7 +6,8 @@ import time
 SECTORS = [("Consumer", "FMCG"), ("Consumer", "Paints"), ("IT", "Software services"), ("Healthcare", "Pharma"),
            ("Financials", "Private bank"), ("Financials", "NBFC"), ("Industrials", "Capital goods"),
            ("Materials", "Specialty chemicals"), ("Auto", "Auto parts"), ("Energy", "Power"),
-           ("Materials", "Cement"), ("Consumer", "Retail")]
+           ("Materials", "Cement"), ("Consumer", "Retail"), ("Commodities", "Iron & Steel"),
+           ("Energy", "Refineries & Marketing"), ("Telecommunication", "Telecom - Cellular & Fixed line services")]
 WORDS = ["Aurora", "Banyan", "Cobalt", "Deccan", "Everest", "Falcon", "Granite", "Harbor", "Indus", "Jasper",
          "Kestrel", "Lotus", "Meridian", "Neem", "Orchid", "Peacock", "Quartz", "Riverstone", "Saffron", "Teak",
          "Umber", "Vega", "Willow", "Xenon", "Yamuna", "Zenith", "Amber", "Basalt", "Cedar", "Dune",

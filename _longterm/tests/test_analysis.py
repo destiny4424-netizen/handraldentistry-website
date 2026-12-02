@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import demo  # noqa: E402
 import fundamentals as F  # noqa: E402
 import scoring as S  # noqa: E402
+import sectors  # noqa: E402
 import technicals as T  # noqa: E402
 
 PAGE = open(os.path.join(os.path.dirname(__file__), "fixture_page.html"), encoding="utf-8").read()
@@ -42,6 +43,21 @@ class Parse(unittest.TestCase):
         self.assertIsNone(self.d["ranges"]["Compounded Sales Growth"]["10 Years"])
         self.assertEqual(self.d["ranges"]["Return on Equity"]["Last Year"], 20)
 
+    def test_market_links_without_titles(self):
+        page = PAGE.replace(' title="Broad Sector"', "").replace(' title="Sector"', "").replace(' title="Broad Industry"', "") \
+            .replace(' title="Industry"', "").replace('href="/x/"', 'href="/market/IN01/IN0101/IN010101/"') \
+            .replace('href="/y/"', 'href="/market/IN01/IN0101/IN010101/IN010101001/"')
+        d = F.parse(page)
+        self.assertEqual(d["classes"]["Broad Sector"], "Industrials")
+        self.assertEqual(d["classes"]["Industry"], "Heavy Electrical Equipment")
+        self.assertEqual(sectors.classify(d["industry"]), "Capital goods & defence")
+
+    def test_name_twice(self):
+        d = F.parse(PAGE.replace("Example Industries Ltd</h1>", "Example Industries Ltd <span>Example Industries Ltd</span></h1>"))
+        self.assertEqual(d["name"], "Example Industries Ltd")
+        self.assertEqual(F._dedupe("Bharti Airtel Ltd Bharti Airtel Ltd"), "Bharti Airtel Ltd")
+        self.assertEqual(F._dedupe("Tata Tata Ltd"), "Tata Tata Ltd")
+
     def test_not_a_page(self):
         with self.assertRaises(ValueError):
             F.parse("<html><body>Page not found</body></html>")
@@ -51,6 +67,29 @@ class Parse(unittest.TestCase):
         self.assertEqual(F.num("-5.5%"), -5.5)
         self.assertIsNone(F.num(""))
         self.assertEqual(F.label("Sales\xa0+"), "Sales")
+
+
+class Sectors(unittest.TestCase):
+    def test_nse_industries(self):
+        cases = {"Iron & Steel": "Metals & Mining", "Aluminium": "Metals & Mining", "Private Sector Bank": "Banks",
+                 "Public Sector Bank": "Banks", "Housing Finance Company": "Financial services",
+                 "Life Insurance": "Financial services", "Computers - Software & Consulting": "IT",
+                 "Pharmaceuticals": "Healthcare & Pharma", "Hospital": "Healthcare & Pharma",
+                 "Refineries & Marketing": "Energy (oil, gas, coal)", "Coal": "Energy (oil, gas, coal)",
+                 "Gas Transmission/Marketing": "Energy (oil, gas, coal)", "Power Generation": "Power & utilities",
+                 "Telecom - Cellular & Fixed line services": "Telecom", "Edible Oil": "FMCG", "Diversified FMCG": "FMCG",
+                 "Industrial Gases": "Chemicals & Fertilisers", "Passenger Cars & Utility Vehicles": "Auto & auto parts",
+                 "Cement & Cement Products": "Cement & building materials", "Civil Construction": "Construction & infra",
+                 "Residential, Commercial Projects": "Realty", "Paints": "Consumer durables", "Airline": "Logistics & transport",
+                 "Hotels & Resorts": "Retail & consumer services", "Heavy Electrical Equipment": "Capital goods & defence"}
+        for ind, want in cases.items():
+            self.assertEqual(sectors.classify(ind), want, ind)
+
+    def test_falls_back_to_broader_levels_and_name(self):
+        self.assertEqual(sectors.classify("Unknown thing", None, "Healthcare"), "Healthcare & Pharma")
+        self.assertEqual(sectors.classify(None, None, None, None, "ABC Steel Ltd"), "Metals & Mining")
+        self.assertEqual(sectors.classify(None), "Other")
+        self.assertIn("Other", sectors.SECTORS)
 
 
 class Metrics(unittest.TestCase):

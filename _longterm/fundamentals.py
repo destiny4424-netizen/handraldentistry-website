@@ -32,6 +32,18 @@ def label(text):
     return re.sub(r"\s*\+$", "", t).strip()
 
 
+LEVELS = ("Broad Sector", "Sector", "Broad Industry", "Industry")
+
+
+def _dedupe(name):
+    """'Bharti Airtel Ltd Bharti Airtel Ltd' -> 'Bharti Airtel Ltd' (the page's heading can hold the name twice)."""
+    w = name.split()
+    for n in range(1, len(w) // 2 + 1):
+        if len(w) % n == 0 and w == w[:n] * (len(w) // n):
+            return " ".join(w[:n])
+    return name
+
+
 class _Page(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -69,8 +81,16 @@ class _Page(HTMLParser):
                 self.li["part"] = "value"
         if tag == "h1":
             self.in_h1 = True
-        if tag == "a" and a.get("title") in ("Broad Sector", "Sector", "Broad Industry", "Industry"):
-            self.link_title, self.classes[a["title"]] = a["title"], ""
+        if tag == "a":
+            level = a.get("title") if a.get("title") in LEVELS else None
+            m = re.search(r"/market/((?:IN\d+/?)+)", a.get("href") or "")
+            if not level and m:                      # /market/IN07/IN0701/IN070101/IN070101001/: depth = level
+                depth = len([x for x in m.group(1).split("/") if x])
+                level = LEVELS[min(depth, 4) - 1]
+            if not level and "/company/compare/" in (a.get("href") or "") and not self.classes.get("Industry"):
+                level = "Industry"                   # older pages link the industry to its peer comparison
+            if level and not self.classes.get(level):
+                self.link_title, self.classes[level] = level, ""
         if tag == "div" and self.listing is None and cls.split() and cls.split()[0] in ("pros", "cons"):
             self.listing, self.listing_depth = cls.split()[0], depth
         if self.listing and tag == "li":
@@ -184,9 +204,11 @@ def parse(html):
                 top["high"], top["low"] = nums
         elif name in TOP_KEYS:
             top[TOP_KEYS[name]] = num(value)
-    data = {"name": re.sub(r"\s+", " ", p.h1).strip(), "top": top,
-            "sector": (p.classes.get("Sector") or p.classes.get("Broad Sector") or "").strip() or None,
-            "industry": (p.classes.get("Industry") or p.classes.get("Broad Industry") or "").strip() or None,
+    cls = {k: re.sub(r"\s+", " ", v).strip() or None for k, v in p.classes.items()}
+    data = {"name": _dedupe(re.sub(r"\s+", " ", p.h1).strip()), "top": top,
+            "classes": cls,
+            "sector": cls.get("Sector") or cls.get("Broad Sector"),
+            "industry": cls.get("Industry") or cls.get("Broad Industry"),
             "pros": p.pros[:8], "cons": p.cons[:8], "ranges": {}}
     for sec in SECTIONS:
         tables = p.tables.get(sec) or []
