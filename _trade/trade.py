@@ -41,7 +41,7 @@ import news as stocknews                                # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "2 Dec 2026 · Screener ranked best-first by a quality score, with its track record"
+VERSION = "2 Dec 2026 · Retest ✓: breakouts and golden crosses confirmed by a retest, with alerts"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -983,6 +983,16 @@ def watch_traded(trades=None):
     return added
 
 
+def retest_alert(rows):
+    """A breakout (or golden / death cross) that broke, came back to the level, held and moved on: one alert."""
+    if not ALERTS:
+        return
+    lines = [f"✅ {r['sym']} {'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} · {r['name']} {r['level']:,.2f} broke, retested, held · "
+             f"entry {r['entry']:,.2f} · SL {r['sl']:,.2f} · T {r['tgt']:,.2f} (1:{r['rr']:.1f})" for r in rows[:6]]
+    title = f"Retest confirmed: {rows[0]['sym']}" + (f" +{len(rows) - 1} more" if len(rows) > 1 else "")
+    ALERTS.notify("retest", title, "\n".join(lines), url="/#retest")
+
+
 def klb_alert(rows):
     """New HTF-KLB signals on the 15-minute candle that just closed: one phone alert."""
     if not ALERTS:
@@ -1591,6 +1601,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, BOT.view())
         if path == "/api/pin":
             return self.send(200, {"set": pin_set(), "hours": PIN_HOURS})
+        if path == "/api/retest":
+            return self.send(200, dict(MOVERS.retest, job=MOVERS.job) if MOVERS else {"rows": []})
         if path == "/api/klb":
             v = dict(MOVERS.klb) if MOVERS else {"rows": []}
             v.update(job=MOVERS.job if MOVERS else "", opts=dict(klb.DEFAULTS, **klb.clean_opts(SETTINGS.get("klb") or {})))
@@ -2025,7 +2037,7 @@ def main():
     threading.Thread(target=quick_loop, daemon=True).start()
     global MOVERS
     MOVERS = Movers(D, INST, now, lambda: BOT.hist if BOT else {}, lambda: SETTINGS.get("liquidity"), QUOTES,
-                    klb_opts_fn=lambda: SETTINGS.get("klb") or {}, on_klb=klb_alert)
+                    klb_opts_fn=lambda: SETTINGS.get("klb") or {}, on_klb=klb_alert, on_retest=retest_alert)
     threading.Thread(target=MOVERS.loop, args=(lambda: D.ready and bool(INST.by_key),), daemon=True).start()
     if KITE:
         STREAM = kitestream.KiteStream("ws://127.0.0.1:3094/" if DEMO else KITE_FEED,

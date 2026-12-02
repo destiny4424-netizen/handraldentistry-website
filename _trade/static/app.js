@@ -1792,15 +1792,49 @@ function renderKlbScan(el) {
   $('#klbOnly').onclick = () => { setPref('klbSigOnly', !only); renderScreener(); };
   $('#klbAllBtn').onclick = () => { setPref('klbAll', !showAll); renderScreener(); };
 }
+// Retest ✓: breakouts of key levels and golden / death crosses, counted only after a retest held (15m)
+async function loadRetest() {
+  try { S.retest = await api('/api/retest'); } catch (e) { S.retest = {rows: [], error: e.message}; }
+  if (S.tab === 'screener' && S.scSeg === 'retest') renderScreener();
+}
+function renderRetest(el) {
+  const v = S.retest;
+  if (!v) { el.innerHTML = '<div class="muted small">Loading…</div>'; return; }
+  if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
+  const rows = v.rows || [], c = v.counts || {};
+  S.rtList = rows;
+  const tag = r => ({confirmed: '<span class="pill klb-strong">✅ confirmed</span>', retesting: '<span class="pill warn">⏳ retesting</span>',
+    waiting: '<span class="pill">⏳ wait for retest</span>', 'fake-out': '<span class="pill sell">❌ fake-out</span>', 'ran away': '<span class="pill">ran away</span>'}[r.status] || '');
+  const groups = [['confirmed', 'Confirmed: broke, retested, held'], ['retesting', 'Retesting the level now'], ['waiting', 'Broke out: wait for the retest'],
+    ['fake-out', 'Fake-outs today (closed back through: avoid)']];
+  let html = `<div class="muted small sc-head">Good-volume F&amp;O stocks · 15m candles · levels: yesterday's / last week's high &amp; low, daily swings; 50/200 EMA crosses${v.at ? ` · checked ${esc(v.at)}, every 15 min` : ''}</div>
+    <div class="klb-sum"><span><b class="up">${c.confirmed || 0}</b> confirmed</span><span><b>${(c.retesting || 0) + (c.waiting || 0)}</b> waiting</span><span><b class="down">${c['fake-out'] || 0}</b> fake-outs</span></div>`;
+  let n = 0;
+  for (const [st, title] of groups) {
+    const g = rows.filter(r => r.status === st);
+    if (!g.length) continue;
+    html += `<div class="section-title">${title}</div><div class="list sc-list">${g.map(r => `<div class="item sc-row" data-rti="${rows.indexOf(r)}">
+      <div class="sc-top"><b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${tag(r)}<span class="muted small">${esc(r.at)}</span></div>
+      <div class="sc-lv"><span>${esc(r.name)} <b class="${r.side === 'BUY' ? 'up' : 'down'}">${px(r.level)}</b></span><span>broke ${esc(r.broke)}</span>${r.rvol ? `<span>${r.rvol}× vol</span>` : ''}</div>
+      ${r.status === 'confirmed' ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>Target <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>
+        <div class="sc-btns"><button class="ghost sm" data-rtt="${rows.indexOf(r)}">Trade</button><span class="muted small">tap for chart &amp; options</span></div>` : ''}
+      ${newsLine(r.sym)}</div>`).join('')}</div>`;
+    n += g.length;
+  }
+  if (!n) html += `<div class="muted small sc-empty">No breakouts of key levels or golden crosses today yet.</div>`;
+  html += `<div class="muted small sc-day">A breakout counts only when a 15-minute candle CLOSES beyond the level, price then comes back to the level within 2 hours and no candle closes back through it, and then a candle closes beyond that retest candle's high (low for sells). That's the ✅ — and the alert. Closing back through the level is a fake-out; no retest within 2 hours is not chased. Stop just past the retest; target the next level (1.5–3R) or 2R.</div>`;
+  el.innerHTML = html;
+}
 function renderScreener() {
   const v = S.sc, seg = S.scSeg, el = $('#scBody');
   setTimeout(() => {                                        // news for the stocks on screen, once
-    const syms = seg === 'klb' ? (S.klbList || []).map(x => x.sym) : (S.scList || []).map(x => x.sym);
+    const syms = seg === 'klb' ? (S.klbList || []).map(x => x.sym) : seg === 'retest' ? (S.rtList || []).map(x => x.sym) : (S.scList || []).map(x => x.sym);
     const missing = syms.filter(s => !(s in S.news));
     if (missing.length) loadNews(missing, () => { if (S.tab === 'screener') renderScreener(); });
   }, 0);
   $$('#scSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === seg));
   if (seg === 'klb') { if (!S.klbScan) loadKlbScan(); return renderKlbScan(el); }
+  if (seg === 'retest') { if (!S.retest) loadRetest(); return renderRetest(el); }
   if (!v) return;
   if (!v.ok) { el.innerHTML = `<div class="badbox">${esc(v.error || 'The scanner is not available.')}</div>`; return; }
   const st = v.status || '', bad = st === 'error' || v.overdue || st === 'scanning' || st === 'starting';
@@ -1890,7 +1924,7 @@ $('#scOut').onclick = e => {
 $('#scSeg').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   S.scSeg = b.dataset.v; try { localStorage.setItem('mt-scSeg', S.scSeg); } catch (er) { /* private mode */ }
-  renderScreener(); if (S.scSeg === 'klb') loadKlbScan();
+  renderScreener(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest();
 };
 $('#scBody').onclick = async e => {
   if (e.target.closest('#scScanNow')) {
@@ -1902,6 +1936,14 @@ $('#scBody').onclick = async e => {
     try { await api('/api/screener/backtest', {}); toast('Backtest started on the scanner. It takes a few minutes.', 'ok', 6000); } catch (er) { toast(er.message, 'bad'); }
     return;
   }
+  const rtt = e.target.closest('[data-rtt]');
+  if (rtt) {                                                // a confirmed retest: the stock's ticket with its SL and target
+    const r = (S.rtList || [])[+rtt.dataset.rtt]; if (!r) return;
+    return openTicket(r.key, r.side, {sl: String(r.sl), target: String(r.tgt),
+      note: `${r.name} ${px(r.level)} broke at ${r.broke}, retested and held: ${r.side === 'BUY' ? 'buy' : 'sell'} ~₹${px(r.entry)} · SL ₹${px(r.sl)} · target ₹${px(r.tgt)}.`});
+  }
+  const rr = e.target.closest('[data-rti]');
+  if (rr) { const r = (S.rtList || [])[+rr.dataset.rti]; if (r) openInstrument(r.key, '15'); return; }
   const kr = e.target.closest('[data-kli]');
   if (kr) { const x = (S.klbList || [])[+kr.dataset.kli]; if (x) openInstrument(x.key, '15'); return; }
   if (e.target.closest('a')) return;                        // a headline opens in the browser
@@ -1920,7 +1962,7 @@ $('#scBody').onclick = async e => {
   openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.t1),
     note: `Screener: ${x.side === 'BUY' ? 'buy above' : 'sell below'} ₹${px(x.entry)} · SL ₹${px(x.sl)} · exit ${t}. Stop-loss and target 1 are filled in.`});
 };
-setInterval(() => { if (!document.hidden && S.tab === 'screener') { loadScreener(); if (S.scSeg === 'klb') loadKlbScan(); } }, 20000);
+setInterval(() => { if (!document.hidden && S.tab === 'screener') { loadScreener(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); } }, 20000);
 
 async function loadQuick() {
   if (!qkUlsLoaded) {
@@ -2039,6 +2081,7 @@ try { const th = localStorage.getItem('mt-theme'); if (th) document.documentElem
   if (h === 'market' || h === 'chain') setTimeout(() => showTab('watch'), 0);
   if (h === 'journal') setTimeout(() => openJournal(), 800);
   if (h === 'klb') { S.scSeg = 'klb'; setTimeout(() => showTab('screener'), 0); }       // from an HTF-KLB alert
+  if (h === 'retest') { S.scSeg = 'retest'; setTimeout(() => showTab('screener'), 0); } // from a retest alert
   loadKlbScan();                                            // the chart's HTF-KLB inputs come from the server
   await loadStatus();
   renderWlTabs(); renderWl();

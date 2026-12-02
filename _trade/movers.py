@@ -25,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 
 from picks import sector_of                               # the scanner's sector list
 import klb                                                 # the owner's HTF Key Level Breakout indicator
+import retest                                              # breakouts / golden crosses confirmed by a retest
 
 IST = timezone(timedelta(hours=5, minutes=30))
 INDICES = ["NIFTY", "BANKNIFTY", "SENSEX"]        # the cards above the watchlist (owner: no FIN NIFTY, MIDCAP, VIX)
@@ -209,7 +210,7 @@ def first_touch(closed, i, side, risk):
 
 class Movers:
     def __init__(self, dhan, instruments, now_fn, daily_fn, liq_fn=lambda: {}, quotes=None,
-                 klb_opts_fn=lambda: {}, on_klb=lambda rows: None):
+                 klb_opts_fn=lambda: {}, on_klb=lambda rows: None, on_retest=lambda rows: None):
         """daily_fn(): {symbol: daily candles (oldest first, completed days)} - the auto-trader's cache.
         liq_fn(): saved changes to LIQ_DEFAULTS."""
         self.D, self.INST, self.now, self.daily_fn, self.liq_fn = dhan, instruments, now_fn, daily_fn, liq_fn
@@ -219,7 +220,9 @@ class Movers:
         self.prev_oi, self.prev_oi_day = {}, ""
         self.lock = threading.Lock()
         self.job = ""
-        self.klb_opts_fn, self.on_klb = klb_opts_fn, on_klb
+        self.klb_opts_fn, self.on_klb, self.on_retest = klb_opts_fn, on_klb, on_retest
+        self.retest = {"rows": [], "at": None, "day": ""}
+        self.retest_seen = set()                        # confirmations already alerted (symbol, day)
         self.c15 = {}                                   # symbol -> (key, closed 15-minute candles) from the last scan
         self.klb = {"rows": [], "at": None, "day": "", "stocks": 0}
         self.klb_seen = set()                           # stocks already alerted today (symbol, day)
@@ -421,8 +424,8 @@ class Movers:
         for i, (sym, (k, _)) in enumerate(uni.items()):
             self.job = f"15-minute candles {i + 1}/{len(uni)}"
             try:
-                rows = _rows(self.D.intraday(k.split(":")[1], "NSE_EQ", "EQUITY", "15",     # 12 days: 4h ATR for HTF-KLB
-                                             (t - timedelta(days=12)).strftime("%Y-%m-%d 09:15:00"),
+                rows = _rows(self.D.intraday(k.split(":")[1], "NSE_EQ", "EQUITY", "15",     # 20 days: 4h ATR, 200 EMA
+                                             (t - timedelta(days=20)).strftime("%Y-%m-%d 09:15:00"),
                                              t.strftime("%Y-%m-%d %H:%M:%S")))
             except Exception:
                 continue
@@ -455,12 +458,19 @@ class Movers:
         opts["htf"] = "240" if opts.get("htf", "auto") == "auto" else opts["htf"]
         cfg = self.liq_cfg()
         rows, day, thin, past = [], "", [], []
+        rt_rows = []
         for sym, (k, closed) in list(self.c15.items()):
             d = _date(closed[-1]["t"])
             liq = c15_liquidity(closed, d, cfg)
             if not liq["good"]:
                 thin.append(sym)
                 continue
+            ev = retest.best(retest.scan(closed))         # break -> retest -> confirm (or fake-out) today
+            if ev:
+                rt_rows.append(dict(ev, sym=sym, key=k, side="BUY" if ev["dir"] == 1 else "SELL", day=d, rvol=liq["rvol"],
+                                    sector=sector_of(sym), at=datetime.fromtimestamp((ev.get("confirm_t") or ev.get("fail_t") or
+                                                                                      ev.get("retest_t") or ev["break_t"]) + 900, IST).strftime("%H:%M"),
+                                    broke=datetime.fromtimestamp(ev["break_t"] + 900, IST).strftime("%H:%M")))
             res = klb.compute(closed, 15, opts)
             by_i = {tr["i"]: tr for tr in res["trades"]}
             # the track record: each earlier session's row for this stock, scored the same way, and what happened next
@@ -509,6 +519,20 @@ class Movers:
         self.klb = {"rows": rows, "at": self.now().strftime("%H:%M"), "day": day, "stocks": len(self.c15),
                     "thin": len(thin), "opts": dict(klb.DEFAULTS, **opts), "liq": cfg, "track": track,
                     "sessions": max((len({_date(c["t"]) for c in cl}) - 1 for _k, cl in self.c15.values()), default=0)}
+        rt_day = max((r["day"] for r in rt_rows), default="")
+        rt_rows = [r for r in rt_rows if r["day"] == rt_day]
+        rt_rows.sort(key=lambda r: (retest.RANK[r["status"]], -(r.get("confirm_t") or r.get("retest_t") or r["break_t"])))
+        self.retest = {"rows": rt_rows, "at": self.now().strftime("%H:%M"), "day": rt_day,
+                       "counts": {s: sum(1 for r in rt_rows if r["status"] == s) for s in retest.RANK}}
+        if alert:
+            fresh = self.now().timestamp() - 20 * 60
+            new = [r for r in rt_rows if r["status"] == "confirmed" and r["confirm_t"] + 900 >= fresh
+                   and (r["sym"], r["day"]) not in self.retest_seen]
+            for r in rt_rows:
+                if r["status"] == "confirmed":
+                    self.retest_seen.add((r["sym"], r["day"]))   # once a stock a day
+            if new:
+                self.on_retest(new)
         if alert:
             fresh = self.now().timestamp() - 20 * 60     # only the candle that just closed: no backlog after a restart
             new = [r for r in rows if r.get("signal") and r["t"] + 900 >= fresh and (r["sym"], r["day"]) not in self.klb_seen]
