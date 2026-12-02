@@ -446,6 +446,8 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
            "spreads_hold": summarise(held, ("condor", "bullput", "bearcall")),
            "trades": sorted(buys["base"] + spreads, key=lambda t: (t["date"], t.get("in", "")))[-600:],
            "trades_time": buys["time"][-400:]}
+    import btst                                            # BTST / STBT: the overnight setup, same days
+    rep["btst"] = btst.run(days, lot, step, cycle, sessions)
     rep["verdict"] = verdict(rep)
     return rep
 
@@ -485,6 +487,13 @@ def verdict(rep):
         lines.append(f"{label}: {tot['trades']} trades, net ₹{tot['net']:,} per lot after costs"
                      + (f"; worked: {', '.join(r['name'] for r in good)}" if good else "")
                      + (f"; lost money: {', '.join(r['name'] for r in bad)}" if bad else "") + ".")
+    b = rep.get("btst")
+    if b:
+        tot = b["rows"][-1]
+        lines.append(f"BTST / STBT (overnight): {tot['trades']} trades on {b['nights']} nights, net ₹{tot['net']:,} per lot after costs"
+                     + (f"; {b['expiry_blocked']} more night{'s' if b['expiry_blocked'] != 1 else ''} qualified but "
+                        f"{'their expiry was' if b['expiry_blocked'] != 1 else 'its expiry was'} under 5 days away "
+                        f"(the data holds only the nearest expiry)" if b["expiry_blocked"] else "") + ".")
     thin = [r["name"] for g in (rep["buys"]["base"], rep["spreads"]) for r in g if r["key"] != "all" and 0 < r["trades"] < 15]
     if thin:
         lines.append(f"Too few trades to judge: {', '.join(thin)}.")
@@ -524,12 +533,16 @@ def demo_days(sessions=200, seed=11, spot=24500.0, step=ol.STEP, cycle="WEEK", i
                 s += (pull - s) * 0.3
             ty = t_years(d, m, exp)
             atm = round(s / step) * step
+            # sellers follow the price: puts are written into a rally, calls into a fall (in day-moves from the open)
+            drift = (s - spot) / (spot * iv / 100 / math.sqrt(252))
+            f_pe, f_ce = 1 + 0.25 * max(0.0, drift), 1 + 0.25 * max(0.0, -drift)
             ch = {}
             for i in range(-10, 11):
                 k = atm + step * i
                 v = iv + 30 * math.log(k / s) ** 2 * 100
+                base = oi.get(k, (5e5, 5e5))
                 ch[k] = {kind: {"c": max(0.05, round(ol.price(s, k, ty, v, kind), 2)), "iv": round(v, 2),
-                                "oi": (oi.get(k, (5e5, 5e5))[0 if kind == "CE" else 1])} for kind in ("CE", "PE")}
+                                "oi": round(base[0] * f_ce) if kind == "CE" else round(base[1] * f_pe)} for kind in ("CE", "PE")}
             bars.append((m, round(s, 2), ch))
         spot = s
         out[d] = bars

@@ -39,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import btst
 import gex
 import livewatch
 import optionbacktest
@@ -466,6 +467,51 @@ def backtest_state(name):
     return {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
 
 
+# ── BTST view for the page ────────────────────────────────────────────────────────────────────
+_DEMO_BTST = {}
+
+
+def btst_view(name):
+    if demo():
+        return demo_btst(name)
+    today = datetime.now(IST).date().isoformat()
+    st = btst_load()
+    ev = st["today"].get(name)
+    return {"eval": ev if ev and ev.get("date") == today else None, "open": st["open"].get(name),
+            "history": [h for h in st["history"] if h.get("index") == name][:15], "live": True,
+            "market": market_now(), "lot": lot(name)}
+
+
+def demo_btst(name):
+    """Demo: the checklist on the latest made-up day where it fired (or the latest day), to show how it reads."""
+    if name in _DEMO_BTST:
+        return _DEMO_BTST[name]
+    spec, bt = INDICES[name], optionbacktest
+    days = bt.demo_days(60, spot=spec["demo_spot"], step=spec["step"], cycle=spec["cycle"], iv_range=spec["demo_iv"])
+    trading, closes = sorted(days), {d: days[d][-1][1] for d in days}
+    best = None
+    for i in range(len(trading) - 1, 0, -1):
+        d = trading[i]
+        bars = [b for b in days[d] if b[0] <= btst.DECIDE]
+        exp = bt.expiry_for(d, trading, spec["cycle"])
+        at = next((b for b in bars if b[0] >= bt.LEVELS_AT), None)
+        lv = bt.levels(at[1], at[2], bt.t_years(d, at[0], exp), spec["step"]) if at else None
+        pc = [b[1] for b in days[trading[i - 1]]]
+        rv = optionlab.realised_vol([closes[x] for x in trading[max(0, i - 21):i]] + [bars[-1][1]])
+        edays = max((exp - d).days, btst.MIN_DAYS)            # live, a later expiry is bought when the nearest is too close
+        ev = btst.evaluate(bars, {"high": max(pc), "low": min(pc), "close": pc[-1]}, lv, edays, rv, d.weekday(), 1, spec["step"])
+        if ev and best is None:
+            best = (d, ev)
+        if ev and ev["signal"]:
+            best = (d, ev)
+            break
+    d, ev = best
+    plan = btst.plan(ev["signal"], ev["spot"], ev["iv"], ev["expiry_days"], lot(name), spec["step"], sd=ev["sd"]) if ev["signal"] else None
+    _DEMO_BTST[name] = {"eval": dict(ev, date=d.isoformat()), "open": None, "history": [], "live": False,
+                        "market": False, "demo_day": d.isoformat(), "plan": plan, "lot": lot(name)}
+    return _DEMO_BTST[name]
+
+
 # ── Live trade alerts ─────────────────────────────────────────────────────────────────────────
 PUSH = webpush.Push(str(DATA), load_settings, save_settings, os.environ.get("OPT_PUBLIC_URL") or "https://localhost")
 if PUSH.available():
@@ -512,16 +558,162 @@ def snapshot(name, day, minute):
     PAPER.close_stale(day.isoformat())
     alerts = WATCH[name].on_bar(day, minute, spot, livewatch.slim_chain(chain, spot, spec["step"]), exps[0], lot(name))
     for a in alerts:
-        line = PAPER.on_alert(name, a, lot(name))            # the pretend account takes the same trade
-        if line:
-            a = dict(a, body=f"{a['body']} {line}")
-        on = name in alert_indices()
-        if on:
-            PUSH.send(a["title"], a["body"], tag=f"{name}-{a['trade']['setup']}-{a['trade']['in']}",
-                      url=f"/?index={name}&tab=plans")
-        record_alert(name, a, on and bool(PUSH.subs))
-        print(f"Alert {name}: {a['title']}", flush=True)
+        emit(name, a)
     PAPER.mark(name, WATCH[name].trades)
+    try:
+        btst_step(name, day, minute)                          # the overnight setup: checklist, entry at 15:20, exit next morning
+    except Exception as e:                                    # noqa: BLE001 - never stop the intraday alerts
+        WATCH_STATE["error"] = f"{datetime.now(IST):%H:%M} {name} BTST: {e}"
+        print("BTST:", e, flush=True)
+
+
+def emit(name, a):
+    """One alert: the paper account takes it, the phones get it, the history keeps it."""
+    line = PAPER.on_alert(name, a, lot(name))                # the pretend account takes the same trade
+    if line:
+        a = dict(a, body=f"{a['body']} {line}")
+    on = name in alert_indices()
+    if on:
+        t = a["trade"]
+        PUSH.send(a["title"], a["body"], tag=f"{name}-{t['setup']}-{t['date']}-{t['in']}", url=f"/?index={name}&tab=plans")
+    record_alert(name, a, on and bool(PUSH.subs))
+    print(f"Alert {name}: {a['title']}", flush=True)
+
+
+# ── BTST / STBT (overnight) ───────────────────────────────────────────────────────────────────
+BTST_FILE = DATA / "btst.json"
+BTST_LOCK = threading.Lock()
+
+
+def btst_load():
+    try:
+        st = json.loads(BTST_FILE.read_text())
+    except (OSError, ValueError):
+        st = {}
+    return {"open": st.get("open") or {}, "today": st.get("today") or {}, "history": st.get("history") or []}
+
+
+def btst_save(st):
+    tmp = BTST_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st))
+    os.replace(tmp, BTST_FILE)
+
+
+def prev_day_hlc(name, day):
+    """Yesterday's high, low and close: from the watcher's saved bars, else Dhan's daily candles."""
+    folder, pre = DATA / "live", f"live-{name}-"
+    for f in sorted(folder.glob(pre + "*.json"), reverse=True) if folder.exists() else []:
+        if f.stem[len(pre):] < day.isoformat():
+            try:
+                c = [b[1] for b in json.loads(f.read_text())["bars"]]
+            except (OSError, ValueError, KeyError):
+                continue
+            if c:
+                return {"high": max(c), "low": min(c), "close": c[-1]}
+    try:
+        d = dhan_post("/charts/historical", {"securityId": INDICES[name]["sid"], "exchangeSegment": "IDX_I", "instrument": "INDEX",
+                                            "expiryCode": 0, "oi": False, "fromDate": (day - timedelta(days=10)).isoformat(),
+                                            "toDate": day.isoformat()})
+        rows = [(datetime.fromtimestamp(t, IST).date(), h, lo, c) for t, h, lo, c in
+                zip(d["timestamp"], d["high"], d["low"], d["close"])]
+        rows = [r for r in rows if r[0] < day]
+        return {"high": rows[-1][1], "low": rows[-1][2], "close": rows[-1][3]} if rows else None
+    except (DhanError, KeyError, TypeError, IndexError):
+        return None
+
+
+def btst_expiry(name, day):
+    """The nearest expiry at least btst.MIN_DAYS calendar days away (NIFTY on Monday: next week's)."""
+    for e in expiries(name):
+        if (date.fromisoformat(e) - day).days >= btst.MIN_DAYS:
+            return e
+    return None
+
+
+def chain_quote(name, expiry, strike, kind):
+    """(option price, index price, option IV) from that expiry's chain."""
+    d = chain_call("/optionchain", {"UnderlyingScrip": int(INDICES[name]["sid"]), "UnderlyingSeg": "IDX_I", "Expiry": expiry})
+    ch = (d or {}).get("data") or {}
+    spot = float(ch.get("last_price") or 0)
+    for k, row in (ch.get("oc") or {}).items():
+        try:
+            if abs(float(k) - strike) < 1e-6:
+                o = (row or {}).get(kind.lower()) or {}
+                return float(o.get("last_price") or 0) or None, spot or None, float(o.get("implied_volatility") or 0) or None
+        except ValueError:
+            continue
+    return None, spot or None, None
+
+
+def btst_entry_alert(name, pos):
+    label, up = optionlab.display(name), pos["kind"] == "CE"
+    t = {"date": pos["date"], "setup": "btst" if up else "stbt", "in": btst.hhmm(btst.DECIDE), "m_in": btst.DECIDE,
+         "leg": f"BUY {int(pos['strike'])} {pos['kind']}", "px_in": pos["px_in"], "sl": round(pos["index_in"]),
+         "target": None, "risk_lot": pos["risk_lot"]}
+    exp = datetime.strptime(pos["expiry"], "%Y-%m-%d").strftime("%d %b")
+    return {"kind": "entry", "trade": t,
+            "title": f"{label} · {'BTST' if up else 'STBT'} · {t['leg']} @ ₹{pos['px_in']:.1f}",
+            "body": f"{'Strong' if up else 'Weak'} close at {pos['index_in']:,.0f}, the option sellers backing it. Held overnight "
+                    f"(expiry {exp}). Tomorrow: sell on the 9:20 close if in profit, at once on a 5-min close "
+                    f"{'below' if up else 'above'} {pos['index_in']:,.0f}, else by 9:45. "
+                    f"Risk on a normal overnight gap about ₹{pos['risk_lot']:,} a lot."}
+
+
+def btst_exit_alert(name, t):
+    label = optionlab.display(name)
+    net = t["net"]
+    return {"kind": "exit", "trade": t,
+            "title": f"{label} · {'BTST' if t['setup'] == 'btst' else 'STBT'} {t['leg'].replace('BUY ', '')}: {t['why']}",
+            "body": f"Out at ₹{t['px_out']:.1f} ({label} {t['nifty_out']:,.0f}) at {btst.hhmm(t['m_out'] + 5)}. "
+                    f"{'+' if net > 0 else '−'}₹{abs(net):,} a lot after costs (bought yesterday 15:20 at ₹{t['px_in']:.1f})."}
+
+
+def btst_step(name, day, minute):
+    """After each 5-minute candle: next morning's exit of an open BTST/STBT, and from 14:15 today's checklist,
+    final on the 15:15 candle (entry at its 15:20 close)."""
+    spec, today = INDICES[name], day.isoformat()
+    with BTST_LOCK:
+        st, changed = btst_load(), False
+        pos = st["open"].get(name)
+        if pos and pos["date"] < today and minute >= btst.FIRST:
+            px, spot, _ = chain_quote(name, pos["expiry"], pos["strike"], pos["kind"])
+            if px and spot:
+                first = pos.get("morning") != today
+                pos["morning"] = today
+                why = btst.exit_check(pos, minute, spot, px, first)
+                if why:
+                    t = btst.record(pos, pos["date"], today, minute, spot, px, why, lot(name))
+                    emit(name, btst_exit_alert(name, t))
+                    st["history"].insert(0, dict(t, index=name))
+                    del st["history"][100:]
+                    del st["open"][name]
+                else:
+                    PAPER.mark(name, [dict(btst_entry_alert(name, pos)["trade"], open=True, px_out=px)])
+                changed = True
+        if btst.OI_FROM <= minute <= btst.DECIDE:
+            w = WATCH[name]
+            with w.lock:
+                bars, exp0 = list(w.bars), w.expiry
+            at = next((b for b in bars if b[0] >= optionbacktest.LEVELS_AT), None)
+            if at and exp0:
+                lv = optionbacktest.levels(at[1], at[2], optionbacktest.t_years(day, at[0], date.fromisoformat(exp0)), spec["step"])
+                exp = btst_expiry(name, day)
+                edays = (date.fromisoformat(exp) - day).days if exp else None
+                ev = btst.evaluate(bars, prev_day_hlc(name, day), lv, edays, optionlab.realised_vol(daily_closes(name)),
+                                   day.weekday(), None, spec["step"])
+                if ev:
+                    st["today"][name] = dict(ev, date=today, expiry=exp)
+                    changed = True
+                    if minute == btst.DECIDE and ev["signal"] and name not in st["open"]:
+                        kind = ev["signal"]
+                        k = optionbacktest._strike_for(ev["spot"], kind, spec["step"])
+                        px, _, iv = chain_quote(name, exp, k, kind)
+                        pos = btst.plan(kind, ev["spot"], iv or ev["iv"], edays, lot(name), spec["step"], px=px, sd=ev["sd"])
+                        pos.update(date=today, expiry=exp)
+                        st["open"][name] = pos
+                        emit(name, btst_entry_alert(name, pos))
+        if changed:
+            btst_save(st)
 
 
 def watch_loop():
@@ -634,6 +826,8 @@ class Handler(BaseHTTPRequestHandler):
                             "phones": [{"device": p.get("device"), "since": p.get("since"), "endpoint": p["endpoint"]}
                                        for p in PUSH.subs],
                             "indices": alert_indices(), "log": PUSH.log[-10:][::-1], "live": not demo()})
+        elif url.path == "/api/btst":
+            self.send(200, btst_view(name))
         elif url.path == "/api/quotes":
             legs = [x for x in (q.get("legs") or [""])[0].split(",") if x]
             exp = (q.get("expiry") or [""])[0]

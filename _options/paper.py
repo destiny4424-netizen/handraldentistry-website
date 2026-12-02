@@ -12,7 +12,7 @@ import json
 import math
 import os
 import threading
-from datetime import datetime
+from datetime import date, datetime
 
 import optionbacktest as bt
 import optionlab as ol
@@ -143,6 +143,9 @@ class Paper:
         """A position from an earlier day that never got its exit (server down at 15:15): close it at its last mark."""
         with self.lock:
             for k, p in list(self.s["open"].items()):
+                overnight = p["setup"] in ("btst", "stbt")         # held overnight on purpose; its exit comes next morning
+                if overnight and (date.fromisoformat(today) - date.fromisoformat(p["date"])).days <= 4:
+                    continue
                 if p["date"] < today:
                     px = self.s["marks"].get(k, p["px_in"])
                     self._sell(p["index"], {"px_out": px, "out": "15:15", "m_out": 15 * 60 + 15,
