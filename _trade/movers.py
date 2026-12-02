@@ -124,7 +124,52 @@ def _slot(c):
     return ((c["t"] + 19800) % 86400 - 33300) // 900          # 15-minute slot of the session (0 = 9:15)
 
 
-def intraday_checks(closed, cross, trade, nifty15, live=True):
+class SectorClock:
+    """Each sector's average move from the previous session's close, AS OF a given candle time (so the track record
+    of past sessions sees only what was known then). From the 15-minute candles of every stock in the scan."""
+
+    def __init__(self, c15):
+        self.stocks = {}                                # symbol -> {day: [(t, close), …]}, {day: previous close}
+        for sym, (_k, closed) in c15.items():
+            by = {}
+            for c in closed:
+                by.setdefault(_date(c["t"]), []).append((c["t"], c["c"]))
+            days = sorted(by)
+            prev = {d: by[days[n - 1]][-1][1] for n, d in enumerate(days) if n}
+            self.stocks[sym] = (by, prev)
+        self.cache = {}
+
+    def at(self, t):
+        """{sector: {"pct", "n", "up"}} as of candle time t (that candle's close)."""
+        if t in self.cache:
+            return self.cache[t]
+        d = _date(t)
+        agg = {}
+        for sym, (by, prev) in self.stocks.items():
+            bars, pc = by.get(d), prev.get(d)
+            if not bars or not pc:
+                continue
+            px = None
+            for bt, c in bars:
+                if bt > t:
+                    break
+                px = c
+            if px is None:
+                continue
+            sec = sector_of(sym)
+            if sec == "Others":
+                continue
+            agg.setdefault(sec, []).append(100 * (px - pc) / pc)
+        out = {sec: {"pct": round(sum(v) / len(v), 2), "n": len(v), "up": sum(1 for x in v if x > 0)}
+               for sec, v in agg.items() if len(v) >= 2}
+        self.cache[t] = out
+        return out
+
+
+SECTOR_MIN = 0.3                                        # % a sector must be moving the trade's way
+
+
+def intraday_checks(closed, cross, trade, nifty15, live=True, sector=None):
     """What else a 15-minute breakout trade should have (shown as ✓ / ✗ on each row; None = can't tell):
       volume       the breakout candle traded 1.5× the usual for that time of day (earlier sessions)
       VWAP         buys close above the day's VWAP, sells below
@@ -132,6 +177,7 @@ def intraday_checks(closed, cross, trade, nifty15, live=True):
       daily trend  price on the right side of its average close of the last 5 sessions
       strong close the breakout candle closed in its top (bottom, for sells) 40%
       time         before 2 PM: late breakouts have little day left to reach the target
+      sector       the stock's sector is moving the trade's way today (avg 0.3% or more), at that time
       not chased   price now is within 1R of the entry (live signals only)"""
     i, side = cross["i"], cross["dir"]
     b = closed[i]
@@ -161,6 +207,8 @@ def intraday_checks(closed, cross, trade, nifty15, live=True):
         {"name": "Daily trend", "ok": ((b["c"] - avg5) * side > 0) if avg5 else None, "k": "trend"},
         {"name": "Strong close", "ok": (pos >= 0.6) if pos is not None else None, "k": "close"},
         {"name": "Before 2 PM", "ok": end <= "14:00", "k": "time"},
+        {"name": f"Sector {sector['pct']:+.1f}%" if sector else "Sector", "k": "sector",
+         "ok": (sector["pct"] * side >= SECTOR_MIN) if sector else None},
     ]
     if trade and live:
         last = closed[-1]["c"]
@@ -171,7 +219,7 @@ def intraday_checks(closed, cross, trade, nifty15, live=True):
 # The quality score (0-100) that ranks the HTF-KLB list. Weights: what decides whether a 15-minute breakout follows
 # through. An unknown check (None) counts half. "Not chased" isn't in the score (it changes as price moves);
 # a chased signal is marked instead. The list shows how each score band actually did over the past sessions.
-SCORE_W = {"signal": 20, "vol": 20, "vwap": 12, "nifty": 15, "trend": 15, "close": 10, "time": 8}   # 100 in all
+SCORE_W = {"signal": 20, "vol": 20, "vwap": 7, "nifty": 15, "trend": 15, "close": 10, "time": 3, "sector": 10}   # 100 in all
 BANDS = [("70+", 70, 101), ("50–69", 50, 70), ("under 50", 0, 50)]
 
 
@@ -222,6 +270,7 @@ class Movers:
         self.job = ""
         self.klb_opts_fn, self.on_klb, self.on_retest = klb_opts_fn, on_klb, on_retest
         self.retest = {"rows": [], "at": None, "day": ""}
+        self.sectors = {"table": [], "picks": [], "at": None}
         self.retest_seen = set()                        # confirmations already alerted (symbol, day)
         self.c15 = {}                                   # symbol -> (key, closed 15-minute candles) from the last scan
         self.klb = {"rows": [], "at": None, "day": "", "stocks": 0}
@@ -459,6 +508,8 @@ class Movers:
         cfg = self.liq_cfg()
         rows, day, thin, past = [], "", [], []
         rt_rows = []
+        clock = SectorClock(self.c15)
+        sec_at = lambda sym, t: clock.at(t).get(sector_of(sym))
         for sym, (k, closed) in list(self.c15.items()):
             d = _date(closed[-1]["t"])
             liq = c15_liquidity(closed, d, cfg)
@@ -467,6 +518,8 @@ class Movers:
                 continue
             ev = retest.best(retest.scan(closed))         # break -> retest -> confirm (or fake-out) today
             if ev:
+                sx = sec_at(sym, ev.get("confirm_t") or ev["break_t"])
+                ev["with_sector"] = None if not sx else sx["pct"] * ev["dir"] >= SECTOR_MIN
                 rt_rows.append(dict(ev, sym=sym, key=k, side="BUY" if ev["dir"] == 1 else "SELL", day=d, rvol=liq["rvol"],
                                     sector=sector_of(sym), at=datetime.fromtimestamp((ev.get("confirm_t") or ev.get("fail_t") or
                                                                                       ev.get("retest_t") or ev["break_t"]) + 900, IST).strftime("%H:%M"),
@@ -487,7 +540,8 @@ class Movers:
                     continue
                 won = first_touch(closed, x["i"], x["dir"], 1.5 * a)
                 if won is not None:
-                    past.append((klb_score(intraday_checks(closed, x, None, self.nifty15, live=False), x["why"] == "signal"), won))
+                    past.append((klb_score(intraday_checks(closed, x, None, self.nifty15, live=False,
+                                                           sector=sec_at(sym, x["t"])), x["why"] == "signal"), won))
             today = [c for c in res["crosses"] if _date(c["t"]) == d]
             if not today:
                 continue
@@ -501,7 +555,7 @@ class Movers:
                 row.update(signal=True, entry=round(tr["entry"], 2), sl=round(tr["stop"], 2), tgt=round(tr["tgt"], 2),
                            rr=round(tr["rr"], 2), status=tr.get("status") or "OPEN",
                            r=round(tr["r"], 2) if tr.get("r") is not None else None)
-            row["checks"] = intraday_checks(closed, c, tr, self.nifty15)
+            row["checks"] = intraday_checks(closed, c, tr, self.nifty15, sector=sec_at(sym, c["t"]))
             row["score"] = klb_score(row["checks"], bool(tr))
             row["chased"] = any(x.get("k") == "chase" and x["ok"] is False for x in row["checks"])
             row["strong"] = bool(tr) and all(x["ok"] for x in row["checks"] if x["ok"] is not None)
@@ -521,7 +575,25 @@ class Movers:
                     "sessions": max((len({_date(c["t"]) for c in cl}) - 1 for _k, cl in self.c15.values()), default=0)}
         rt_day = max((r["day"] for r in rt_rows), default="")
         rt_rows = [r for r in rt_rows if r["day"] == rt_day]
-        rt_rows.sort(key=lambda r: (retest.RANK[r["status"]], -(r.get("confirm_t") or r.get("retest_t") or r["break_t"])))
+        rt_rows.sort(key=lambda r: (retest.RANK[r["status"]], not r.get("with_sector"),
+                                    -(r.get("confirm_t") or r.get("retest_t") or r["break_t"])))
+        # sector rotation: today's sectors strongest first, and the best setup in the 3 strongest (buys) and 3 weakest (sells)
+        last_t = max((cl[-1]["t"] for _k, cl in self.c15.values() if cl), default=0)
+        table = sorted(({"name": k, **v} for k, v in clock.at(last_t).items()), key=lambda x: -x["pct"])
+        picks = []
+        for sec, side in [(x, "BUY") for x in table[:3] if x["pct"] > 0] + [(x, "SELL") for x in table[::-1][:3] if x["pct"] < 0]:
+            cand = ([("retest", r) for r in rt_rows if r["sector"] == sec["name"] and r["side"] == side and r["status"] == "confirmed"] +
+                    [("klb", r) for r in rows if r["sector"] == sec["name"] and r["side"] == side and r["score"] >= 50] +
+                    [("retest", r) for r in rt_rows if r["sector"] == sec["name"] and r["side"] == side and r["status"] in ("retesting", "waiting")])
+            if cand:
+                src, r = cand[0]
+                picks.append({"sector": sec["name"], "pct": sec["pct"], "side": side, "src": src, "sym": r["sym"], "key": r["key"],
+                              "what": (f"{r['name']} {r['level']:,.2f}: {r['status']}" if src == "retest" else
+                                       f"HTF-KLB score {r['score']}" + (" · signal" if r.get("signal") else "")),
+                              "entry": r.get("entry"), "sl": r.get("sl"), "tgt": r.get("tgt")})
+            else:
+                picks.append({"sector": sec["name"], "pct": sec["pct"], "side": side, "src": None})
+        self.sectors = {"table": table, "picks": picks, "at": self.now().strftime("%H:%M")}
         self.retest = {"rows": rt_rows, "at": self.now().strftime("%H:%M"), "day": rt_day,
                        "counts": {s: sum(1 for r in rt_rows if r["status"] == s) for s in retest.RANK}}
         if alert:

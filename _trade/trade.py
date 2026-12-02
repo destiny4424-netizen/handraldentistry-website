@@ -41,7 +41,7 @@ import news as stocknews                                # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "2 Dec 2026 · Retest ✓: breakouts and golden crosses confirmed by a retest, with alerts"
+VERSION = "2 Dec 2026 · Sector rotation: strongest / weakest sectors and the best setup in each"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1602,10 +1602,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/pin":
             return self.send(200, {"set": pin_set(), "hours": PIN_HOURS})
         if path == "/api/retest":
-            return self.send(200, dict(MOVERS.retest, job=MOVERS.job) if MOVERS else {"rows": []})
+            return self.send(200, dict(MOVERS.retest, job=MOVERS.job, sectors=MOVERS.sectors) if MOVERS else {"rows": []})
         if path == "/api/klb":
             v = dict(MOVERS.klb) if MOVERS else {"rows": []}
-            v.update(job=MOVERS.job if MOVERS else "", opts=dict(klb.DEFAULTS, **klb.clean_opts(SETTINGS.get("klb") or {})))
+            v.update(job=MOVERS.job if MOVERS else "", opts=dict(klb.DEFAULTS, **klb.clean_opts(SETTINGS.get("klb") or {})),
+                     sectors=MOVERS.sectors if MOVERS else {})
             return self.send(200, v)
         if path == "/api/market":
             return self.send(200, MOVERS.snapshot())
