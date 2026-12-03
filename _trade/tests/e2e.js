@@ -612,6 +612,18 @@ function check(ok, what) {
   await page.waitForSelector('#tkSl');
   check(await page.inputValue('#tkSl') === String(lkSl) && (await page.textContent('#sheetBody h2')).includes('SBIN'),
     "screener: Trade opens the stock's ticket with the stop-loss filled in");
+  const oddsWait = () => page.waitForFunction(() => /Target first [\d.]+%/.test(document.querySelector('#tkOdds').textContent),
+    null, {timeout: 20000}).then(() => true, () => false);
+  let oddsOk = await oddsWait();
+  if (!oddsOk && /already past/.test(await page.textContent('#tkOdds'))) {   // the pretend price ran past the plan: widen it
+    const ltp = parseFloat((await page.textContent('#tkLtp')).replace(/,/g, ''));
+    await page.fill('#tkSl', (ltp * 0.98).toFixed(2)); await page.fill('#tkTgt', (ltp * 1.03).toFixed(2));
+    await page.click('#tkOdds [data-odds]');
+    oddsOk = await oddsWait();
+  }
+  check(oddsOk && await page.$$eval('#tkOdds .odds-fan polyline', p => p.length) > 10,
+    `ticket: odds check, target or stop first over 10,000 replays (${(await page.textContent('#tkOdds .odds-nums').catch(() => '')).replace(/\s+/g, ' ').trim()})`);
+  await shot('30b-odds');
   await page.click('.sh-close');
   await page.fill('#scSym', 'NOTASTOCK');
   await page.click('#scGo');
