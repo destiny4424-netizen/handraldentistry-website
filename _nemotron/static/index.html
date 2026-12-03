@@ -175,7 +175,7 @@ function render() {
   $("#dhanNote").textContent = S.cloud ? "On the server this app uses Meridian's Dhan keys (renewed there each day)."
     : (S.dhan ? `Using Dhan keys from ${S.dhan}.` : "No Dhan keys yet: the scans use demo candles.");
   $("#dhanFields").classList.toggle("hide", S.cloud);
-  if (!$("#model").value && document.activeElement !== $("#model")) $("#model").value = S.model;
+  if (document.activeElement !== $("#model")) $("#model").value = S.model;
   if (tab === "settings") return;
 
   const res = S.results[tab];

@@ -86,6 +86,12 @@ class Server(unittest.TestCase):
         self.assertNotIn("good-key", json.dumps(s))
         self.assertEqual(json.loads(Path(TMP, "settings.json").read_text())["nvidia_key"], "good-key")
 
+        # A model the key can't use: the server moves to one it can, and remembers it.
+        self.call("/api/settings", {"model": "nvidia/nemotron-3-super-120b-a12b"})   # reviews again by itself
+        s = self.wait(lambda s: s["model"] == "nvidia/nemotron-3-nano-30b-a3b"
+                      and s["results"]["swing"]["review"]["model"] == "nvidia/nemotron-3-nano-30b-a3b")
+        self.assertNotIn("review_error", s["results"]["swing"])
+
         # Intraday scan, and results survive on disk.
         self.call("/api/scan", {"mode": "intraday"})
         s = self.wait(lambda s: not s["running"] and s["results"].get("intraday", {}).get("review"))
