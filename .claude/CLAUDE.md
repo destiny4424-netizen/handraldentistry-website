@@ -22,8 +22,8 @@ The Clinic Photos app (`photos/`) keeps photos only on the phone; Ortho Assess (
 - `_options/` — Index Options Lab, NIFTY weekly / BANK NIFTY monthly options lab and backtest on Dhan data; runs on the droplet
   as `index-options` (port 3070, not published; see its README). Test with `python3 -m unittest discover tests` and,
   with `python3 server.py --demo` running, load it in headless Chromium.
-- `_longterm/` — Long Term Picks, long-term stock picker (fundamentals from Screener.in, prices from Dhan, scorecard,
-  red flags, screens and stock search); runs on the droplet as `long-term-picks` (port 3080, not published; see its README).
+- `_longterm/` — Long Term Picks, long-term stock and mutual-fund picker (fundamentals from Screener.in, prices from Dhan,
+  fund NAVs from AMFI/mfapi.in; scorecard, red flags, screens, stock and fund search, plans and alerts); runs on the droplet as `long-term-picks` (port 3080, not published; see its README).
   Test with `python3 -m unittest discover tests` and, with `python3 server.py --demo` running, `node tests/e2e.js`
   (headless Chromium).
 - `_trade/` — Handral Trading Desk (installed on the droplet as `meridian-trade`), trading app that places real orders on the owner's Dhan account; runs on the droplet

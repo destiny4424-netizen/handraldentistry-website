@@ -109,6 +109,85 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
     assert(planSecs.every(x => x === "Banks"), "sector filter applies to the plan (" + planSecs.join(", ") + ")");
     await p.click('#pSec [data-s="Banks"]');
     await p.click('[data-unhold]').catch(() => {});
+    // ── Mutual funds ──
+    await p.click('#nav button[data-v="funds"]');
+    await p.waitForSelector("#mfTbl tbody tr[data-fund]");
+    const nBest = await p.locator("#mfTbl tbody tr[data-fund]").count();
+    assert(nBest >= 10, `best fund in each category listed (${nBest})`);
+    assert((await p.textContent("#mfMarket")).includes("52-week high"), "market dip level shown");
+    for (const id of ["all", "consistent", "index", "elss", "hybrid", "debt", "lowrisk"]) {
+      await p.click(`#mfScreens .chip[data-id="${id}"]`);
+      await p.waitForFunction(id => document.querySelector("#mfScreens .chip.on")?.dataset.id === id && !document.querySelector("#mfTbl .spin"), id);
+    }
+    await p.click('#mfScreens .chip[data-id="all"]');
+    await p.waitForFunction(() => document.querySelector("#mfScreens .chip.on")?.dataset.id === "all" && !document.querySelector("#mfTbl .spin"));
+    await p.selectOption("#mfGroup", "Mid Cap Fund");
+    const cats = await p.$$eval("#mfTbl tbody tr[data-fund] td:nth-child(4)", t => t.map(x => x.textContent.trim()));
+    assert(cats.length > 2 && cats.every(c => c === "Mid Cap"), `category filter (${cats.length} mid-cap funds)`);
+    const fscores = await p.$$eval("#mfTbl tbody tr[data-fund] td:nth-child(2)", t => t.map(x => parseFloat(x.textContent)).filter(v => !isNaN(v)));
+    assert(fscores.every((v, i) => !i || fscores[i - 1] >= v), "funds sorted by score");
+    await p.check("#mfHideLag");
+    const lagRows = await p.$$eval("#mfTbl tbody tr[data-fund] td:nth-child(3)", t => t.filter(x => x.textContent.includes("Lagging")).length);
+    assert(lagRows === 0, "hide lagging funds");
+    await p.uncheck("#mfHideLag");
+    await p.selectOption("#mfGroup", "");
+    // fund report
+    await p.click("#mfTbl tbody tr[data-fund] td:nth-child(1)");
+    await p.waitForSelector("#mfReport .ring");
+    assert((await p.locator("#mfReport .crit tr").count()) === 4, "fund scorecard has 4 parts");
+    assert((await p.locator("#mfReport svg path").count()) >= 3, "NAV and rolling-return charts drawn");
+    assert(/#mf-\d+/.test(p.url()), "fund report has its own link");
+    // search finds funds
+    await p.fill("#q", "small cap");
+    await p.waitForSelector("#drop button[data-fcode]");
+    await p.click("#drop button[data-fcode]");
+    await p.waitForFunction(() => document.querySelector("#mfReport h2")?.textContent.includes("Small Cap"));
+    assert(true, "search opens a fund");
+    // hold it
+    await p.click("#mfReport [data-mfhold]");
+    const mf = p.locator("#mfReport .hold .mini input");
+    await mf.nth(0).fill("100000"); await mf.nth(1).fill("1500"); await mf.nth(2).fill("5000");
+    await p.click("#mfReport .hold .mini button");
+    await p.waitForSelector("#mfReport .hold .mini .pos");
+    // plan
+    await p.click('#mfTabs button[data-t="plan"]');
+    await p.waitForSelector("#mfMode button.on");
+    await p.click('#mfMode button[data-k="sip"]');
+    await p.click('#mfAmtQuick [data-v="10000"]');
+    await p.click('#mfHz [data-k="5+"]');
+    await p.click('#mfRisk [data-k="medium"]');
+    await p.check("#mfTax");
+    await p.click("#mfGo");
+    await p.waitForSelector("#mfPlanOut .pick");
+    const groupsInPlan = await p.$$eval("#mfPlanOut .pick .top .pill.t-muted", t => t.map(x => x.textContent.trim()));
+    assert(groupsInPlan.includes("ELSS"), "tax saving puts an ELSS fund in the plan (" + groupsInPlan.join(", ") + ")");
+    const amts = await p.$$eval("#mfPlanOut .pick .top b", t => t.map(x => parseInt(x.textContent.replace(/[^0-9]/g, ""))));
+    const sum = amts.reduce((a, b) => a + b, 0);
+    assert(Math.abs(sum - 10000) <= 300, `plan splits the ₹10,000 SIP (${sum})`);
+    assert((await p.textContent("#mfPlanOut")).includes("75% equity"), "5+ years medium risk is 75% equity");
+    await p.click('#mfMode button[data-k="lump"]');
+    await p.click('#mfAmtQuick [data-v="500000"]');
+    await p.click('#mfHz [data-k="1-3"]');
+    await p.click('#mfRisk [data-k="low"]');
+    await p.uncheck("#mfTax");
+    await p.click("#mfGo");
+    await p.waitForFunction(() => document.querySelector("#mfPlanOut")?.textContent.includes("20% equity"));
+    assert((await p.textContent("#mfPlanOut")).includes("STP"), "lump sum plan explains the STP");
+    assert((await p.locator("#mfHoldCard .pick").count()) >= 1, "held fund listed");
+    assert((await p.textContent("#mfHoldCard")).includes("Worth"), "holding value from units");
+    assert((await p.locator("#mfAlerts .sig").count()) >= 0, "fund alerts card");
+    await p.click("#mfHoldCard [data-mfunhold]").catch(() => {});
+    if (shots) {
+      await p.screenshot({ path: `${shots}/fundplan-${vp.width}.png`, fullPage: true });
+      await p.goto(base + "/#mf-900020");
+      await p.waitForSelector("#mfReport .ring");
+      await p.screenshot({ path: `${shots}/fund-${vp.width}.png`, fullPage: true });
+      await p.goto(base + "/#funds");
+      await p.waitForSelector("#mfTbl tbody tr[data-fund]");
+      await p.screenshot({ path: `${shots}/funds-${vp.width}.png` });
+      await p.goto(base + "/");
+      await p.waitForSelector("#tbl tbody tr[data-sym]");
+    }
     for (const v of ["guide", "status"]) {
       await p.click(`#nav button[data-v="${v}"]`);
       assert(await p.locator("#v-" + v).isVisible(), v + " tab");

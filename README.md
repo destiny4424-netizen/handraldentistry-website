@@ -309,8 +309,10 @@ curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistr
 `_longterm/` is a separate app for finding Indian stocks worth holding for years. It scores every NSE stock out of 100 on
 fundamentals (quality, growth, financial strength, value) and the long-term trend, lists red flags, offers ready-made
 screens (Coffee Can, Magic Formula, quality at a fair price, debt-free growers and more), and has a search bar for a full
-report on any one stock. It never places orders. Fundamentals come from Screener.in, prices from Dhan (Meridian's keys
-when Meridian is on the same droplet). Details: `_longterm/README.md`.
+report on any one stock. A Funds tab does the same for mutual funds (every Direct Growth fund scored within its
+category, a SIP / lump-sum plan, fund holdings and alerts). It never places orders. Fundamentals come from Screener.in,
+prices from Dhan (Meridian's keys when Meridian is on the same droplet), fund NAVs from AMFI and mfapi.in.
+Details: `_longterm/README.md`.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistry-website/main/_longterm/deploy/install.sh | sudo bash

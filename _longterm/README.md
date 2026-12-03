@@ -1,4 +1,4 @@
-# Long Term Picks (Indian stocks worth holding for years)
+# Long Term Picks (Indian stocks and mutual funds worth holding for years)
 
 An app of its own, separate from the Trading Desk (`_trade/`), the Options Lab (`_options/`) and Meridian (`_scanner/`).
 It looks for stocks to buy and hold for years, not for trades. It never places orders.
@@ -45,7 +45,22 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
   the server keeps that device's plan, ★ list, holdings and push subscription in `devices.json` (no names). On iPhone,
   alerts need the app added to the Home Screen (iOS 16.4+). Notifications use `webpush.py` (a copy of the Options Lab's)
   and python3-cryptography, which the installer and updater install.
-- **How we pick** tab: the scorecard, the screens, and further criteria for handpicking, buying, holding and selling.
+- **Funds tab (mutual funds)**: every open-ended **Direct plan, Growth option** fund (no ETFs, no IDCW), each compared
+  only with its own category (index funds with funds on the same index) and scored out of 100 (`funds.py`):
+  consistency 30 (how often its 3-year return, at each month-end of the last 5 years, beat the category's middle fund),
+  returns 25 (3- and 5-year, ranked), risk 25 (worst fall, volatility, share of NIFTY's falling months taken),
+  risk-adjusted 20 (Sharpe, Sortino at a 6.5% risk-free rate). Funds under 3 years old aren't scored. Flags: lagging
+  (below the category's middle fund on 1-year return at each of the last 4 quarter-ends), falls more than the market.
+  Lists: best in each category, consistent equity, equity that falls less, index, ELSS, hybrid, debt, all; a category
+  filter; a report per fund (NAV vs NIFTY, rolling 3-year returns vs the category, key numbers, top peers). The search
+  bar finds funds too. **My fund plan** (`fundplan.py`): SIP or lump sum, horizon and risk set the equity share
+  (20–90%), split across large / flexi / mid / small cap (ELSS for tax saving, a Nifty 50 index fund if chosen) and
+  debt categories by horizon; the top fund of each category with alternatives; lump sums move in by STP over 3–12
+  months. **Fund holdings** (invested, units, SIP) show value, gain and what to do; **fund alerts** to the phone: a held
+  or planned fund starts lagging (with the category's best fund to switch to), NIFTY falls 10 / 15 / 20% below its
+  52-week high (top up), equity drifts more than 10 points from the plan (rebalance).
+- **How we pick** tab: the scorecard, the screens, how funds are picked, and further criteria for handpicking, buying,
+  holding and selling.
 
 ## Where the data comes from
 - **The list**: every NSE equity (series EQ) in Dhan's instrument list, refreshed daily.
@@ -57,10 +72,16 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
 - **Prices**: Dhan daily candles (about 3 years) for every stock with fundamentals, refreshed once a day after 16:00 IST,
   and NIFTY for relative strength. Dhan keys: this app's own (Data tab, PC only) or Meridian's (read-only, as the
   Options Lab does). No keys: demo data with made-up companies.
-- Data is kept in `LT_DATA_DIR` (`/var/lib/long-term-picks` on the droplet): one small file per stock.
+- **Mutual funds**: AMFI's daily NAV file (`www.amfiindia.com/spages/NAVAll.txt`) every 4 hours and late evening, each
+  new NAV added to the stored history; each fund's full history once from mfapi.in (one fund a second, about half an
+  hour for all, re-read monthly). "The market" for funds is the oldest Nifty 50 index fund's NAV (NIFTY with dividends).
+  Expense ratio and fund size aren't in these files: the report says to check them. Demo: made-up funds (`demofunds.py`).
+- Data is kept in `LT_DATA_DIR` (`/var/lib/long-term-picks` on the droplet): one small file per stock, one per fund in `mf/`.
 
 Files: `fundamentals.py` (reads a Screener page, works out ratios and the F-score), `technicals.py` (trend), `signals.py` (buy and exit signals), `planner.py` (plans), `webpush.py` (alerts), `sectors.py` (sector list and matching),
-`scoring.py` (criteria, red flags, verdicts, screens), `server.py` (data, crawlers, web), `demo.py`, `static/index.html`.
+`scoring.py` (criteria, red flags, verdicts, screens), `funds.py` (fund files, measures, category scoring),
+`fundplan.py` (fund plans), `mf.py` (fund data, lists, reports, fund alerts), `server.py` (data, crawlers, web), `demo.py`,
+`demofunds.py`, `static/index.html`.
 
 ## Run it
 ```bash

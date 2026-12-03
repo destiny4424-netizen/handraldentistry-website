@@ -14,6 +14,8 @@ Where the data comes from:
     relative strength.
 Analysis: fundamentals.py (page reader and ratios), technicals.py (trend), scoring.py (scorecard, red flags,
 screens). Page: static/index.html.
+Mutual funds (the Funds tab): every Direct plan, Growth option fund from AMFI's daily NAV file, with each fund's
+history from mfapi.in; scored within its category (funds.py), plans (fundplan.py), kept and served by mf.py.
 
 Dhan keys, in order: keys saved in this app (Settings; LT_DATA_DIR/settings.json), else Meridian's saved keys
 (LT_SHARED_SETTINGS, default /var/lib/orderblock-scanner/settings.json or ~/.orderblock-scanner/settings.json),
@@ -45,6 +47,7 @@ from urllib.parse import parse_qs, urlparse
 
 import demo
 import fundamentals
+import mf
 import planner
 import scoring
 import sectors
@@ -669,7 +672,8 @@ def status():
             "screener_paused": STATE["screener_pause_until"] > time.time(),
             "px_running": STATE["px_running"], "px_progress": STATE.get("px_progress"), "px_error": STATE["px_error"],
             "px_day": STATE["px_day"], "universe_error": STATE["universe_error"],
-            "fund_gap": round(SCR["gap"], 1), "screener_resume": round(max(0, SCR["crawl_until"] - time.time()) / 60)}
+            "fund_gap": round(SCR["gap"], 1), "screener_resume": round(max(0, SCR["crawl_until"] - time.time()) / 60),
+            "mf": mf.status()}
 
 
 # ── Plans, holdings, signals and phone alerts ─────────────────────────────────────────────────
@@ -697,6 +701,7 @@ def _save_json(path, obj):
 
 
 DEVICES = _load_json(DEV_FILE, {})
+mf.init(DATA, DEMO)
 SIGS = _load_json(SIG_FILE, {"day": None, "history": []})
 
 
@@ -772,7 +777,8 @@ def me(did):
             "push": {"available": PUSH.available() and not DEMO, "key": PUSH.public_key() if PUSH.available() else None,
                      "on": bool(dev.get("endpoint") and any(x["endpoint"] == dev["endpoint"] for x in PUSH.subs))},
             "horizons": {k: v["label"] for k, v in planner.HORIZONS.items()},
-            "risks": {k: v["label"] for k, v in planner.RISKS.items()}, "sectors": sectors.SECTORS, "demo": DEMO}
+            "risks": {k: v["label"] for k, v in planner.RISKS.items()}, "sectors": sectors.SECTORS, "demo": DEMO,
+            "funds": mf.me(dev.get("mf") or {})}
 
 
 def my_syms(dev):
@@ -859,6 +865,28 @@ def notify_devices(today, by):
     save_devices()
 
 
+def notify_funds(new):
+    """Fund alerts (lagging fund, market dip, rebalance) to each phone with a fund plan or fund holdings."""
+    for did, dev in list(DEVICES.items()):
+        ep, mfd = dev.get("endpoint"), dev.get("mf") or {}
+        if not ep or not (mfd.get("plan") or mfd.get("holdings")):
+            continue
+        sent = set(dev.get("sent") or [])
+        lines = [x for x in mf.alert_lines(mfd, new) if x[0] not in sent]
+        if not lines:
+            continue
+        if len(lines) == 1:
+            PUSH.send(lines[0][1], lines[0][2], tag=lines[0][0], url="/#funds", only=[ep])
+        else:
+            PUSH.send(f"{len(lines)} alerts for your funds", "\n".join(t for _, t, _ in lines[:5]), tag="mf-daily",
+                      url="/#funds", only=[ep])
+        dev["sent"] = (list(sent) + [k for k, _, _ in lines])[-300:]
+    save_devices()
+
+
+mf.on_events = notify_funds
+
+
 def signals_loop():
     """Runs the day's signal check once the day's prices are in (live), or at once on the stored prices."""
     while True:
@@ -879,6 +907,25 @@ def post_me(path, body):
         return 400, {"error": "This browser has no device id; reload the page."}
     if path == "/api/plan":
         return 200, make_plan(did, body)
+    if path == "/api/mfplan":
+        p = mf.plan(body)
+        dev.setdefault("mf", {}).update(plan=p, prefs=p["prefs"])
+        dev["seen"] = time.time()
+        save_devices()
+        return 200, p
+    if path == "/api/me/fund":
+        mfd = dev.setdefault("mf", {})
+        code = str(body.get("code") or "")
+        hs = [h for h in mfd.get("holdings") or [] if h["code"] != code]
+        if not body.get("remove"):
+            h, err = mf.clean_holding(body)
+            if err:
+                return 400, {"error": err}
+            hs.append(h)
+        mfd["holdings"] = hs[-60:]
+        dev["seen"] = time.time()
+        save_devices()
+        return 200, {"ok": True}
     if path == "/api/me/watch":
         dev["watch"] = [w for w in (body.get("watch") or []) if isinstance(w, str) and SYMBOL_RE.match(w)][:200]
     elif path == "/api/me/prefs":
@@ -908,7 +955,8 @@ def post_me(path, body):
         dev["endpoint"] = body["subscription"]["endpoint"]
         save_devices()
         PUSH.send("Long Term Picks alerts are on", "You'll get a notification when a stock in your plan, watchlist or "
-                  "holdings gives a buy or exit signal (checked each evening after the close).", tag="welcome",
+                  "holdings gives a buy or exit signal, or one of your funds needs attention (checked each evening).",
+                  tag="welcome",
                   only=[dev["endpoint"]])
     elif path == "/api/push/unsubscribe":
         if dev.get("endpoint"):
@@ -975,7 +1023,14 @@ class Handler(BaseHTTPRequestHandler):
                 rows = screen(sid if any(s["id"] == sid for s in scoring.SCREENS) else "all")
                 self.send(200, {"rows": rows, "status": status(), "caps_by": _cap_cache.get("_by", "market cap")})
             elif url.path == "/api/search":
-                self.send(200, {"hits": search((q.get("q") or [""])[0])})
+                qq = (q.get("q") or [""])[0]
+                self.send(200, {"hits": search(qq), "funds": mf.search(qq, 6)})
+            elif url.path == "/api/funds":
+                sid = (q.get("id") or ["best"])[0]
+                self.send(200, {"rows": mf.screen(sid), "screens": mf.funds.SCREENS, "groups": mf.groups(),
+                                "market": mf.market(), "status": mf.status(), "demo": DEMO})
+            elif url.path == "/api/fund":
+                self.send(200, mf.fund((q.get("code") or [""])[0]))
             elif url.path == "/api/stock":
                 self.send(200, stock((q.get("symbol") or [""])[0]))
             elif url.path == "/api/me":
@@ -1002,7 +1057,7 @@ class Handler(BaseHTTPRequestHandler):
             assert isinstance(body, dict)
         except (ValueError, AssertionError):
             return self.send(400, {"error": "Bad request"})
-        if path.startswith(("/api/plan", "/api/me/", "/api/push/")):
+        if path.startswith(("/api/plan", "/api/mfplan", "/api/me/", "/api/push/")):
             code, ans = post_me(path, body)
             return self.send(code, ans)
         if path == "/api/settings":
@@ -1023,8 +1078,10 @@ def main():
         STATE["universe_error"] = str(e)
         print("Stock list:", e, flush=True)
     if not DEMO:
-        for fn in (fund_loop, px_loop, universe_loop):
+        for fn in (fund_loop, px_loop, universe_loop, mf.loop):
             threading.Thread(target=fn, daemon=True).start()
+    if not DEMO and mf.INFO:
+        threading.Thread(target=mf.rescore, daemon=True).start()   # score stored fund data at once
     if PUSH.available():
         PUSH.public_key()                              # make the server's push key now
     threading.Thread(target=signals_loop, daemon=True).start()
