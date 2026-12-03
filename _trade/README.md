@@ -57,6 +57,14 @@ same droplet), compactly:
 - **When the scanner stops scanning:** if its last scan failed, it's still scanning, or (in market hours) it hasn't
   scanned for 25 minutes, a box at the top shows the scanner's own message and the problems from its health report
   (Dhan token, last scan, stocks that couldn't be fetched), with **Scan now**. Picks from an earlier day are labelled.
+- **Odds check (order ticket, `odds.py`, `GET /api/odds`):** before a trade, the rest of the session replayed 10,000
+  times from the stock's own 15-minute candles of the last ~20 sessions: each remaining candle drawn at random from
+  the same time of day (±1 slot; the 09:15 gap candle never mixed), scaled to today's swings (0.5×–2×), checked
+  against the stop and the target (a candle touching both counts as the stop; neither by 15:15 = squared off). Shows
+  target first / stop first / neither, the win rate the R:R needs to pay, the average R, the usual time to target and
+  60 of the paths. Opens by itself for screener plans; any ticket with an SL and target has the 🎲 button. After the
+  close it replays the next session. A simulation, not a prediction. (Idea from a "Time Machine" in an Instagram
+  reel; that repo has no such tool, so this is our own.)
 - **Sector rotation (Screener, top of HTF-KLB and Retest ✓):** each sector's average move from yesterday's close (its
   F&O stocks, at least 2), strongest and weakest three, and the best setup in each: a BUY in the 3 strongest, a SELL
   in the 3 weakest (a confirmed retest first, then an HTF-KLB score of 50+, then a retest in progress). New score check

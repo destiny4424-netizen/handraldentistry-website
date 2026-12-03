@@ -640,6 +640,7 @@ async function openTicket(key, side, preset = {}) {
     priceTouched: !!preset.price, note: preset.note || ''};
   renderTicket();
   pollQuotes();
+  if (preset.note && preset.sl && preset.target) checkOdds();   // a screener plan: show its odds straight away
 }
 async function loadTicketRules(t) {
   let lv;
@@ -678,6 +679,7 @@ function renderTicket() {
       <button class="sh-close" aria-label="Close">✕</button></div>
     ${t.exit ? '<div class="okbox">Closing your position. Check the quantity and price, then review.</div>' : ''}
     ${t.note ? `<div class="okbox sc-note">${esc(t.note)}</div>` : ''}
+    <div id="tkOdds" class="odds">${oddsHtml(t)}</div>
     <div class="side"><button data-side="BUY" class="buy ${t.side === 'BUY' ? 'on' : ''}">BUY</button><button data-side="SELL" class="sell ${t.side === 'SELL' ? 'on' : ''}">SELL</button></div>
     <div class="seg" id="tkProd">${products.map(([v, l]) => `<button data-v="${v}" class="${t.product === v ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="seg" id="tkType">${types.map(([v, l]) => `<button data-v="${v}" class="${t.type === v ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -713,6 +715,7 @@ function renderTicket() {
   if ($('#tkConfirm')) $('#tkConfirm').onchange = () => { t.confirm = $('#tkConfirm').checked; };
   ['tkLots', 'tkPrice', 'tkTrig', 'tkTgt', 'tkSl'].forEach(id => { const el = $('#' + id); if (el) el.oninput = () => { if (id === 'tkPrice') t.priceTouched = true; if (id === 'tkLots') t.lotsTouched = true; readTicket(); syncTicketFields(); }; });
   $('#tkRevPref').onchange = () => { setPref('review', $('#tkRevPref').checked); readTicket(); renderTicket(); };
+  $('#tkOdds').onclick = e => { if (e.target.closest('[data-odds]')) checkOdds(); };
   $('#tkReview').onclick = () => (pref('review', false) ? reviewOrder() : sendNow());
 }
 // One tap: straight to Dhan. The server still runs every check (loss limit, rules, size, double tap); only an
@@ -735,6 +738,50 @@ async function sendNow() {
     if (e.data && e.data.needs_big_ok) return reviewOrder();
     $('#tkMsg').innerHTML = ((e.data && e.data.problems) || [e.message]).map(p => `<div class="badbox">${esc(p)}</div>`).join('');
   }
+}
+// ---- odds check: the rest of the session replayed 10,000 times from this stock's own 15-minute candles ----------
+async function checkOdds() {
+  const t = S.ticket; if (!t) return;
+  readTicket();
+  const entry = (t.type === 'MARKET' ? 0 : parseFloat(t.price)) || S.quotes[t.key]?.ltp || parseFloat(t.price) || 0;
+  const sl = parseFloat(t.sl) || 0, tgt = parseFloat(t.target) || 0;
+  if (!sl || !tgt) { t.odds = {error: 'Fill in a stop-loss and a target first'}; return showOdds(t); }
+  t.odds = {loading: true}; showOdds(t);
+  let r;
+  try {
+    r = await api(`/api/odds?key=${encodeURIComponent(t.key)}&side=${t.side}&entry=${entry}&sl=${sl}&tgt=${tgt}`);
+  } catch (e) { r = {error: e.message || 'Could not check'}; }
+  if (S.ticket !== t) return;
+  t.odds = r; showOdds(t);
+}
+function showOdds(t) { const el = $('#tkOdds'); if (el && S.ticket === t) el.innerHTML = oddsHtml(t); }
+function oddsFan(o) {
+  const W = 320, H = 110, all = o.fan.flat().concat([o.sl, o.tgt]), lo = Math.min(...all), hi = Math.max(...all);
+  const x = i => 4 + (W - 8) * i / Math.max(1, o.candles), y = v => 4 + (H - 8) * (hi - v) / ((hi - lo) || 1);
+  const buy = o.side === 'BUY';
+  const paths = o.fan.map(p => {
+    const end = p[p.length - 1], won = buy ? end >= o.tgt : end <= o.tgt, lost = buy ? end <= o.sl : end >= o.sl;
+    return `<polyline class="${won ? 'up' : lost ? 'down' : 'flat'}" points="${p.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"/>`;
+  }).join('');
+  const line = (v, c, l) => `<line class="${c}" x1="0" x2="${W}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text x="${W - 2}" y="${(y(v) - 2).toFixed(1)}" text-anchor="end">${l} ${px(v)}</text>`;
+  return `<svg class="odds-fan" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${paths}${line(o.tgt, 'tg', 'Target')}${line(o.entry, 'en', 'Entry')}${line(o.sl, 'st', 'Stop')}</svg>`;
+}
+function oddsHtml(t) {
+  const o = t.odds;
+  if (!o) return `<button class="ghost sm" data-odds>🎲 Odds: target or stop first?</button>`;
+  if (o.loading) return `<div class="muted small">🎲 Replaying the rest of the session 10,000 times…</div>`;
+  if (o.error) return `<div class="small"><span class="muted">🎲 ${esc(o.error)}</span> <button class="ghost sm" data-odds>Try again</button></div>`;
+  const need = Math.round(100 / (1 + o.rr)), mins = m => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60 ? (m % 60) + 'm' : ''}` : `${m}m`;
+  const good = o.target > need;
+  return `<div class="odds-head"><b>🎲 Odds</b> <span class="muted small">${o.n.toLocaleString('en-IN')} replays from ${esc(o.from)}${o.today ? '' : ' (next session)'}</span>
+      <button class="ghost sm" data-odds title="Check again with the stop-loss and target as they are now">↻</button></div>
+    <div class="odds-bar"><span class="up" style="width:${o.target}%"></span><span class="flat" style="width:${o.open}%"></span><span class="down" style="width:${o.stop}%"></span></div>
+    <div class="odds-nums"><span>Target first <b class="up">${o.target}%</b></span><span>Stop first <b class="down">${o.stop}%</b></span><span>Neither by 3:15 <b>${o.open}%</b></span></div>
+    <div class="small">At 1:${o.rr} a trade pays off if the target comes first more than <b>${need}%</b> of the time: <b class="${good ? 'up' : 'down'}">${good ? 'yes' : 'no'}</b> ·
+      average ${o.avg_r > 0 ? '+' : ''}${o.avg_r}R a trade${o.median_min ? ` · target usually in ${mins(o.median_min)}` : ''}</div>
+    <details class="odds-more"><summary class="muted small">See ${o.fan.length} of the replays · how it works</summary>
+      ${oddsFan(o)}
+      <div class="muted small">Simulation, not a prediction: candles drawn at random from this stock's last ${o.days} sessions at the same time of day${o.vol !== 1 ? `, scaled to today's swings (×${o.vol})` : ''}. A candle touching both counts as the stop.</div></details>`;
 }
 function readTicket() {
   const t = S.ticket; if (!t || !$('#tkLots')) return;

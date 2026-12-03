@@ -38,10 +38,11 @@ import quick                                            # noqa: E402
 import stream                                           # noqa: E402
 import screener                                         # noqa: E402
 import news as stocknews                                # noqa: E402
+import odds                                             # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "2 Dec 2026 · Sector rotation: strongest / weakest sectors and the best setup in each"
+VERSION = "3 Dec 2026 · Odds check: 10,000 replays of the rest of the session, target or stop first"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1205,6 +1206,36 @@ def candles(key, tf):
     return {"rows": [[int(a), o, h, l, c, v] for a, o, h, l, c, v in zip(*(d[k] for k in ks))]}
 
 
+# ---- odds check: replay the rest of the session, target first or stop first ------------------
+ODDS_CACHE = {}                                          # key -> (time fetched, 15-minute candles)
+
+
+def odds_bars(key):
+    """20 sessions of 15-minute candles: the scanner's copy when it has the stock, else Dhan (kept 5 minutes)."""
+    if MOVERS:
+        for k, closed in list(MOVERS.c15.values()):
+            if k == key and closed:
+                return closed
+    hit = ODDS_CACHE.get(key)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    d = candles(key, "15")
+    if d.get("error"):
+        raise ValueError(d["error"])
+    bars = [{"t": r[0], "o": r[1], "h": r[2], "l": r[3], "c": r[4], "v": r[5]} for r in d.get("rows", [])]
+    ODDS_CACHE[key] = (time.time(), bars)
+    return bars
+
+
+def odds_check(q):
+    try:
+        entry, sl, tgt = (float(q.get(k) or 0) for k in ("entry", "sl", "tgt"))
+        bars = odds_bars(q.get("key", ""))
+    except ValueError as e:
+        return {"error": str(e)}
+    return odds.simulate(bars, q.get("side", "BUY"), entry, sl, tgt, now())
+
+
 # ---- rules mode -----------------------------------------------------------------------------
 RULES = None
 
@@ -1601,6 +1632,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, BOT.view())
         if path == "/api/pin":
             return self.send(200, {"set": pin_set(), "hours": PIN_HOURS})
+        if path == "/api/odds":
+            return self.send(200, odds_check(q))
         if path == "/api/retest":
             return self.send(200, dict(MOVERS.retest, job=MOVERS.job, sectors=MOVERS.sectors) if MOVERS else {"rows": []})
         if path == "/api/klb":
