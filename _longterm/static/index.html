@@ -144,6 +144,13 @@
   .sig:last-child { border-bottom: 0; }
   .sig small { color: var(--muted); display: block; }
   .form { display: grid; gap: 8px; max-width: 420px; }
+  .drop .mf { font-style: normal; font-size: 10.5px; font-weight: 700; color: var(--violet); border: 1px solid var(--violet);
+              border-radius: 5px; padding: 0 4px; margin-right: 2px; }
+  .tabs2 { margin: 2px 0 14px; }
+  .mkt { display: flex; gap: 10px 18px; flex-wrap: wrap; align-items: baseline; }
+  .mkt b { font-size: 18px; }
+  .alloc { display: flex; height: 12px; border-radius: 9px; overflow: hidden; margin: 8px 0; background: var(--line); }
+  .alloc i { display: block; height: 100%; }
   @media (max-width: 640px) {
     header { position: static; }
     nav { gap: 2px; flex-wrap: nowrap; }
@@ -165,15 +172,16 @@
 <body>
 <header>
   <div class="top">
-    <div class="brand">Long Term Picks<small>Indian stocks worth holding for years</small></div>
+    <div class="brand">Long Term Picks<small>Indian stocks and mutual funds worth holding for years</small></div>
     <div class="search">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="q" type="search" placeholder="Search a stock: symbol or company name" autocomplete="off" spellcheck="false" aria-label="Search a stock">
+      <input id="q" type="search" placeholder="Search a stock or mutual fund" autocomplete="off" spellcheck="false" aria-label="Search a stock or mutual fund">
       <div class="drop" id="drop" hidden></div>
     </div>
     <nav id="nav">
       <button data-v="screens" class="on">Screens</button>
       <button data-v="interact">Interact</button>
+      <button data-v="funds">Funds</button>
       <button data-v="stock">Stock</button>
       <button data-v="guide">How we pick</button>
       <button data-v="status">Data</button>
@@ -242,6 +250,60 @@
         <p class="small muted" style="margin-top:-6px">Score 60+ and no serious red flag. Checked each evening after the close.</p>
         <div id="mktSigs"></div></div>
     </div>
+  </section>
+
+  <!-- Mutual funds -->
+  <section id="v-funds" hidden>
+    <div class="seg tabs2" id="mfTabs"><button data-t="list">Best funds</button><button data-t="plan">My fund plan &amp; holdings</button></div>
+    <div class="card mkt" id="mfMarket"></div>
+    <div id="mfList">
+      <div class="chips" id="mfScreens"></div>
+      <div class="muted small" id="mfDesc"></div>
+      <div class="filters">
+        <label>Category <select id="mfGroup"><option value="">All categories</option></select></label>
+        <label><input type="checkbox" id="mfHideLag"> Hide lagging funds</label>
+        <input type="text" id="mfText" placeholder="Filter by name or fund house…">
+        <span class="muted small" id="mfCount"></span>
+      </div>
+      <div class="tablewrap"><table id="mfTbl">
+        <thead><tr>
+          <th class="l" data-k="name">Fund</th><th data-k="score">Score</th><th class="l" data-k="verdict">Verdict</th>
+          <th class="l" data-k="group">Category</th><th data-k="ret_1y">1y</th><th data-k="cagr_3y">3y a yr</th>
+          <th data-k="cagr_5y">5y a yr</th><th data-k="consistency" title="Share of monthly 3-year periods it beat the category's middle fund">Beats category</th>
+          <th data-k="max_dd" title="Worst fall in 5 years">Worst fall</th><th data-k="down_capture" title="Share of NIFTY's falls it took (equity)">Down capture</th>
+          <th data-k="sharpe">Sharpe</th><th data-k="age">Age</th>
+        </tr></thead><tbody></tbody></table></div>
+      <div class="empty" id="mfEmpty" hidden></div>
+    </div>
+    <div id="mfPlanView" hidden>
+      <div class="card">
+        <h2>Plan my mutual funds</h2>
+        <p class="small muted" style="margin-top:-4px">The app splits your money between equity and debt for how long you'll
+          stay invested, picks the top fund of each category, and alerts this phone when a fund starts lagging, the market dips
+          (top-up time) or your mix needs rebalancing.</p>
+        <div class="form2">
+          <div class="seg" id="mfMode"><button data-k="sip">Monthly SIP</button><button data-k="lump">Lump sum</button></div>
+          <label class="fl"><span id="mfAmtLabel">Amount (₹)</span>
+            <input id="mfAmt" type="text" inputmode="numeric" placeholder="e.g. 10,000" autocomplete="off"></label>
+          <div class="chips" id="mfAmtQuick"></div>
+          <div class="fl">How long will you stay invested?</div>
+          <div class="seg" id="mfHz"></div>
+          <div class="fl">How much ups and downs can you take?</div>
+          <div class="seg" id="mfRisk"></div>
+          <label class="small"><input type="checkbox" id="mfTax"> Save tax under 80C (ELSS, old tax regime; 3-year lock-in)</label>
+          <label class="small"><input type="checkbox" id="mfIndex"> Use an index fund for the large-cap part (lowest cost)</label>
+          <div><button class="btn" id="mfGo">Suggest my funds</button></div>
+        </div>
+      </div>
+      <div id="mfPlanOut"></div>
+      <div class="card" id="mfHoldCard"></div>
+      <div class="card"><h3>Fund alerts</h3>
+        <p class="small muted" style="margin-top:-6px">For the funds in your plan and holdings: lagging its category for a year
+          (with the fund to switch to), market dips of 10 / 15 / 20% (top-up time) and rebalancing. Phone notifications use the
+          same switch as stocks: <a href="#interact">turn alerts on in Interact</a>.</p>
+        <div id="mfAlerts"></div></div>
+    </div>
+    <div id="mfReport" hidden></div>
   </section>
 
   <section id="v-stock" hidden>
@@ -344,9 +406,43 @@
       </ul>
     </div>
 
+    <div class="card" id="mfGuide">
+      <h2>How mutual funds are picked</h2>
+      <p>Only <b>Direct plans with the Growth option</b> (no distributor commission, nothing paid out, so returns compound).
+        Each fund is compared only with funds of its own category (a small-cap fund against small-cap funds; an index fund
+        against funds on the same index), and scored out of 100:</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Part</th><th>Points</th><th>What is checked</th></tr></thead>
+        <tbody>
+          <tr><td><b>Consistency</b></td><td>30</td><td>At every month-end of the last 5 years, did its 3-year return beat the
+            category's middle fund? 80%+ of the time gets full marks. Consistency matters more than one great year.</td></tr>
+          <tr><td><b>Returns</b></td><td>25</td><td>3- and 5-year yearly returns, ranked in the category.</td></tr>
+          <tr><td><b>Risk</b></td><td>25</td><td>Worst fall in 5 years, how much it swings, and (equity) how much of NIFTY's
+            falling months it took (down capture).</td></tr>
+          <tr><td><b>Risk-adjusted</b></td><td>20</td><td>Sharpe and Sortino ratios: return above a 6.5% risk-free rate per unit of risk.</td></tr>
+        </tbody></table></div>
+      <h3>Flags and verdicts</h3>
+      <ul>
+        <li><b>Lagging:</b> below the category's middle fund on 1-year return at each of the last 4 quarter-ends. The app
+          alerts you to switch to the category's best fund (switching is a sale: mind exit load and tax).</li>
+        <li><b>New fund:</b> under 3 years of history: not scored until it has a record.</li>
+        <li><b>Falls more than the market:</b> took over 110% of NIFTY's falling months.</li>
+        <li>Verdicts: <span class="pill t-good">Top fund</span> 70+, <span class="pill t-ok">Good</span> 55+,
+          <span class="pill t-muted">Average</span> 40+, <span class="pill t-bad">Below its category</span> under 40.</li>
+      </ul>
+      <h3>Before you invest, also check</h3>
+      <ul>
+        <li><b>Expense ratio</b> (not in AMFI's daily file): lower is better, especially for index and debt funds.</li>
+        <li><b>Fund size:</b> very small funds can close; very large small-cap funds can struggle to deploy money.</li>
+        <li><b>Manager change:</b> a fund's record belongs to the manager who made it.</li>
+        <li><b>Overlap:</b> two flexi-cap funds often hold the same stocks; one per category is enough.</li>
+        <li><b>Debt funds:</b> credit quality (prefer AAA / government) and duration that matches when you need the money.</li>
+      </ul>
+    </div>
+
     <div class="card small muted">
       <b>Sources.</b> Fundamentals from each company's Screener.in page (consolidated accounts when reported), prices from
-      Dhan. Numbers can be late or wrong; always read the annual report before investing. This app is a research tool, not
+      Dhan; mutual-fund NAVs from AMFI (history via mfapi.in). Numbers can be late or wrong; always read the annual report before investing. This app is a research tool, not
       investment advice. Banks and NBFCs skip the debt and cash-flow tests, which don't fit lenders.
     </div>
   </section>
@@ -389,9 +485,10 @@ function show(v) {
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
   if (v === "status") loadStatus();
   if (v === "interact" && typeof loadMe === "function" && ME) loadMe();
+  if (v === "funds" && typeof loadFunds === "function") loadFunds();
   window.scrollTo(0, 0);
 }
-$("#nav").onclick = e => { const b = e.target.closest("button"); if (b) { show(b.dataset.v); if (b.dataset.v === "stock") history.replaceState(null, "", location.pathname + (curSym ? "#" + curSym : "")); } };
+$("#nav").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.v === "funds") { history.replaceState(null, "", location.pathname + "#funds"); mfTab(MF.tab === "report" ? "list" : MF.tab); } show(b.dataset.v); if (b.dataset.v === "stock") history.replaceState(null, "", location.pathname + (curSym ? "#" + curSym : "")); };
 
 // ── Screens ─────────────────────────────────────────────────────────────
 async function loadScreens() {
@@ -485,21 +582,23 @@ async function doSearch() {
   const q = $("#q").value.trim();
   if (!q) { $("#drop").hidden = true; return; }
   const j = await api("/api/search?q=" + encodeURIComponent(q));
-  hits = j.hits || []; hi = hits.length ? 0 : -1;
+  hits = [...(j.hits || []), ...(j.funds || [])]; hi = hits.length ? 0 : -1;
   drawDrop(q);
 }
 function drawDrop(q) {
   const d = $("#drop");
-  d.innerHTML = hits.map((h, i) => `<button class="${i === hi ? "on" : ""}" data-sym="${esc(h.sym)}"><b>${esc(h.sym)}</b><span>${esc(h.name)}</span>${h.score != null ? `<em class="small" style="color:${scoreColor(h.score)}">${h.score}</em>` : ""}</button>`).join("")
+  d.innerHTML = hits.map((h, i) => h.code
+    ? `<button class="${i === hi ? "on" : ""}" data-fcode="${esc(h.code)}"><b><em class="mf">FUND</em></b><span>${esc(h.name)} · ${esc(GROUP_SHORT(h.group))}</span>${h.score != null ? `<em class="small" style="color:${scoreColor(h.score)}">${h.score}</em>` : ""}</button>`
+    : `<button class="${i === hi ? "on" : ""}" data-sym="${esc(h.sym)}"><b>${esc(h.sym)}</b><span>${esc(h.name)}</span>${h.score != null ? `<em class="small" style="color:${scoreColor(h.score)}">${h.score}</em>` : ""}</button>`).join("")
     || `<button data-sym="${esc(q.toUpperCase())}"><b>${esc(q.toUpperCase())}</b><span>Not in the NSE list: try anyway</span></button>`;
   d.hidden = false;
 }
 $("#q").onkeydown = e => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!hits.length) return; hi = (hi + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length; drawDrop(); }
-  else if (e.key === "Enter") { e.preventDefault(); const q = $("#q").value.trim(); if (!q) return; openStock(hi >= 0 && hits[hi] ? hits[hi].sym : q.toUpperCase()); }
+  else if (e.key === "Enter") { e.preventDefault(); const q = $("#q").value.trim(); if (!q) return; const h = hi >= 0 ? hits[hi] : null; h && h.code ? openFund(h.code) : openStock(h ? h.sym : q.toUpperCase()); }
   else if (e.key === "Escape") $("#drop").hidden = true;
 };
-$("#drop").onclick = e => { const b = e.target.closest("button"); if (b) openStock(b.dataset.sym); };
+$("#drop").onclick = e => { const b = e.target.closest("button"); if (!b) return; b.dataset.fcode ? openFund(b.dataset.fcode) : openStock(b.dataset.sym); };
 document.addEventListener("click", e => { if (!e.target.closest(".search")) $("#drop").hidden = true; });
 
 // ── Stock report ────────────────────────────────────────────────────────
@@ -683,7 +782,12 @@ async function loadStatus() {
     ${s.screener_paused ? `<p class="small neg">Screener asked us to slow down. The background reader is paused for about ${s.screener_resume} min and then reads more slowly; searches still try straight away.</p>` : ""}
     ${s.fund_error ? `<p class="small neg">Results: ${esc(s.fund_error)}</p>` : ""}
     <p class="small">Prices: ${s.px_running ? `<span class="spin"></span>updating ${s.px_progress ? s.px_progress[0] + " / " + s.px_progress[1] : ""}` : s.px_day ? "up to " + esc(s.px_day) : "not yet"}${s.px_error ? ` · <span class="neg">${esc(s.px_error)}</span>` : ""}</p>
-    <p class="small muted">Dhan keys: ${s.keys_from ? "from " + esc(s.keys_from) + " (" + esc(s.client_id) + ")" : "none"}</p>`;
+    <p class="small muted">Dhan keys: ${s.keys_from ? "from " + esc(s.keys_from) + " (" + esc(s.client_id) + ")" : "none"}</p>
+    <h3 style="margin-top:16px">Mutual funds</h3>
+    <p>Direct Growth funds in AMFI's list: <b>${fmt(s.mf.funds, 0)}</b> · NAV histories: <b>${fmt(s.mf.histories, 0)}</b> · scored: <b>${fmt(s.mf.scored, 0)}</b></p>
+    <p class="small">NAVs up to ${esc(s.mf.nav_day || "–")}${s.mf.navall_at ? " · AMFI list read " + new Date(s.mf.navall_at * 1000).toLocaleString("en-IN") : ""}
+      ${s.mf.hist_current ? ` · <span class="spin"></span>reading histories, ${fmt(s.mf.hist_todo, 0)} to go` : ""}</p>
+    ${s.mf.navall_error ? `<p class="small neg">AMFI: ${esc(s.mf.navall_error)}</p>` : ""}${s.mf.hist_error ? `<p class="small neg">Histories: ${esc(s.mf.hist_error)}</p>` : ""}`;
   $("#keysCard").hidden = s.cloud;
 }
 $("#saveKeys").onclick = async () => {
@@ -834,11 +938,272 @@ async function enablePush() {
   const j = await post("/api/push/subscribe", {subscription: sub.toJSON(), name: isIOS() ? "iPhone" : (navigator.platform || "phone")});
   if (j.error) throw new Error(j.error);
 }
+// ── Mutual funds ────────────────────────────────────────────────────────
+const GROUP_SHORT = g => String(g || "").replace(/ Fund$/, "").replace("Dynamic Asset Allocation or ", "");
+let MF = {rows: [], screen: store.get("lt.mfscreen", "best"), sort: "score", dir: -1, tab: "list", code: null, screens: [], groups: []};
+let MFME = null, mfPref = store.get("lt.mfprefs", {mode: "sip", amount: "", horizon: "5+", risk: "medium", tax: false, index: false});
+const MF_RISK = {low: "Large companies and debt: smaller falls.", medium: "Large, flexi, mid and some small caps.", high: "More mid and small caps: bigger swings, more growth."};
+
+function mfTab(t) {
+  MF.tab = t;
+  $("#mfList").hidden = t !== "list"; $("#mfPlanView").hidden = t !== "plan"; $("#mfReport").hidden = t !== "report";
+  document.querySelectorAll("#mfTabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  if (t === "plan") loadMfMe();
+}
+$("#mfTabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; mfTab(b.dataset.t); history.replaceState(null, "", location.pathname + (b.dataset.t === "plan" ? "#funds-plan" : "#funds")); window.scrollTo(0, 0); };
+
+async function loadFunds() {
+  if (MF.tab === "list") $("#mfTbl tbody").innerHTML = `<tr><td colspan="12" class="l"><span class="spin"></span>Loading funds…</td></tr>`;
+  const j = await api("/api/funds?id=" + encodeURIComponent(MF.screen));
+  MF.rows = j.rows || []; MF.screens = j.screens || []; MF.groups = j.groups || [];
+  $("#demoBadge").hidden = !j.demo;
+  $("#mfScreens").innerHTML = MF.screens.map(s => `<button class="chip ${s.id === MF.screen ? "on" : ""}" data-id="${s.id}">${esc(s.name)}</button>`).join("");
+  $("#mfDesc").textContent = (MF.screens.find(s => s.id === MF.screen) || {}).desc || "";
+  const cur = $("#mfGroup").value || store.get("lt.mfgroup", "");
+  const counts = {}; MF.rows.forEach(r => counts[r.group] = (counts[r.group] || 0) + 1);
+  let lastA = null, opts = `<option value="">All categories</option>`;
+  for (const g of MF.groups) {
+    if (g.asset !== lastA) { if (lastA) opts += `</optgroup>`; opts += `<optgroup label="${esc(g.asset)}">`; lastA = g.asset; }
+    opts += `<option value="${esc(g.group)}" ${g.group === cur ? "selected" : ""}>${esc(GROUP_SHORT(g.group))} (${counts[g.group] || 0})</option>`;
+  }
+  $("#mfGroup").innerHTML = opts + (lastA ? "</optgroup>" : "");
+  drawMarket(j.market);
+  renderFunds(j.status);
+}
+function drawMarket(m) {
+  if (!m || m.below_high == null) { $("#mfMarket").innerHTML = `<span class="small muted">Market level: waiting for fund data.</span>`; return; }
+  const col = m.below_high >= 10 ? "var(--good)" : m.below_high >= 5 ? "var(--warn)" : "var(--muted)";
+  $("#mfMarket").innerHTML = `<div><span class="small muted">NIFTY (with dividends) vs its 52-week high</span><br><b style="color:${col}">${m.below_high > 0 ? "−" + fmt(m.below_high, 1) + "%" : "at the high"}</b></div>
+    <div class="small" style="flex:1;min-width:200px">${esc(m.tip || "")} <span class="muted">Top-up alerts come at 10, 15 and 20% below the high. NAVs to ${esc(m.day || "–")}.</span></div>`;
+}
+function renderFunds(st) {
+  const g = $("#mfGroup").value, lag = $("#mfHideLag").checked, txt = $("#mfText").value.trim().toLowerCase();
+  let rows = MF.rows.filter(r => (!g || r.group === g) && (!lag || !r.lagging) && (!txt || (r.name + " " + r.house + " " + r.group).toLowerCase().includes(txt)));
+  const k = MF.sort;
+  if (k) rows.sort((a, b) => { const x = a[k], y = b[k]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * MF.dir; });
+  $("#mfCount").textContent = `${rows.length} fund${rows.length === 1 ? "" : "s"}`;
+  const empty = $("#mfEmpty");
+  empty.hidden = rows.length > 0;
+  if (!rows.length) empty.innerHTML = st && !MF.rows.length && st.scored === 0
+    ? `<span class="spin"></span>Reading fund data from AMFI: ${fmt(st.histories, 0)} of ${fmt(st.funds, 0)} fund histories so far. This takes about half an hour the first time.`
+    : "No funds match. Try another list or category.";
+  $("#mfTbl tbody").innerHTML = rows.slice(0, 500).map(r => `<tr data-fund="${esc(r.code)}">
+    <td class="l"><b>${esc(r.name)}</b><span class="nm">${esc(r.house)}${r.asset ? " · " + esc(r.asset) : ""}</span></td>
+    <td><span class="bar"><i style="width:${r.score ?? 0}%;background:${scoreColor(r.score)}"></i></span><b>${r.score ?? "–"}</b></td>
+    <td class="l"><span class="pill t-${r.tone}">${esc(r.verdict)}</span>${r.flags ? ` <span class="small muted">⚑${r.flags}</span>` : ""}</td>
+    <td class="l small">${esc(GROUP_SHORT(r.group))}</td><td>${sign(r.ret_1y)}</td><td>${sign(r.cagr_3y)}</td><td>${sign(r.cagr_5y)}</td>
+    <td>${r.consistency == null ? "–" : r.consistency + "%"}</td><td>${fmt(r.max_dd, 0, "%")}</td>
+    <td>${r.down_capture == null ? "–" : r.down_capture + "%"}</td><td>${fmt(r.sharpe, 2)}</td><td>${fmt(r.age, 0)}y</td></tr>`).join("");
+}
+$("#mfScreens").onclick = e => { const b = e.target.closest(".chip"); if (!b) return; MF.screen = b.dataset.id; store.set("lt.mfscreen", MF.screen); loadFunds(); };
+$("#mfGroup").onchange = () => { store.set("lt.mfgroup", $("#mfGroup").value); renderFunds(); };
+$("#mfHideLag").onchange = () => renderFunds();
+$("#mfText").oninput = () => renderFunds();
+$("#mfTbl thead").onclick = e => { const th = e.target.closest("th"); if (!th) return; const k = th.dataset.k;
+  MF.dir = MF.sort === k ? -MF.dir : (["name", "group", "verdict", "max_dd", "down_capture", "age"].includes(k) ? 1 : -1);
+  if (k === "max_dd" && MF.sort !== k) MF.dir = -1;
+  MF.sort = k; renderFunds(); };
+
+function multiLine(labels, sets, unit = "", opts = {}) {
+  const all = sets.flatMap(s => s.vals).filter(v => v != null);
+  if (all.length < 2) return `<div class="muted small">Not enough history.</div>`;
+  const W = 640, H = 210, L = 46, R = 8, T = 10, B = 22, n = labels.length;
+  let lo = Math.min(...all, opts.ref ?? Infinity), hi = Math.max(...all, opts.ref ?? -Infinity); const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  const x = i => L + (W - L - R) * i / Math.max(n - 1, 1), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const path = vals => { let s = "", pen = false; vals.forEach((v, i) => { if (v == null) { pen = false; return; } s += (pen ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); pen = true; }); return s; };
+  const ticks = [0, 0.33, 0.66, 1].map(f => lo + pad + (hi - lo - 2 * pad) * f);
+  const marks = []; let last = null;
+  labels.forEach((l, i) => { const yy = String(l).slice(0, 4); if (yy !== last) { if (last !== null) marks.push([i, yy]); last = yy; } });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opts.label || "chart")}">
+    ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, Math.abs(v) >= 100 ? 0 : 1)}${unit}</text>`).join("")}
+    ${opts.ref != null ? `<line x1="${L}" x2="${W - R}" y1="${y(opts.ref)}" y2="${y(opts.ref)}" stroke="var(--line2)" stroke-dasharray="4 4"/>` : ""}
+    ${marks.filter((_, i) => i % Math.ceil(marks.length / 7 || 1) === 0).map(([i, yy]) => `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${yy}</text>`).join("")}
+    ${sets.slice().reverse().map(s => `<path d="${path(s.vals)}" fill="none" stroke="${s.color}" stroke-width="${s.w || 1.8}"/>`).join("")}</svg>
+    <div class="legend">${sets.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join("")}</div>`;
+}
+
+async function openFund(code) {
+  $("#drop").hidden = true; $("#q").value = ""; $("#q").blur();
+  MF.code = code; history.replaceState(null, "", "#mf-" + encodeURIComponent(code));
+  mfTab("report"); show("funds");
+  $("#mfReport").innerHTML = `<div class="empty"><span class="spin"></span>Loading the fund…</div>`;
+  const j = await api("/api/fund?code=" + encodeURIComponent(code));
+  if (MF.code !== code) return;
+  if (j.error) { $("#mfReport").innerHTML = `<div class="card"><p class="neg">${esc(j.error)}</p><button class="btn ghost" data-mfback>← Back to funds</button></div>`; return; }
+  if (!MFME) loadMfMe(true);
+  renderFund(j);
+}
+function renderFund(j) {
+  const m = j.m, s = j.s, cs = j.category_stats, eq = j.asset !== "Debt";
+  const parts = s.parts.map(p => `<tr><td class="ic">${p.points == null ? '<span class="muted">–</span>' : p.points >= p.max * 0.6 ? '<span class="pos">✓</span>' : p.points >= p.max * 0.35 ? '<span style="color:var(--warn)">◐</span>' : '<span class="neg">✗</span>'}</td>
+    <td><b>${esc(p.name)}</b><div class="why">${esc(p.rule)}</div></td><td>${esc(p.value)}</td><td class="pt">${p.points == null ? '<span class="muted small">n/a</span>' : fmt(p.points, 1) + " / " + p.max}</td></tr>`).join("");
+  const labels = j.chart.map(p => new Date(p[0] * 1000).toISOString().slice(0, 10));
+  const navSets = [{vals: j.chart.map(p => p[1]), color: "var(--gold-hi)", label: "This fund (NAV)", w: 2}];
+  if (eq && j.chart.some(p => p[2] != null)) navSets.push({vals: j.chart.map(p => p[2] ?? null), color: "var(--blue)", label: "NIFTY 50 with dividends (same start)"});
+  const kv = [
+    ["NAV", "₹" + fmt(m.nav, 2) + " · " + esc(j.nav_day || "")], ["1-year return", sign(m.ret_1y)],
+    ["3 years, a year", `${sign(m.cagr_3y)} <span class="small muted">cat. ${fmt(cs.median_cagr_3y, 1, "%")}</span>`],
+    ["5 years, a year", `${sign(m.cagr_5y)} <span class="small muted">cat. ${fmt(cs.median_cagr_5y, 1, "%")}</span>`],
+    ["10 years, a year", sign(m.cagr_10y)], ["Worst fall (5y)", `${fmt(m.max_dd, 1, "%")} <span class="small muted">cat. ${fmt(cs.median_max_dd, 0, "%")}</span>`],
+    ["Volatility (3y)", fmt(m.volatility, 1, "%")], ["Sharpe / Sortino", `${fmt(m.sharpe, 2)} / ${fmt(m.sortino, 2)}`],
+    ["Beat category (3y periods)", s.consistency == null ? "–" : s.consistency + "% of the time"],
+    ["Worst 3-year return", fmt(m.roll3_min, 1, "% a yr")],
+    ...(eq ? [["Up / down capture vs NIFTY", m.up_capture == null ? "–" : `${m.up_capture}% / ${m.down_capture}%`], ["Beta", fmt(m.beta, 2)]] : []),
+    ["History", fmt(m.age, 1) + " years"],
+  ];
+  const held = (MFME?.holdings || []).find(h => h.code === j.code);
+  $("#mfReport").innerHTML = `
+    <div class="acts" style="margin:0 0 10px"><button class="btn ghost" data-mfback>← Funds</button></div>
+    <div class="card"><div class="hero">${ring(s.score, s.tone)}
+      <div style="flex:1;min-width:220px">
+        <h2>${esc(j.name)}</h2>
+        <div class="meta">${esc((j.house || "").replace(" Mutual Fund", ""))} · ${esc(GROUP_SHORT(j.group))} · ${esc(j.asset)} · Direct, Growth</div>
+        <div style="margin-top:8px"><span class="pill t-${s.tone}" style="font-size:14px">${esc(s.verdict)}</span>
+          <span class="small muted"> #${j.rank} of ${j.of} in its category</span></div>
+      </div></div>
+      <div class="note" style="margin-top:12px"><b>What to do:</b> ${esc(j.advice)}</div>
+      <div class="hold"><div class="acts"><button class="btn ghost" data-mfhold="${esc(j.code)}">${held ? "I hold this ✓ (edit)" : "I hold this / I invested (track it, get alerts)"}</button></div><div class="mini" hidden></div></div>
+      ${s.flags.length ? `<div style="margin-top:8px">${s.flags.map(f => `<div class="flag ${f.level}">⚑ ${esc(f.text)}</div>`).join("")}</div>` : `<div class="small pos" style="margin-top:8px">No flags.</div>`}
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Scorecard (vs its category)</h3><div class="tablewrap"><table class="crit"><tbody>${parts}</tbody></table></div></div>
+      <div class="card"><h3>Growth of the NAV, 5 years</h3>${multiLine(labels, navSets, "", {label: "NAV over 5 years"})}</div>
+    </div>
+    <div class="grid">
+      <div class="card"><h3>3-year return at each month-end (% a year)</h3>
+        <p class="small muted" style="margin-top:-6px">The steadier and the more often above the category's middle fund, the better.</p>
+        ${multiLine(j.roll.months, [{vals: j.roll.fund, color: "var(--gold-hi)", label: "This fund", w: 2}, {vals: j.roll.category, color: "var(--violet)", label: "Category's middle fund"}], "%", {label: "Rolling 3-year returns", ref: 0})}</div>
+      <div class="card"><h3>Key numbers</h3><div class="kv">${kv.map(([k, v]) => `<div><span>${esc(k)}</span><b>${v}</b></div>`).join("")}</div></div>
+    </div>
+    <div class="card"><h3>Top funds in ${esc(GROUP_SHORT(j.group))}</h3><div class="tablewrap"><table><thead><tr><th class="l">Fund</th><th>Score</th><th>3y</th><th>5y</th><th>Worst fall</th></tr></thead>
+      <tbody>${j.peers.map(r => `<tr data-fund="${esc(r.code)}"><td class="l">${r.code === j.code ? "<b>" + esc(r.name) + "</b> (this)" : esc(r.name)}</td><td><b style="color:${scoreColor(r.score)}">${r.score ?? "–"}</b></td>
+        <td>${sign(r.cagr_3y)}</td><td>${sign(r.cagr_5y)}</td><td>${fmt(r.max_dd, 0, "%")}</td></tr>`).join("")}</tbody></table></div>
+      <p class="small muted" style="margin-top:10px">Also check the expense ratio, fund size and the fund manager on the fund house's site before investing (not in AMFI's daily file).
+        ${j.demo ? "Demo: the fund is made up." : `<a href="https://www.valueresearchonline.com/search/?q=${encodeURIComponent(j.name)}" target="_blank" rel="noopener">Look it up on Value Research</a>`}</p></div>`;
+}
+function mfHoldForm(box, code, h) {
+  box.hidden = false;
+  box.innerHTML = `<label>Invested so far (₹)<input type="text" inputmode="decimal" value="${h?.amount || ""}"></label>
+    <label>Units held (from your statement)<input type="text" inputmode="decimal" value="${h?.units || ""}" placeholder="optional"></label>
+    <label>Monthly SIP (₹)<input type="text" inputmode="numeric" value="${h?.sip || ""}" placeholder="optional"></label>
+    <button class="btn">Save</button><span class="small"></span>`;
+  box.querySelector("button").onclick = async () => {
+    const [amount, units, sip] = [...box.querySelectorAll("input")].map(i => i.value.replace(/,/g, ""));
+    const j = await post("/api/me/fund", {code, amount, units, sip});
+    if (j.error) { const sp = box.querySelector("span"); sp.textContent = j.error; sp.className = "small neg"; return; }
+    box.innerHTML = `<span class="small pos">Saved. You'll get alerts for this fund on this phone (switch, top-up, rebalance).</span>`;
+    loadMfMe(true);
+  };
+}
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-mfback]")) { mfTab("list"); history.replaceState(null, "", location.pathname + "#funds"); if (!MF.rows.length) loadFunds(); return; }
+  const hb = e.target.closest("[data-mfhold]");
+  if (hb) { const h = (MFME?.holdings || []).find(x => x.code === hb.dataset.mfhold); mfHoldForm(hb.closest(".hold, .pick").querySelector(".mini"), hb.dataset.mfhold, h); return; }
+  const un = e.target.closest("[data-mfunhold]");
+  if (un) { if (confirm("Remove this fund from your holdings?")) post("/api/me/fund", {code: un.dataset.mfunhold, remove: true}).then(() => loadMfMe()); return; }
+  const fb = e.target.closest("button[data-fund]"); if (fb) { openFund(fb.dataset.fund); return; }
+  if (e.target.closest("button, a, input, label")) return;
+  const fr = e.target.closest("[data-fund]"); if (fr) openFund(fr.dataset.fund);
+});
+
+async function loadMfMe(quiet) {
+  const j = await api("/api/me?device=" + encodeURIComponent(DEVICE));
+  if (j.error) return;
+  MFME = j.funds;
+  if (quiet) return;
+  if (MFME.prefs && !store.get("lt.mfprefs", null)) mfPref = Object.assign(mfPref, MFME.prefs);
+  drawMfForm();
+  if (MFME.plan) drawMfPlan(MFME.plan); drawMfHold(); drawMfAlerts();
+}
+function drawMfForm() {
+  const sip = mfPref.mode === "sip";
+  document.querySelectorAll("#mfMode button").forEach(b => b.classList.toggle("on", b.dataset.k === mfPref.mode));
+  $("#mfAmtLabel").textContent = sip ? "Monthly SIP (₹)" : "Lump sum (₹)";
+  $("#mfAmt").value = mfPref.amount ? Number(mfPref.amount).toLocaleString("en-IN") : "";
+  const quick = sip ? [[2000, "₹2,000"], [5000, "₹5,000"], [10000, "₹10,000"], [25000, "₹25,000"], [50000, "₹50,000"]]
+                    : [[50000, "₹50k"], [100000, "₹1 lakh"], [500000, "₹5 lakh"], [1000000, "₹10 lakh"], [2500000, "₹25 lakh"]];
+  $("#mfAmtQuick").innerHTML = quick.map(([v, l]) => `<button class="chip" data-v="${v}">${l}</button>`).join("");
+  $("#mfHz").innerHTML = Object.entries(MFME.horizons).map(([k, l]) => `<button data-k="${k}" class="${mfPref.horizon === k ? "on" : ""}">${esc(l)}</button>`).join("");
+  $("#mfRisk").innerHTML = Object.entries(MFME.risks).map(([k, l]) => `<button data-k="${k}" class="${mfPref.risk === k ? "on" : ""}" title="${esc(MF_RISK[k])}">${esc(l)} risk</button>`).join("");
+  $("#mfTax").checked = !!mfPref.tax; $("#mfIndex").checked = !!mfPref.index;
+}
+$("#mfMode").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { mfPref.mode = b.dataset.k; mfPref.amount = ""; drawMfForm(); } };
+$("#mfAmt").oninput = () => { const v = $("#mfAmt").value.replace(/[^0-9]/g, ""); mfPref.amount = v ? +v : ""; };
+$("#mfAmt").onblur = () => drawMfForm();
+$("#mfAmtQuick").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { mfPref.amount = +b.dataset.v; drawMfForm(); } };
+$("#mfHz").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { mfPref.horizon = b.dataset.k; drawMfForm(); } };
+$("#mfRisk").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { mfPref.risk = b.dataset.k; drawMfForm(); } };
+$("#mfTax").onchange = () => { mfPref.tax = $("#mfTax").checked; };
+$("#mfIndex").onchange = () => { mfPref.index = $("#mfIndex").checked; };
+$("#mfGo").onclick = async () => {
+  const min = mfPref.mode === "sip" ? 500 : 5000;
+  if (!mfPref.amount || mfPref.amount < min) { $("#mfPlanOut").innerHTML = `<div class="card neg">Enter the amount (at least ₹${min.toLocaleString("en-IN")}).</div>`; return; }
+  store.set("lt.mfprefs", mfPref);
+  $("#mfPlanOut").innerHTML = `<div class="card"><span class="spin"></span>Picking funds…</div>`;
+  const p = await post("/api/mfplan", mfPref);
+  if (p.error) { $("#mfPlanOut").innerHTML = `<div class="card neg">${esc(p.error)}</div>`; return; }
+  MFME.plan = p; drawMfPlan(p);
+  $("#mfPlanOut").scrollIntoView({behavior: "smooth"});
+};
+function drawMfPlan(p) {
+  const held = new Set((MFME.holdings || []).map(h => h.code));
+  const unit = p.unit === "a month" ? "/month" : "";
+  $("#mfPlanOut").innerHTML = `<div class="card">
+    <h2>Your fund plan: ${p.picks.length} fund${p.picks.length === 1 ? "" : "s"}</h2>
+    <p class="small">${inr(p.prefs.amount)} ${esc(p.unit)} · ${esc(p.horizon_label)} · ${esc(p.risk_label)} risk${p.prefs.tax ? " · tax saving" : ""}.
+      <b>${p.equity_pct}% equity</b>, ${p.debt_pct}% debt.</p>
+    <div class="alloc"><i style="width:${p.equity_pct}%;background:var(--gold)"></i><i style="width:${p.debt_pct}%;background:var(--blue)"></i></div>
+    <div class="legend"><span><i style="background:var(--gold)"></i>Equity ${p.equity_pct}%</span><span><i style="background:var(--blue)"></i>Debt ${p.debt_pct}%</span></div>
+    ${p.picks.map(x => `<div class="pick">
+      <div class="top"><div><span class="pill t-muted">${esc(GROUP_SHORT(x.group))}</span> <b style="font-size:17px">${inr(x.amount)}${unit}</b> <span class="small muted">${fmt(x.weight, 0)}%</span></div>
+        ${x.fund ? `<span class="pill t-${x.fund.tone}">Score ${x.fund.score}</span>` : ""}</div>
+      ${x.fund ? `<div style="margin-top:6px"><b>${esc(x.fund.name)}</b></div>
+        <div class="nums"><div><span>3 yrs, a year</span><b>${sign(x.fund.cagr_3y)}</b></div><div><span>5 yrs, a year</span><b>${sign(x.fund.cagr_5y)}</b></div>
+          <div><span>Worst fall</span><b>${fmt(x.fund.max_dd, Math.abs(x.fund.max_dd) < 3 ? 1 : 0, "%")}</b></div><div><span>Beat category</span><b>${x.fund.consistency == null ? "–" : x.fund.consistency + "%"}</b></div></div>`
+        : `<div class="flag warn">No fund with a 3-year record in this category yet.</div>`}
+      <div class="small muted">${esc(x.why)}</div>
+      ${x.alternatives.length ? `<div class="small" style="margin-top:6px">Alternatives: ${x.alternatives.map(a => `<a href="#mf-${esc(a.code)}">${esc(a.name)}</a> (${a.score})`).join(" · ")}</div>` : ""}
+      ${x.fund ? `<div class="acts"><button class="btn ghost" data-fund="${esc(x.fund.code)}">Full report</button>
+        <button class="btn ghost" data-mfhold="${esc(x.fund.code)}">${held.has(x.fund.code) ? "Invested ✓ (edit)" : "I invested in this"}</button></div><div class="mini" hidden></div>` : ""}
+    </div>`).join("")}
+    <h3 style="margin-top:14px">How to invest and when to act</h3>
+    <ul class="plain small">${p.how.map(h => `<li>${esc(h)}</li>`).join("")}</ul>
+    <p class="small muted">${esc(p.tax)} This is a rules-based plan from past data, not advice; past returns don't promise future ones.</p>
+  </div>`;
+}
+function drawMfHold() {
+  const hs = MFME.holdings || [], r = MFME.rebalance;
+  const tot = hs.reduce((a, h) => a + (h.value || 0), 0), inv = hs.reduce((a, h) => a + (h.amount || 0), 0);
+  $("#mfHoldCard").innerHTML = `<h3>My funds</h3>
+    ${hs.length && tot ? `<p class="small">Worth <b>${inr(tot)}</b> (invested ${inr(inv)}, ${sign((tot / Math.max(inv, 1) - 1) * 100)}) — for funds with units entered.</p>` : ""}
+    ${r ? `<div class="flag ${Math.abs(r.drift) > 10 ? "warn" : ""}" style="${Math.abs(r.drift) > 10 ? "" : "background:#16241f;color:#bfe7d5"}">⚖ ${esc(r.text)}</div>` : ""}
+    ${hs.length ? hs.map(h => `<div class="pick hold">
+      <div class="top"><div><b>${esc(h.name)}</b> <span class="small muted">${esc(GROUP_SHORT(h.group || ""))}</span></div>
+        <span class="pill t-${h.tone}">${h.tone === "good" ? "Hold" : h.tone === "bad" ? "Switch?" : "Review"}</span></div>
+      <div class="nums"><div><span>Invested</span><b>${h.amount ? inr(h.amount) : "–"}</b></div><div><span>Worth now</span><b>${h.value ? inr(h.value) : "add units"}</b></div>
+        <div><span>Gain</span><b>${sign(h.gain_pct)}</b></div><div><span>SIP</span><b>${h.sip ? inr(h.sip) + "/m" : "–"}</b></div><div><span>Score</span><b>${h.score ?? "–"}</b></div></div>
+      <div class="small">${esc(h.advice)}</div>
+      <div class="acts"><button class="btn ghost" data-fund="${esc(h.code)}">Report</button><button class="btn ghost" data-mfhold="${esc(h.code)}">Edit</button>
+        <button class="btn ghost" data-mfunhold="${esc(h.code)}">Sold / remove</button></div><div class="mini" hidden></div></div>`).join("")
+    : `<p class="small muted">Tap “I invested in this” on a plan fund (or on any fund's report) to track it here. Enter units from your statement to see its value and get rebalancing alerts.</p>`}`;
+}
+function drawMfAlerts() {
+  $("#mfAlerts").innerHTML = (MFME.alerts || []).map(x => `<div class="sig" ${x.code ? `data-fund="${esc(x.code)}"` : ""}><b class="${x.kind === "dip" ? "pos" : "neg"}">${x.kind === "dip" ? "▼ " : "⚑ "}${esc(x.title)}</b>
+    <small>${esc(x.day)} · ${esc(x.text)}</small></div>`).join("") || `<p class="small muted">None yet for your funds (last 90 days).</p>`;
+}
+
 swReg();
 
 loadScreens();
 loadMe().then(syncStars);
-const onHash = () => { const h = decodeURIComponent(location.hash.slice(1)); if (h === "interact") { show("interact"); loadMe(); } else if (h && (h !== curSym || $("#v-stock").hidden)) openStock(h); };
+const onHash = () => {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h === "interact") { show("interact"); loadMe(); }
+  else if (h === "funds" || h === "funds-plan") { mfTab(h === "funds" ? "list" : "plan"); show("funds"); }
+  else if (h.startsWith("mf-")) { if (h.slice(3) !== MF.code || $("#v-funds").hidden) openFund(h.slice(3)); }
+  else if (h && (h !== curSym || $("#v-stock").hidden)) openStock(h);
+};
 if (location.hash.length > 1) onHash();
 window.addEventListener("hashchange", onHash);
 </script>
