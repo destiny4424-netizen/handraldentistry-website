@@ -103,15 +103,13 @@
       <label for="model">Model</label>
       <input id="model" list="models" autocomplete="off">
       <datalist id="models">
-        <option value="nvidia/nemotron-3-super-120b-a12b">
+        <option value="auto">
         <option value="nvidia/nemotron-3-ultra-550b-a55b">
         <option value="nvidia/nemotron-3-nano-30b-a3b">
-        <option value="nvidia/llama-3.3-nemotron-super-49b-v1.5">
-        <option value="nvidia/nvidia-nemotron-nano-9b-v2">
       </datalist>
       <div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Save</button>
         <button class="btn" type="button" id="clearKey">Remove key</button><span id="aiSaved" class="ok"></span></div>
-      <div class="note">The key stays on the server and is never shown again. Without a key, simple rules stand in for Nemotron (marked demo).</div>
+      <div class="note">"auto" picks the best Nemotron that NVIDIA serves to your key, and moves on by itself when NVIDIA retires one. The key stays on the server and is never shown again. Without a key, simple rules stand in for Nemotron (marked demo).</div>
     </form>
     <form id="dhanForm">
       <b>Dhan</b>

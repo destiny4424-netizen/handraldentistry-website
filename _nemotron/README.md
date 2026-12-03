@@ -48,9 +48,10 @@ A full intraday or swing scan of about 200 stocks takes about a minute, since Dh
 
   The key is kept on the server (`settings.json`, readable only by the app) and never sent back to the page.
   Without a key, simple rules stand in for Nemotron, and the page says "demo rules".
-- **Model:** the default is `nvidia/nemotron-3-super-120b-a12b`. Settings offers Nemotron 3 Ultra / Nano and older
-  Nemotrons, and any model id from build.nvidia.com can be typed in. If NVIDIA answers that the model isn't available
-  to your key, the page says so; pick another one.
+- **Model:** "auto" by default. The app reads the models NVIDIA serves to your key and uses the newest Nemotron
+  text model, preferring Super, then Ultra, Lightning and Nano. NVIDIA retires models: Nemotron 3 Super answered
+  "410 Gone" from October 2026. When a model is retired or not served to the key (410 or 404), the app moves to the
+  next one by itself and saves it in Settings. Any model id from build.nvidia.com can also be typed in.
 - **Dhan:**
   - On the droplet it uses Meridian's keys (read-only), so the token Meridian renews every day carries over.
   - On a PC, paste the client id and token in Settings.

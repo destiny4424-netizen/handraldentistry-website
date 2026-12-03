@@ -20,7 +20,7 @@ Environment:
   NEMO_CLOUD=1              behind Caddy on the droplet: Dhan keys can't be changed from the web (Meridian's are used)
   NEMO_DEMO=1               demo candles even with keys
   NVIDIA_API_KEY            NVIDIA key, if not saved in Settings
-  NEMO_MODEL                model (default nvidia/nemotron-3-super-120b-a12b)
+  NEMO_MODEL                model (default auto: the best Nemotron NVIDIA serves to the key)
   NEMO_BASE_URL             OpenAI-style API address (default NVIDIA's; a self-hosted NIM works too)
   NEMO_ONLY                 comma-separated symbols, to scan only those (testing)
 Only Python's standard library is used.
