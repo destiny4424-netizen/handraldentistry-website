@@ -279,8 +279,10 @@ def run_review(mode):
     key, model = ai_settings()
     try:
         if key:
-            r = nemotron.review(key, model, mode, res["picks"], BASE_URL)
-            r["model"], r["demo"] = model, False
+            r, used = nemotron.review(key, model, mode, res["picks"], BASE_URL)
+            if used != model:
+                save_settings(model=used)              # remember the one that works for this key
+            r["model"], r["demo"] = used, False
         else:
             r = nemotron.demo_review(mode, res["picks"])
             r["model"], r["demo"] = "demo rules", True

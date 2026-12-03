@@ -56,7 +56,8 @@ class Api(unittest.TestCase):
 
     def test_review_through_the_api(self):
         ps = picks()
-        r = nemotron.review("good-key", "nvidia/test-model", "swing", ps, self.url)
+        r, used = nemotron.review("good-key", "nvidia/test-model", "swing", ps, self.url)
+        self.assertEqual(used, "nvidia/test-model")
         self.assertEqual(r["market"], "Longs lead.")
         self.assertEqual(set(r["picks"]), {p["sym"] for p in ps})
         self.assertEqual(r["picks"][ps[0]["sym"]]["verdict"], "TAKE")
@@ -67,12 +68,34 @@ class Api(unittest.TestCase):
 
     def test_bad_key(self):
         with self.assertRaisesRegex(nemotron.NemotronError, "rejected the API key"):
-            nemotron.review("bad", "m", "swing", picks(), self.url)
+            nemotron.review("bad", "nvidia/test-model", "swing", picks(), self.url)
 
     def test_empty_list_needs_no_call(self):
         n = len(fakenvidia.SEEN)
-        self.assertEqual(nemotron.review("good-key", "m", "swing", [], self.url)["picks"], {})
+        self.assertEqual(nemotron.review("good-key", "m", "swing", [], self.url)[0]["picks"], {})
         self.assertEqual(len(fakenvidia.SEEN), n)
+
+    def test_404_moves_to_a_model_the_key_can_use(self):
+        r, used = nemotron.review("good-key", "nvidia/nemotron-3-super-120b-a12b", "swing", picks(), self.url)
+        self.assertEqual(used, "nvidia/nemotron-3-nano-30b-a3b")
+        self.assertEqual(r["market"], "Longs lead.")
+        tried = [s["body"]["model"] for s in fakenvidia.SEEN if s["path"].endswith("/chat/completions")]
+        self.assertNotIn("nvidia/nv-embedqa-e5-v5", tried)
+
+    def test_404_everywhere_says_what_was_tried(self):
+        old = set(fakenvidia.SERVED)
+        fakenvidia.SERVED.clear()
+        try:
+            with self.assertRaisesRegex(nemotron.NemotronError, "Also tried: nvidia/nemotron-3-nano-30b-a3b"):
+                nemotron.review("good-key", "nvidia/nemotron-3-super-120b-a12b", "swing", picks(), self.url)
+        finally:
+            fakenvidia.SERVED.update(old)
+
+    def test_candidates(self):
+        c = nemotron.candidates("nvidia/nemotron-3-super-120b-a12b",
+                                ["nvidia/nemotron-3-nano-30b-a3b", "nvidia/new-nemotron-x", "nvidia/nemotron-embed-1b"])
+        self.assertEqual(c, ["nvidia/nemotron-3-nano-30b-a3b", "nvidia/new-nemotron-x"])
+        self.assertEqual(nemotron.candidates("a", [])[0], nemotron.FALLBACKS[0])   # no list: try the known ones
 
     def test_demo_review(self):
         ps = picks()

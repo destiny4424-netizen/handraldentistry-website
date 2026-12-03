@@ -6,15 +6,35 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 SEEN = []
 
 
+SERVED = {"nvidia/test-model", "nvidia/nemotron-3-nano-30b-a3b"}       # what the pretend key may use
+LISTED = ["nvidia/nemotron-3-super-120b-a12b", "nvidia/nemotron-3-nano-30b-a3b", "nvidia/nv-embedqa-e5-v5",
+          "meta/llama-3.1-8b-instruct"]
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def reply(self, code, obj):
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path.endswith("/models"):
+            return self.reply(200, {"data": [{"id": m} for m in LISTED]})
+        self.reply(404, {})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         SEEN.append({"auth": self.headers.get("Authorization"), "path": self.path, "body": body})
         if self.headers.get("Authorization") != "Bearer good-key":
             self.send_response(401); self.end_headers(); return
+        if body["model"] not in SERVED:
+            return self.reply(404, {"detail": "Function not found for account"})
         user = body["messages"][-1]["content"]
         picks = json.loads(user.split("\n", 1)[1].split("\n")[0])
         out = {"market": "Longs lead.", "picks": [

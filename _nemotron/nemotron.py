@@ -36,8 +36,19 @@ STYLE = {
 }
 
 
+# Tried in this order when the chosen model answers 404 (NVIDIA doesn't serve every model to every key).
+FALLBACKS = ["nvidia/nemotron-3-super-120b-a12b", "nvidia/nemotron-3-nano-30b-a3b",
+             "nvidia/llama-3.3-nemotron-super-49b-v1.5", "nvidia/nemotron-3-ultra-550b-a55b",
+             "nvidia/llama-3.3-nemotron-super-49b-v1", "nvidia/nvidia-nemotron-nano-9b-v2",
+             "nvidia/llama-3.1-nemotron-70b-instruct"]
+NOT_CHAT = ("embed", "rerank", "reward", "safety", "guard", "vl", "parse", "retriever", "nemoretriever",
+            "content-safety", "ocr", "audio", "asr", "tts")
+
+
 class NemotronError(Exception):
-    pass
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
 
 
 def messages(mode, picks, extra=""):
@@ -110,8 +121,8 @@ def chat(key, model, msgs, base_url=BASE_URL, timeout=180, retries=3):
                 raise NemotronError("NVIDIA rejected the API key. Paste a new one from build.nvidia.com "
                                     "in Settings.") from None
             if e.code == 404:
-                raise NemotronError(f"The model {model} isn't available to this key. Pick another model in "
-                                    "Settings.") from None
+                raise NemotronError(f"The model {model} isn't available to this key (NVIDIA answered 404).",
+                                    code=404) from None
             if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
                 time.sleep(5 * (attempt + 1))
                 continue
@@ -123,11 +134,46 @@ def chat(key, model, msgs, base_url=BASE_URL, timeout=180, retries=3):
     raise NemotronError("NVIDIA kept refusing the request; try again in a minute.")
 
 
-def review(key, model, mode, picks, base_url=BASE_URL):
+def list_models(key, base_url=BASE_URL):
+    """Model ids NVIDIA lists for this key ([] if the list can't be read)."""
+    req = urllib.request.Request(base_url.rstrip("/") + "/models",
+                                 headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return [m.get("id", "") for m in json.loads(r.read()).get("data", []) if isinstance(m, dict)]
+    except (urllib.error.URLError, TimeoutError, ValueError, AttributeError):
+        return []
+
+
+def candidates(model, listed):
+    """Nemotron chat models to try after `model` failed: the known good ones first, then any other listed."""
+    listed = [m for m in listed if "nemotron" in m.lower() and not any(w in m.lower() for w in NOT_CHAT)]
+    order = [m for m in FALLBACKS if not listed or m in listed] + sorted(set(listed) - set(FALLBACKS))
+    return [m for m in dict.fromkeys(order) if m != model]
+
+
+def review(key, model, mode, picks, base_url=BASE_URL, fallback=True):
+    """(review, model used). If the model answers 404, tries other Nemotron models this key can use."""
     if not picks:
-        return {"market": "Nothing passed the scan.", "picks": {}}
-    text = chat(key, model, messages(mode, picks), base_url)
-    return parse(text, [p["sym"] for p in picks])
+        return {"market": "Nothing passed the scan.", "picks": {}}, model
+    msgs, syms = messages(mode, picks), [p["sym"] for p in picks]
+    try:
+        return parse(chat(key, model, msgs, base_url), syms), model
+    except NemotronError as e:
+        if e.code != 404 or not fallback:
+            raise
+        first = e
+    tried = [model]
+    for m in candidates(model, list_models(key, base_url))[:6]:
+        tried.append(m)
+        try:
+            return parse(chat(key, m, msgs, base_url), syms), m
+        except NemotronError as e:
+            if e.code != 404:
+                raise
+    raise NemotronError(f"{first} Also tried: {', '.join(tried[1:]) or 'none'}. None of them is served to this key; "
+                        "on build.nvidia.com open a Nemotron model, press Get API Key there, and paste that key.",
+                        code=404)
 
 
 def demo_review(mode, picks):
