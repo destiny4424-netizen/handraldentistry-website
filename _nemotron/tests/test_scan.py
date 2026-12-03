@@ -47,12 +47,26 @@ class Intraday(unittest.TestCase):
         self.assertEqual(p["setup"], "ORB breakout")
         self.assertGreater(p["facts"]["rvol"], 2)
         self.assertTrue(p["stop"] < p["entry"] < p["t1"] < p["t2"])
-        self.assertAlmostEqual(p["t2"] - p["entry"], 2 * (p["entry"] - p["stop"]), delta=0.1)
+        risk = p["entry"] - p["stop"]
+        self.assertAlmostEqual(p["t1"] - p["entry"], 1.5 * risk, delta=0.1)
+        self.assertAlmostEqual(p["t2"] - p["entry"], 2.5 * risk, delta=0.1)
+        self.assertGreaterEqual(p["risk_pct"], 0.39)                         # never a hair-trigger stop
+        self.assertLessEqual(risk, max(0.6 * p["facts"]["daily_range_avg"], 0.004 * p["entry"]) + 0.06)
 
     def test_strong_down_day_is_a_short(self):
         p = scan.intraday("X", self.session([100 - 0.15 * i for i in range(20)], 3000))
         self.assertEqual(p["side"], "SHORT")
         self.assertTrue(p["t2"] < p["t1"] < p["entry"] < p["stop"])
+
+    def test_stop_follows_the_daily_range(self):
+        # Earlier days swing 4% (96-104); today creeps up in tiny steps. The stop must be at least 0.3 of
+        # the 8-rupee daily range away, not the few paise the 5-minute candles would suggest.
+        day0 = datetime(2026, 12, 1, 9, 15, tzinfo=IST)
+        rows = bars([100 + 4 * ((-1) ** i) for i in range(75)], day0, timedelta(minutes=5))
+        rows += bars([100 + 0.15 * i for i in range(20)], day0 + timedelta(days=1), timedelta(minutes=5), 3000)
+        p = scan.intraday("X", rows)
+        self.assertGreater(p["facts"]["daily_range_avg"], 8)
+        self.assertGreaterEqual(p["entry"] - p["stop"], 0.3 * p["facts"]["daily_range_avg"] - 0.05)
 
     def test_flat_day_and_thin_data_give_nothing(self):
         self.assertIsNone(scan.intraday("X", self.session([100.0] * 20, 1000)))

@@ -31,7 +31,8 @@ Reply with JSON only, no other text:
 Include every symbol you were given, once."""
 
 STYLE = {
-    "intraday": "These are INTRADAY trades on 5-minute candles, closed by 3:15 PM. Targets are 1R and 2R.",
+    "intraday": "These are INTRADAY trades on 5-minute candles, closed by 3:15 PM. Targets are 1.5R and 2.5R. "
+                "daily_range_avg is the normal day's high-low; range_left is how much of it today has not used yet.",
     "swing": "These are SWING trades on daily candles, held days to a few weeks. Targets are 1.5R and 3R.",
 }
 

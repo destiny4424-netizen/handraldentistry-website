@@ -128,25 +128,36 @@ def intraday(sym, rows):
     s, why = (ls, lw) if up else (ss, sw)
     if s < MIN_SCORE + 10 or (c - vw) * (1 if up else -1) <= 0:
         return None                                    # intraday trades only go with VWAP
-    recent = day[-3:]
+    # The stop is sized from the stock's normal daily range (the average high-low of earlier sessions), not
+    # from 5-minute candles: those put it inside ordinary back-and-forth. It sits behind the last 30 minutes'
+    # low (high for a short), but between 0.3 and 0.6 of the daily range away, and never under 0.4% of the price.
+    ranges = {}
+    for r in before:
+        d = day_of(r["t"])
+        h0, l0 = ranges.get(d, (r["h"], r["l"]))
+        ranges[d] = (max(h0, r["h"]), min(l0, r["l"]))
+    datr = sum(h0 - l0 for h0, l0 in ranges.values()) / len(ranges)
+    recent = day[-6:]
     if up:
         entry = max(last["h"], c) + 0.05
-        stop = min(min(r["l"] for r in recent), entry - 0.5 * a)
-        stop = max(stop, entry - 2 * a)
+        swing_risk = entry - min(r["l"] for r in recent)
         setup = "ORB breakout" if c > orh else "VWAP trend"
     else:
         entry = min(last["l"], c) - 0.05
-        stop = max(max(r["h"] for r in recent), entry + 0.5 * a)
-        stop = min(stop, entry + 2 * a)
+        swing_risk = max(r["h"] for r in recent) - entry
         setup = "ORB breakdown" if c < orl else "VWAP trend"
+    floor = max(0.3 * datr, 0.004 * entry)
+    risk = min(max(swing_risk, floor), max(0.6 * datr, floor))
+    stop = entry - risk if up else entry + risk
     pick = {"sym": sym, "mode": "intraday", "side": "LONG" if up else "SHORT", "score": min(s, 100),
             "setup": setup, "close": round(c, 2), "chg": round(chg, 2), "reasons": why,
             "facts": {"vwap": round(vw, 2), "ema9": round(e9, 2), "ema21": round(e21, 2),
                       "or_high": round(orh, 2), "or_low": round(orl, 2), "day_high": round(hi, 2),
                       "day_low": round(lo, 2), "prev_close": round(prev_close, 2), "rsi": round(r14, 1),
-                      "rvol": round(rvol, 2), "atr5m": round(a, 2)},
+                      "rvol": round(rvol, 2), "atr5m": round(a, 2), "daily_range_avg": round(datr, 2),
+                      "range_left": round(max(datr - (hi - lo), 0), 2)},
             "time": datetime.fromtimestamp(last["t"], IST).strftime("%H:%M")}
-    pick.update(_plan(pick["side"], entry, stop, 1, 2))
+    pick.update(_plan(pick["side"], entry, stop, 1.5, 2.5))
     return pick
 
 

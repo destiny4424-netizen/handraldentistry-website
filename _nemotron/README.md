@@ -15,8 +15,9 @@ It never places orders.
      - RSI;
      - where the price sits in the day's range.
 
-     Entry is just past the last candle. The stop is behind the last 3 candles (0.5 to 2 five-minute ATRs away).
-     The targets are 1R and 2R.
+     Entry is just past the last candle. The stop is behind the last 30 minutes' low (high for a short). It is
+     sized from the stock's normal daily range: between 0.3 and 0.6 of the average high-low of earlier sessions,
+     and never under 0.4% of the price. The targets are 1.5R and 2.5R.
    - **Swing**, on daily candles (about a year):
      - Trend: the 20 EMA against the 50 EMA, the 50 EMA against the 200 EMA, and the slope of the 20 EMA.
      - A trigger is required: a **20-day breakout or breakdown**, or a **pullback to the 20 EMA** that held. A trend
