@@ -26,6 +26,11 @@ The Clinic Photos app (`photos/`) keeps photos only on the phone; Ortho Assess (
   fund NAVs from AMFI/mfapi.in; scorecard, red flags, screens, stock and fund search, plans and alerts); runs on the droplet as `long-term-picks` (port 3080, not published; see its README).
   Test with `python3 -m unittest discover tests` and, with `python3 server.py --demo` running, `node tests/e2e.js`
   (headless Chromium).
+- `_nemotron/` — Nemotron Scanner, F&O intraday and swing scans on Dhan data, with the top picks reviewed by NVIDIA Nemotron
+  (Take / Watch / Skip); runs on the droplet as `nemotron-scanner` (port 3090, not published; see its README).
+  Test with `python3 -m unittest discover tests` and, with `python3 tests/fakenvidia.py 3091` and
+  `NEMO_BASE_URL=http://127.0.0.1:3091/v1 python3 server.py --demo` running, `node tests/e2e.js http://127.0.0.1:3090 --key good-key`.
+  Never commit the NVIDIA API key.
 - `_trade/` — Handral Trading Desk (installed on the droplet as `meridian-trade`), trading app that places real orders on the owner's Dhan account; runs on the droplet
   (not published). Test with `python3 -m unittest discover tests` and, with `python3 trade.py --demo` running,
   `node tests/e2e.js` (pretend Dhan, headless Chromium). Never commit the Dhan token, trades or the order log.
