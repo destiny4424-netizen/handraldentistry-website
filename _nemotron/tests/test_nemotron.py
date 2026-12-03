@@ -75,7 +75,16 @@ class Api(unittest.TestCase):
         self.assertEqual(nemotron.review("good-key", "m", "swing", [], self.url)[0]["picks"], {})
         self.assertEqual(len(fakenvidia.SEEN), n)
 
-    def test_404_moves_to_a_model_the_key_can_use(self):
+    def test_auto_picks_from_the_keys_list(self):
+        r, used = nemotron.review("good-key", "auto", "swing", picks(), self.url)
+        self.assertEqual(used, "nvidia/nemotron-3-nano-30b-a3b")
+        self.assertEqual(r["market"], "Longs lead.")
+
+    def test_unknown_model_404_moves_on(self):
+        r, used = nemotron.review("good-key", "nvidia/no-such-model", "swing", picks(), self.url)
+        self.assertEqual(used, "nvidia/nemotron-3-nano-30b-a3b")
+
+    def test_retired_model_410_moves_to_a_model_the_key_can_use(self):
         r, used = nemotron.review("good-key", "nvidia/nemotron-3-super-120b-a12b", "swing", picks(), self.url)
         self.assertEqual(used, "nvidia/nemotron-3-nano-30b-a3b")
         self.assertEqual(r["market"], "Longs lead.")
@@ -86,16 +95,23 @@ class Api(unittest.TestCase):
         old = set(fakenvidia.SERVED)
         fakenvidia.SERVED.clear()
         try:
-            with self.assertRaisesRegex(nemotron.NemotronError, "Also tried: nvidia/nemotron-3-nano-30b-a3b"):
+            with self.assertRaisesRegex(nemotron.NemotronError, "retired.*Tried: nvidia/nemotron-3-nano-30b-a3b"):
                 nemotron.review("good-key", "nvidia/nemotron-3-super-120b-a12b", "swing", picks(), self.url)
         finally:
             fakenvidia.SERVED.update(old)
 
     def test_candidates(self):
-        c = nemotron.candidates("nvidia/nemotron-3-super-120b-a12b",
-                                ["nvidia/nemotron-3-nano-30b-a3b", "nvidia/new-nemotron-x", "nvidia/nemotron-embed-1b"])
-        self.assertEqual(c, ["nvidia/nemotron-3-nano-30b-a3b", "nvidia/new-nemotron-x"])
-        self.assertEqual(nemotron.candidates("a", [])[0], nemotron.FALLBACKS[0])   # no list: try the known ones
+        listed = ["nvidia/nemotron-3-nano-30b-a3b", "nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-embed-1b",
+                  "nvidia/nemotron-3.5-lightning-30b", "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "nvidia/nemotron-voicechat",
+                  "nvidia/llama-3.3-nemotron-super-49b-v1.5", "meta/llama-3.1-8b-instruct"]
+        self.assertEqual(nemotron.chat_models(listed), [
+            "nvidia/nemotron-3.5-lightning-30b",               # newest version first
+            "nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3-nano-30b-a3b",
+            "nvidia/llama-3.3-nemotron-super-49b-v1.5"])     # no version after "nemotron-": last
+        self.assertNotIn("nvidia/nemotron-3-ultra-550b-a55b",
+                         nemotron.candidates("nvidia/nemotron-3-ultra-550b-a55b", listed))
+        self.assertEqual(nemotron.candidates("a", []), nemotron.FALLBACKS)   # no list: try the known ones
 
     def test_demo_review(self):
         ps = picks()

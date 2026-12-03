@@ -44,7 +44,7 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
     // settings
     await p.click('nav button[data-tab="settings"]');
     assert(await p.isVisible("#aiForm"), "settings open");
-    assert((await p.inputValue("#model")).startsWith("nvidia/"), "model filled in");
+    assert(/^(auto|nvidia\/)/.test(await p.inputValue("#model")), "model filled in");
     if (key && vp.width === 1280) {
       await p.fill("#nvKey", key);
       await p.fill("#model", "nvidia/test-model");

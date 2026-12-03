@@ -7,8 +7,9 @@ SEEN = []
 
 
 SERVED = {"nvidia/test-model", "nvidia/nemotron-3-nano-30b-a3b"}       # what the pretend key may use
+RETIRED = {"nvidia/nemotron-3-super-120b-a12b"}                       # answers 410 Gone, as NVIDIA does since Oct 2026
 LISTED = ["nvidia/nemotron-3-super-120b-a12b", "nvidia/nemotron-3-nano-30b-a3b", "nvidia/nv-embedqa-e5-v5",
-          "meta/llama-3.1-8b-instruct"]
+          "nvidia/nemotron-3.5-super-vl-120b-a12b", "meta/llama-3.1-8b-instruct"]
 
 
 class H(BaseHTTPRequestHandler):
@@ -33,6 +34,9 @@ class H(BaseHTTPRequestHandler):
         SEEN.append({"auth": self.headers.get("Authorization"), "path": self.path, "body": body})
         if self.headers.get("Authorization") != "Bearer good-key":
             self.send_response(401); self.end_headers(); return
+        if body["model"] in RETIRED:
+            return self.reply(410, {"title": "Gone", "status": 410,
+                                    "detail": f"model '{body['model']}' has reached its end of life"})
         if body["model"] not in SERVED:
             return self.reply(404, {"detail": "Function not found for account"})
         user = body["messages"][-1]["content"]

@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 BASE_URL = "https://integrate.api.nvidia.com/v1"
-DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b"
+DEFAULT_MODEL = "auto"          # the best Nemotron chat model NVIDIA currently serves to the key
 VERDICTS = ("TAKE", "WATCH", "SKIP")
 
 SYSTEM = """You are an experienced NSE (India) F&O trader reviewing a rule-based scanner's shortlist.
@@ -36,13 +36,14 @@ STYLE = {
 }
 
 
-# Tried in this order when the chosen model answers 404 (NVIDIA doesn't serve every model to every key).
-FALLBACKS = ["nvidia/nemotron-3-super-120b-a12b", "nvidia/nemotron-3-nano-30b-a3b",
-             "nvidia/llama-3.3-nemotron-super-49b-v1.5", "nvidia/nemotron-3-ultra-550b-a55b",
-             "nvidia/llama-3.3-nemotron-super-49b-v1", "nvidia/nvidia-nemotron-nano-9b-v2",
-             "nvidia/llama-3.1-nemotron-70b-instruct"]
-NOT_CHAT = ("embed", "rerank", "reward", "safety", "guard", "vl", "parse", "retriever", "nemoretriever",
-            "content-safety", "ocr", "audio", "asr", "tts")
+# NVIDIA retires models (Nemotron 3 Super answered "410 Gone" from Oct 2026) and doesn't serve every model to
+# every key. So the model is picked from the key's own model list; these are tried only if that list can't be read.
+FALLBACKS = ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3-nano-30b-a3b",
+             "nvidia/llama-3.3-nemotron-super-49b-v1.5", "nvidia/nvidia-nemotron-nano-9b-v2"]
+NOT_CHAT = ("embed", "rerank", "reward", "safety", "guard", "-vl", "vl-", "parse", "retriever", "ocr", "audio",
+            "asr", "tts", "omni", "voice", "speech", "vision", "translate", "pii", "nemoguard")
+TIER = (("super", 0), ("ultra", 1), ("lightning", 2), ("nano", 3))   # which size to prefer within a version
+GONE = (404, 410)               # not served to this key / retired
 
 
 class NemotronError(Exception):
@@ -120,9 +121,9 @@ def chat(key, model, msgs, base_url=BASE_URL, timeout=180, retries=3):
             if e.code in (401, 403):
                 raise NemotronError("NVIDIA rejected the API key. Paste a new one from build.nvidia.com "
                                     "in Settings.") from None
-            if e.code == 404:
-                raise NemotronError(f"The model {model} isn't available to this key (NVIDIA answered 404).",
-                                    code=404) from None
+            if e.code in GONE:
+                why = "has been retired" if e.code == 410 else "isn't available to this key"
+                raise NemotronError(f"The model {model} {why} (NVIDIA answered {e.code}).", code=e.code) from None
             if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
                 time.sleep(5 * (attempt + 1))
                 continue
@@ -145,33 +146,45 @@ def list_models(key, base_url=BASE_URL):
         return []
 
 
+def chat_models(listed):
+    """The Nemotron text-chat models in a model list, best first: newest version, then super / ultra / lightning / nano."""
+    def rank(m):
+        low = m.lower()
+        v = re.search(r"nemotron-(\d+(?:\.\d+)?)", low)
+        tier = next((t for word, t in TIER if word in low), 4)
+        return (-(float(v.group(1)) if v else 0), tier, m)
+    keep = [m for m in listed if "nemotron" in m.lower() and not any(w in m.lower() for w in NOT_CHAT)]
+    return sorted(dict.fromkeys(keep), key=rank)
+
+
 def candidates(model, listed):
-    """Nemotron chat models to try after `model` failed: the known good ones first, then any other listed."""
-    listed = [m for m in listed if "nemotron" in m.lower() and not any(w in m.lower() for w in NOT_CHAT)]
-    order = [m for m in FALLBACKS if not listed or m in listed] + sorted(set(listed) - set(FALLBACKS))
-    return [m for m in dict.fromkeys(order) if m != model]
+    """Models to try instead of `model`: the key's own Nemotron chat models, or the known ones if there's no list."""
+    return [m for m in (chat_models(listed) or FALLBACKS) if m != model]
 
 
 def review(key, model, mode, picks, base_url=BASE_URL, fallback=True):
-    """(review, model used). If the model answers 404, tries other Nemotron models this key can use."""
+    """(review, model used). Model "auto", or one that is retired or not served (404/410): tries the best Nemotron
+    chat models this key can use, and returns the one that answered."""
     if not picks:
         return {"market": "Nothing passed the scan.", "picks": {}}, model
     msgs, syms = messages(mode, picks), [p["sym"] for p in picks]
-    try:
-        return parse(chat(key, model, msgs, base_url), syms), model
-    except NemotronError as e:
-        if e.code != 404 or not fallback:
-            raise
-        first = e
+    first = None
+    if model != "auto":
+        try:
+            return parse(chat(key, model, msgs, base_url), syms), model
+        except NemotronError as e:
+            if e.code not in GONE or not fallback:
+                raise
+            first = e
     tried = [model]
     for m in candidates(model, list_models(key, base_url))[:6]:
         tried.append(m)
         try:
             return parse(chat(key, m, msgs, base_url), syms), m
         except NemotronError as e:
-            if e.code != 404:
+            if e.code not in GONE:
                 raise
-    raise NemotronError(f"{first} Also tried: {', '.join(tried[1:]) or 'none'}. None of them is served to this key; "
+    raise NemotronError(f"{first or 'No model chosen.'} Tried: {', '.join(tried[1:]) or 'none'}. None of them is served to this key; "
                         "on build.nvidia.com open a Nemotron model, press Get API Key there, and paste that key.",
                         code=404)
 
