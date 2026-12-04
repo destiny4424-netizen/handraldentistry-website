@@ -50,8 +50,9 @@ def hhmm(m):
 class Watcher:
     """Today's bars and announced trades for one index."""
 
-    def __init__(self, name, store_dir=None, step=ol.STEP):
-        self.name, self.step, self.dir = name, step, store_dir
+    def __init__(self, name, store_dir=None, step=ol.STEP, blocked=None):
+        """blocked(day) -> [(first, last)] candle minutes with no new entry (scheduled announcements)."""
+        self.name, self.step, self.dir, self.blocked = name, step, store_dir, blocked
         self.lock = threading.Lock()
         self.day, self.bars, self.sent, self.trades, self.expiry = None, [], {}, [], None
 
@@ -91,7 +92,8 @@ class Watcher:
             self.expiry = self.expiry or expiry               # one expiry for the whole day, like the backtest
             self.bars.append((minute, round(float(spot), 2), chain))
             exp = date.fromisoformat(self.expiry)
-            trades, _ = bt.replay_buys(day, self.bars, exp, lot, step=self.step)
+            trades, _ = bt.replay_buys(day, self.bars, exp, lot, step=self.step,
+                                       blocked=self.blocked(day) if self.blocked else ())
             alerts = []
             for t in trades:
                 key = f"{t['setup']}@{t['in']}"

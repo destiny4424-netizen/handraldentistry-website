@@ -78,6 +78,17 @@ A sixth setup, in `btst.py`, shown on Trade plans ("Overnight") and replayed in 
 - **Backtest limit:** the expired-options data holds only the nearest expiry, so nights when it is under 5 days away can't
   be tested. They are counted and shown.
 
+## Scheduled events (RBI, Budget, Fed)
+`events.py` reads the event dates from Meridian's `_scanner/events.py`: one calendar for both apps. It parses the date lists
+as text and falls back to its own copy. A new year's dates added there reach the Options Lab on its next restart.
+- **RBI policy day:** no new intraday entries on the candles closing 9:50–10:35 (the decision is at 10:00). Exits and stops
+  still work.
+- **Budget day:** no new intraday entries during the speech, 10:50–13:05.
+- **BTST/STBT:** not bought when RBI or the Budget is the next morning, or a US Fed decision lands tonight India time
+  (11:30 PM IST, 12:30 AM in US winter). The checklist shows this as "No big event overnight".
+- **Banner:** today's event, the paused minutes, whether BTST is off tonight, and what's coming in the next 10 days.
+- **Backtest:** past event days are replayed with the same rules.
+
 ## Paper trading account
 The **Paper account** tab is a pretend account that takes every live trade alert, for NIFTY and BANK NIFTY, with fake money.
 Nothing is sent to Dhan.
@@ -98,6 +109,7 @@ Nothing is sent to Dhan.
 - `server.py`: web server (standard library only), Dhan calls, caching, backtest jobs, alerts, paper account.
 - `optionlab.py`: pricing, greeks, IV, probabilities, walls, money flow, plans (strike step and index are parameters).
 - `optionbacktest.py`: fetch, cache and replay of the expired-options candles.
+- `events.py`: RBI / Budget / Fed dates (from Meridian's calendar) and what they pause.
 - `btst.py`: the BTST / STBT overnight setup (checklist, sizing, morning exits, backtest).
 - `paper.py`: the paper trading account.
 - `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).

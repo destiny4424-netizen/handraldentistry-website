@@ -22,6 +22,7 @@ Next morning:
 """
 import math
 
+import events
 import optionbacktest as bt
 import optionlab as ol
 
@@ -74,11 +75,12 @@ def _chk(name, ok, detail):
     return {"name": name, "ok": bool(ok), "detail": detail}
 
 
-def evaluate(bars, prev, lv, expiry_days, rv, weekday, next_gap_days=None, step=ol.STEP):
+def evaluate(bars, prev, lv, expiry_days, rv, weekday, next_gap_days=None, step=ol.STEP, event=None):
     """The BTST / STBT checklist on today's bars so far. bars: [(minute, index, chain)]; prev: yesterday's
     {"high", "low", "close"} (or None); lv: optionbacktest.levels() of the 9:25 candle; expiry_days: calendar days
     to the expiry that would be traded; rv: realised volatility in % (or None); weekday: 0 = Monday;
-    next_gap_days: calendar days to the next trading day (None if not known; 1 = tomorrow, Friday -> Monday = 3)."""
+    next_gap_days: calendar days to the next trading day (None if not known; 1 = tomorrow, Friday -> Monday = 3);
+    event: a scheduled event before the next morning's exit (events.overnight_risk), which blocks both directions."""
     if not bars or not lv:
         return None
     m, s, ch = bars[-1]
@@ -104,6 +106,7 @@ def evaluate(bars, prev, lv, expiry_days, rv, weekday, next_gap_days=None, step=
              "Friday: weekend decay" if weekday == 4 else "next trading day is after a holiday" if holiday else "next trading day is tomorrow"),
         _chk("Expiry at least 5 days away", expiry_days is not None and expiry_days >= MIN_DAYS,
              f"{expiry_days} days" if expiry_days is not None else "no expiry far enough"),
+        _chk("No big event overnight", not event, event or "no RBI, Budget or Fed decision before tomorrow's exit"),
     ]
     oi_txt = (f"put OI {dpe / 1e5:+,.1f}L, call OI {dce / 1e5:+,.1f}L, PCR {p0:.2f} → {p1:.2f}"
               if dpe is not None and p0 and p1 else "from the 14:15 candle")
@@ -197,7 +200,7 @@ def run(days, lot, step=ol.STEP, cycle="WEEK", sessions=200):
         gap = (d2 - d).days
         next_gap = 1 if gap == 1 or (d.weekday() == 4 and gap == 3) else gap
         edays = (exp - d).days
-        ev = evaluate(bars, prev, lv, edays, rv, d.weekday(), next_gap, step)
+        ev = evaluate(bars, prev, lv, edays, rv, d.weekday(), next_gap, step, events.overnight_risk(d, d2))
         if not ev["signal"]:
             others = [c for c in ev["common"] if c["name"] != "Expiry at least 5 days away"]
             if edays < MIN_DAYS and all(c["ok"] for c in others) and (all(c["ok"] for c in ev["bull"]) or all(c["ok"] for c in ev["bear"])):
