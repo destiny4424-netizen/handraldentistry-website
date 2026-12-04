@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Paper Trading Ledger</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px; background: #0e1117; color: #e6e6e6;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  h1 { font-size: 20px; margin: 0 0 20px; color: #fff; }
+  .cards { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 24px; }
+  .card {
+    background: #1a1f29; border: 1px solid #2a3142; border-radius: 10px;
+    padding: 14px 18px; min-width: 130px;
+  }
+  .card .label { font-size: 11px; color: #8a93a6; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .value { font-size: 22px; font-weight: 600; margin-top: 4px; }
+  .pos { color: #26a69a; }
+  .neg { color: #ef5350; }
+  section { margin-bottom: 28px; }
+  h2 { font-size: 14px; color: #8a93a6; text-transform: uppercase; letter-spacing: 0.05em; margin: 0 0 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #222838; white-space: nowrap; }
+  th { color: #8a93a6; font-weight: 500; }
+  tr:hover td { background: #161b24; }
+  .side-long { color: #26a69a; font-weight: 600; }
+  .side-short { color: #ef5350; font-weight: 600; }
+  .empty { color: #5a6475; font-style: italic; padding: 12px 0; }
+  #equity { width: 100%; height: 160px; display: block; background: #1a1f29; border: 1px solid #2a3142; border-radius: 10px; }
+  .wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+  <h1>Paper Trading Ledger</h1>
+
+  <div class="cards" id="cards"></div>
+
+  <section>
+    <h2>Equity curve (cumulative R)</h2>
+    <svg id="equity" viewBox="0 0 600 160" preserveAspectRatio="none"></svg>
+  </section>
+
+  <section>
+    <h2>Open positions</h2>
+    <div class="wrap"><table id="openTable"><thead>
+      <tr><th>Symbol</th><th>Side</th><th>Entry</th><th>SL</th><th>TP</th><th>Risk</th><th>Opened</th></tr>
+    </thead><tbody></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Closed trades</h2>
+    <div class="wrap"><table id="closedTable"><thead>
+      <tr><th>Symbol</th><th>Side</th><th>Entry</th><th>Exit</th><th>Status</th><th>R</th><th>Closed</th></tr>
+    </thead><tbody></tbody></table></div>
+  </section>
+
+<script>
+function fmt(n) { return (n === null || n === undefined || Number.isNaN(n)) ? '—' : n; }
+function fmtTime(ms) { return ms ? new Date(ms).toLocaleString() : '—'; }
+
+async function refresh() {
+  let data;
+  try {
+    const r = await fetch('api/trades', { cache: 'no-store' });
+    data = await r.json();
+  } catch (e) {
+    document.getElementById('cards').innerHTML = '<div class="empty">Failed to load data.</div>';
+    return;
+  }
+
+  const closed = data.closed || [];
+  const open = data.open || {};
+  const openList = Object.values(open);
+
+  const totalTrades = closed.length;
+  const wins = closed.filter(t => t.r > 0).length;
+  const winRate = totalTrades ? (wins / totalTrades * 100).toFixed(1) + '%' : '—';
+  const totalR = closed.reduce((s, t) => s + (t.r || 0), 0);
+  const avgR = totalTrades ? (totalR / totalTrades).toFixed(2) : '—';
+
+  const cards = document.getElementById('cards');
+  cards.innerHTML = `
+    <div class="card"><div class="label">Open positions</div><div class="value">${openList.length}</div></div>
+    <div class="card"><div class="label">Closed trades</div><div class="value">${totalTrades}</div></div>
+    <div class="card"><div class="label">Win rate</div><div class="value">${winRate}</div></div>
+    <div class="card"><div class="label">Total R</div><div class="value ${totalR >= 0 ? 'pos' : 'neg'}">${totalR.toFixed(2)}R</div></div>
+    <div class="card"><div class="label">Avg R / trade</div><div class="value">${avgR}</div></div>
+  `;
+
+  // equity curve
+  const svg = document.getElementById('equity');
+  if (closed.length === 0) {
+    svg.innerHTML = '<text x="300" y="80" fill="#5a6475" font-size="13" text-anchor="middle">No closed trades yet</text>';
+  } else {
+    let cum = 0;
+    const pts = closed.map((t, i) => { cum += (t.r || 0); return cum; });
+    const min = Math.min(0, ...pts), max = Math.max(0, ...pts);
+    const range = (max - min) || 1;
+    const w = 600, h = 160, pad = 10;
+    const stepX = pts.length > 1 ? (w - pad * 2) / (pts.length - 1) : 0;
+    const coords = pts.map((v, i) => {
+      const x = pad + i * stepX;
+      const y = h - pad - ((v - min) / range) * (h - pad * 2);
+      return x + ',' + y.toFixed(1);
+    }).join(' ');
+    const zeroY = h - pad - ((0 - min) / range) * (h - pad * 2);
+    svg.innerHTML = `
+      <line x1="0" y1="${zeroY.toFixed(1)}" x2="${w}" y2="${zeroY.toFixed(1)}" stroke="#2a3142" stroke-width="1"/>
+      <polyline fill="none" stroke="${cum >= 0 ? '#26a69a' : '#ef5350'}" stroke-width="2" points="${coords}"/>
+    `;
+  }
+
+  // open positions table
+  const openBody = document.querySelector('#openTable tbody');
+  openBody.innerHTML = openList.length ? openList.map(p => `
+    <tr>
+      <td>${p.symbol}</td>
+      <td class="side-${p.side.toLowerCase()}">${p.side}</td>
+      <td>${fmt(p.entry)}</td>
+      <td>${fmt(p.sl)}</td>
+      <td>${fmt(p.tp)}</td>
+      <td>${fmt(p.risk)}</td>
+      <td>${fmtTime(p.openedAt)}</td>
+    </tr>
+  `).join('') : '<tr><td colspan="7" class="empty">No open positions</td></tr>';
+
+  // closed trades table (most recent first)
+  const closedBody = document.querySelector('#closedTable tbody');
+  const closedSorted = [...closed].reverse();
+  closedBody.innerHTML = closedSorted.length ? closedSorted.map(t => `
+    <tr>
+      <td>${t.symbol}</td>
+      <td class="side-${(t.side || '').toLowerCase()}">${fmt(t.side)}</td>
+      <td>${fmt(t.entry)}</td>
+      <td>${fmt(t.exitPrice)}</td>
+      <td>${fmt(t.status)}</td>
+      <td class="${t.r >= 0 ? 'pos' : 'neg'}">${fmt(t.r)}</td>
+      <td>${fmtTime(t.closedAt)}</td>
+    </tr>
+  `).join('') : '<tr><td colspan="7" class="empty">No closed trades yet</td></tr>';
+}
+
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>
