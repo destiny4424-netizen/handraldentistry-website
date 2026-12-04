@@ -6,6 +6,7 @@ carries dhanClientId, headers are access-token and client-id. Errors come back a
 app can show it word for word.
 """
 import base64
+import dhanpace
 import json
 import threading
 import time
@@ -60,24 +61,25 @@ class Dhan:
     def ready(self):
         return bool(self.client_id and self.token)
 
-    # Dhan's limits: market quotes 1 request a second, option chain 1 every 3 seconds.
+    # Dhan's limits are per account: market quotes 1 request a second, option chain 1 every 3 seconds, candles
+    # 5 a second. The scanner uses the same account, so the pacing is shared with it (dhanpace.py).
     def _pace(self, path):
-        group, gap = None, 0
-        if path.startswith("/marketfeed"):
-            group, gap = "feed", 1.05
-        elif path.startswith("/optionchain"):
-            group, gap = "chain", 3.05
-        elif path.startswith("/charts"):
-            group, gap = "charts", 0.25
-        if not group:
-            return
-        with self._lock:
-            wait = gap - (time.time() - self._gap.get(group, 0))
-            if wait > 0:
-                time.sleep(wait)
-            self._gap[group] = time.time()
+        dhanpace.wait(path)
 
     def call(self, method, path, body=None, timeout=20):
+        """One request; market data that Dhan rate-limits is retried after a shared pause (orders never are)."""
+        tries = 0
+        while True:
+            try:
+                return self._call(method, path, body, timeout)
+            except DhanError as e:
+                limited = e.code == "DH-904" or e.status == 429
+                if not limited or not dhanpace.group_of(path) or tries >= 4:
+                    raise
+                tries += 1
+                dhanpace.penalty(path, 1.5 * tries)
+
+    def _call(self, method, path, body=None, timeout=20):
         if not self.ready:
             raise DhanError("Dhan isn't connected yet. Add your Client ID and access token in Settings.")
         self._pace(path)
