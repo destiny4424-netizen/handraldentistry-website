@@ -620,6 +620,92 @@ def stocks_loop():
             print("Stocks:", e, flush=True)
 
 
+# ── Every open position, all books, live (the bar at the top of every tab) ───────────────────
+def _leg(leg):
+    """'BUY 26200 CE' -> (26200.0, 'CE')."""
+    parts = str(leg).split()
+    try:
+        return float(parts[-2]), parts[-1]
+    except (IndexError, ValueError):
+        return None, None
+
+
+def _card(book, label, tab, k, p, now, under):
+    side = p.get("side", 1)
+    upnl = side * (now - p["px_in"]) * p["qty"]
+    pct = side * (now / p["px_in"] - 1) * 100 if p["px_in"] else 0
+    qty = f"{p['qty']:,} shares" if book == "shares" else f"{p['lots']} lot{'s' if p['lots'] > 1 else ''} ({p['qty']:,})"
+    return {"book": book, "book_label": label, "tab": tab, "key": k, "name": p["index"], "leg": p["leg"],
+            "side": side, "qty": qty, "px_in": p["px_in"], "now": round(now, 2), "upnl": round(upnl), "pct": round(pct, 2),
+            "sl": p.get("sl"), "target": p.get("target"), "under": under, "date": p["date"],
+            "since": btst.hhmm(p["m_in"] + 5) if p.get("m_in") is not None else p.get("in"),
+            "overnight": p.get("setup") in ("btst", "stbt")}
+
+
+def positions_view():
+    """Open positions in every paper book with live prices (index options via quotes(), stocks via stock_quote())."""
+    if demo():
+        v = demo_stocks()
+        cards = [_card(b, lbl, "stocks", o["key"], o, o["now"], o["index"]) for b, lbl in (("shares", "Shares"), ("options", "Stock options"))
+                 for o in v["books"][b]["open"]]
+        return {"positions": cards, "total": sum(c["upnl"] for c in cards), "at": datetime.now(IST).strftime("%H:%M:%S"), "live": False}
+    cards = []
+    with PAPER.lock:
+        idx = list(PAPER.s["open"].items())
+    st = btst_load()
+    for name in INDICES:
+        mine = [(k, p) for k, p in idx if p["index"] == name]
+        if not mine:
+            continue
+        by_exp = {}
+        for k, p in mine:
+            o = (st["open"].get(name) or {}) if p.get("setup") in ("btst", "stbt") else {}
+            exp = o.get("expiry") or WATCH[name].expiry or (expiries(name) or [None])[0]
+            by_exp.setdefault(exp, []).append((k, p))
+        for exp, items in by_exp.items():
+            legs = []
+            for k, p in items:
+                strike, kind = _leg(p["leg"])
+                if strike:
+                    legs.append(f"{int(strike)}{kind}")
+            q = quotes(name, exp, legs) if exp and legs else {}
+            for k, p in items:
+                strike, kind = _leg(p["leg"])
+                live = (q.get(f"{int(strike)}{kind}") or {}).get("ltp") if strike else None
+                with PAPER.lock:
+                    if live:
+                        PAPER.s["marks"][k] = live
+                    now = PAPER.s["marks"].get(k, p["px_in"])
+                label = "BTST overnight" if p.get("setup") in ("btst", "stbt") else "Index options"
+                cards.append(_card("index", label, "plans", k, p, now, optionlab.display(name)))
+    with STOCK.lock:
+        taken = [v for v in STOCK.s["seen"].values() if v.get("decision") == "taken" and not v.get("closed")]
+    items = []
+    for v in taken:
+        if v.get("eq"):
+            items.append(("EQ", v["symbol"]))
+        if v.get("opt"):
+            o = v["opt"]
+            items.append(("OPT", v["symbol"], o["expiry"], o["strike"], o["kind"]))
+    q = stock_quote(items) if items else {}
+    for v in taken:
+        for book, label, part, it in (("shares", "Shares", v.get("eq"), ("EQ", v["symbol"])),
+                                       ("options", "Stock options", v.get("opt"),
+                                        ("OPT", v["symbol"], (v.get("opt") or {}).get("expiry"), (v.get("opt") or {}).get("strike"),
+                                         (v.get("opt") or {}).get("kind")))):
+            b = BOOKS[book]
+            if not part or part["key"] not in b.s["open"]:
+                continue
+            with b.lock:
+                if q.get(it):
+                    b.s["marks"][part["key"]] = q[it]
+                p = b.s["open"][part["key"]]
+                now = b.s["marks"].get(part["key"], p["px_in"])
+            cards.append(_card(book, label, "stocks", part["key"], p, now, v["symbol"]))
+    return {"positions": cards, "total": sum(c["upnl"] for c in cards), "at": datetime.now(IST).strftime("%H:%M:%S"),
+            "live": True, "market": market_now()}
+
+
 _DEMO_STOCKS = {}
 
 
@@ -1041,6 +1127,8 @@ class Handler(BaseHTTPRequestHandler):
                             "at": datetime.now(IST).strftime("%H:%M:%S")})
         elif url.path == "/api/paper":
             self.send(200, dict(PAPER.report(), live=not demo(), market=market_now(), watch=watch_summary()))
+        elif url.path == "/api/positions":
+            self.send(200, positions_view())
         elif url.path == "/api/stocks":
             self.send(200, stocks_view())
         elif url.path == "/api/status":
