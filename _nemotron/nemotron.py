@@ -65,17 +65,31 @@ def messages(mode, picks, extra=""):
             {"role": "user", "content": user}]
 
 
-def _json_part(text):
+def _strip_thinking(text):
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
     text = re.sub(r"^.*?</think>", "", text, flags=re.S)       # thinking cut off without its opening tag
-    text = re.sub(r"```(?:json)?", "", text)
-    a, b = text.find("{"), text.rfind("}")
-    if a < 0 or b <= a:
-        raise NemotronError("Nemotron's answer had no JSON in it.")
-    try:
-        return json.loads(text[a:b + 1])
-    except ValueError:
-        raise NemotronError("Nemotron's answer was not valid JSON.") from None
+    text = re.sub(r"<think>.*$", "", text, flags=re.S)          # thinking never closed: no answer after it
+    return re.sub(r"```(?:json)?", "", text)
+
+
+def _json_part(text):
+    """The answer's JSON object: the first one with "picks" in it, else the last object in the text."""
+    text = _strip_thinking(text)
+    dec, found, i = json.JSONDecoder(), [], text.find("{")
+    while i >= 0:
+        try:
+            obj, end = dec.raw_decode(text, i)
+        except ValueError:
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(obj, dict):
+            if "picks" in obj:
+                return obj
+            found.append(obj)
+        i = text.find("{", end)
+    if found:
+        return found[-1]
+    raise NemotronError("no JSON in the answer", code="nojson")
 
 
 def parse(text, symbols):
@@ -101,22 +115,29 @@ def parse(text, symbols):
 
 
 def chat(key, model, msgs, base_url=BASE_URL, timeout=180, retries=3):
-    """The text of the model's reply."""
-    body = {"model": model, "messages": msgs, "temperature": 0.2, "top_p": 0.95, "max_tokens": 8192,
-            "stream": False}
-    req = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", data=json.dumps(body).encode(),
-                                 method="POST", headers={"Authorization": f"Bearer {key}",
-                                                         "Content-Type": "application/json",
-                                                         "Accept": "application/json"})
-    for attempt in range(retries):
+    """(text of the reply, finish reason). Asks the model to answer without thinking out loud first
+    (Nemotron 3's enable_thinking switch, Nemotron Nano's /no_think): its thinking can use up the room before the
+    answer. If the API refuses the switch (400/422), asks again without it."""
+    sys_msg = dict(msgs[0], content=msgs[0]["content"] + "\n/no_think") if msgs[0]["role"] == "system" else msgs[0]
+    body = {"model": model, "messages": [sys_msg] + msgs[1:], "temperature": 0.2, "top_p": 0.95,
+            "max_tokens": 8192, "stream": False, "chat_template_kwargs": {"enable_thinking": False}}
+    attempt = 0
+    while True:
+        req = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", data=json.dumps(body).encode(),
+                                     method="POST", headers={"Authorization": f"Bearer {key}",
+                                                             "Content-Type": "application/json",
+                                                             "Accept": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 d = json.loads(r.read())
-            msg = (d.get("choices") or [{}])[0].get("message") or {}
+            choice = (d.get("choices") or [{}])[0]
+            msg = choice.get("message") or {}
             text = msg.get("content") or ""
+            if isinstance(text, list):                  # content given as parts
+                text = "".join(p.get("text", "") for p in text if isinstance(p, dict))
             if "{" not in text and msg.get("reasoning_content"):
-                text = msg["reasoning_content"]         # some models put everything in the reasoning
-            return text
+                text = (msg["reasoning_content"] or "") + "\n" + text   # some models answer inside the reasoning
+            return text, choice.get("finish_reason")
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")[:200]
             if e.code in (401, 403):
@@ -125,15 +146,23 @@ def chat(key, model, msgs, base_url=BASE_URL, timeout=180, retries=3):
             if e.code in GONE:
                 why = "has been retired" if e.code == 410 else "isn't available to this key"
                 raise NemotronError(f"The model {model} {why} (NVIDIA answered {e.code}).", code=e.code) from None
+            if e.code in (400, 422) and "chat_template_kwargs" in body:
+                del body["chat_template_kwargs"]        # this model doesn't take the switch
+                continue
             if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
-                time.sleep(5 * (attempt + 1))
+                attempt += 1
+                time.sleep(5 * attempt)
                 continue
             raise NemotronError(f"NVIDIA error {e.code}: {detail}") from None
         except (urllib.error.URLError, TimeoutError) as e:
-            if attempt == retries - 1:
+            attempt += 1
+            if attempt >= retries:
                 raise NemotronError(f"Can't reach NVIDIA: {getattr(e, 'reason', e)}") from None
             time.sleep(3)
-    raise NemotronError("NVIDIA kept refusing the request; try again in a minute.")
+        except ValueError:
+            raise NemotronError("NVIDIA's reply was not readable.") from None
+        if attempt >= retries:
+            raise NemotronError("NVIDIA kept refusing the request; try again in a minute.")
 
 
 def list_models(key, base_url=BASE_URL):
@@ -163,31 +192,53 @@ def candidates(model, listed):
     return [m for m in (chat_models(listed) or FALLBACKS) if m != model]
 
 
+def _snippet(text, finish):
+    s = " ".join((text or "").split())
+    s = f"“{s[:160]}{'…' if len(s) > 160 else ''}”" if s else "nothing"
+    return s + (" (cut off: it ran out of room)" if finish == "length" else "")
+
+
+def ask(key, model, msgs, syms, base_url=BASE_URL):
+    """One model's review. A reply without JSON gets one follow-up asking for the JSON alone."""
+    text, finish = chat(key, model, msgs, base_url)
+    try:
+        return parse(text, syms)
+    except NemotronError:
+        pass
+    again = msgs + [{"role": "assistant", "content": _strip_thinking(text)[-3000:] or "(no answer)"},
+                    {"role": "user", "content": "Reply with ONLY the JSON object in the format described, "
+                                                "for every symbol, and nothing else."}]
+    text2, finish2 = chat(key, model, again, base_url)
+    try:
+        return parse(text2, syms)
+    except NemotronError:
+        raise NemotronError(f"{model} answered {_snippet(text2 or text, finish2 or finish)} without the JSON "
+                            "verdicts.", code="nojson") from None
+
+
 def review(key, model, mode, picks, base_url=BASE_URL, fallback=True):
-    """(review, model used). Model "auto", or one that is retired or not served (404/410): tries the best Nemotron
-    chat models this key can use, and returns the one that answered."""
+    """(review, model used). Model "auto", or one that is retired, not served (404/410) or never gives the JSON:
+    tries the best Nemotron chat models this key can use, and returns the one that answered."""
     if not picks:
         return {"market": "Nothing passed the scan.", "picks": {}}, model
     msgs, syms = messages(mode, picks), [p["sym"] for p in picks]
-    first = None
-    if model != "auto":
+    problems = []
+    order = [] if model == "auto" else [model]
+    if fallback or model == "auto":
+        order += candidates(model, list_models(key, base_url))[:5]
+    for m in dict.fromkeys(order):
         try:
-            return parse(chat(key, model, msgs, base_url), syms), model
+            return ask(key, m, msgs, syms, base_url), m
         except NemotronError as e:
-            if e.code not in GONE or not fallback:
+            if e.code not in GONE + ("nojson",) or not fallback and model != "auto":
                 raise
-            first = e
-    tried = [model]
-    for m in candidates(model, list_models(key, base_url))[:6]:
-        tried.append(m)
-        try:
-            return parse(chat(key, m, msgs, base_url), syms), m
-        except NemotronError as e:
-            if e.code not in GONE:
-                raise
-    raise NemotronError(f"{first or 'No model chosen.'} Tried: {', '.join(tried[1:]) or 'none'}. None of them is served to this key; "
-                        "on build.nvidia.com open a Nemotron model, press Get API Key there, and paste that key.",
-                        code=404)
+            problems.append(str(e))
+    if not problems:
+        raise NemotronError("NVIDIA lists no Nemotron chat model for this key.", code=404)
+    if all("JSON" not in p for p in problems):
+        problems.append("None of them is served to this key: on build.nvidia.com open a Nemotron model, press "
+                        "Get API Key there, and paste that key in Settings.")
+    raise NemotronError(" | ".join(problems[:5]), code="nojson" if any("JSON" in p for p in problems) else 404)
 
 
 def demo_review(mode, picks):

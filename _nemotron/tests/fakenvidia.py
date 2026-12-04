@@ -6,7 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 SEEN = []
 
 
-SERVED = {"nvidia/test-model", "nvidia/nemotron-3-nano-30b-a3b"}       # what the pretend key may use
+SERVED = {"nvidia/test-model", "nvidia/nemotron-3-nano-30b-a3b", "nvidia/thinker", "nvidia/strict",
+          "nvidia/chatty", "nvidia/prose"}       # what the pretend key may use
 RETIRED = {"nvidia/nemotron-3-super-120b-a12b"}                       # answers 410 Gone, as NVIDIA does since Oct 2026
 LISTED = ["nvidia/nemotron-3-super-120b-a12b", "nvidia/nemotron-3-nano-30b-a3b", "nvidia/nv-embedqa-e5-v5",
           "nvidia/nemotron-3.5-super-vl-120b-a12b", "meta/llama-3.1-8b-instruct"]
@@ -39,7 +40,18 @@ class H(BaseHTTPRequestHandler):
                                     "detail": f"model '{body['model']}' has reached its end of life"})
         if body["model"] not in SERVED:
             return self.reply(404, {"detail": "Function not found for account"})
-        user = body["messages"][-1]["content"]
+        m, msgs = body["model"], body["messages"]
+        no_think = body.get("chat_template_kwargs") == {"enable_thinking": False}
+        follow_up = any(x["role"] == "assistant" for x in msgs)
+        if m == "nvidia/strict" and "chat_template_kwargs" in body:
+            return self.reply(400, {"detail": "Unexpected field chat_template_kwargs"})
+        if m == "nvidia/thinker" and not no_think:       # thinks until it runs out of room
+            return self.reply(200, {"choices": [{"message": {"content": "<think>Let me look {at} " + "x " * 500},
+                                                 "finish_reason": "length"}]})
+        if m == "nvidia/prose" or (m == "nvidia/chatty" and not follow_up):
+            return self.reply(200, {"choices": [{"message": {"content": "These setups look reasonable overall."},
+                                                 "finish_reason": "stop"}]})
+        user = next(x["content"] for x in msgs if x["role"] == "user")
         picks = json.loads(user.split("\n", 1)[1].split("\n")[0])
         out = {"market": "Longs lead.", "picks": [
             {"sym": p["sym"], "verdict": ["TAKE", "WATCH", "skip"][i % 3], "confidence": 4 - i % 3,
