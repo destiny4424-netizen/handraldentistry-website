@@ -1,4 +1,4 @@
-# Long Term Picks (Indian stocks and mutual funds worth holding for years)
+# Long Term Picks (Indian stocks, IPOs and mutual funds worth holding for years)
 
 An app of its own, separate from the Trading Desk (`_trade/`), the Options Lab (`_options/`) and Meridian (`_scanner/`).
 It looks for stocks to buy and hold for years, not for trades. It never places orders.
@@ -59,7 +59,17 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
   months. **Fund holdings** (invested, units, SIP) show value, gain and what to do; **fund alerts** to the phone: a held
   or planned fund starts lagging (with the category's best fund to switch to), NIFTY falls 10 / 15 / 20% below its
   52-week high (top up), equity drifts more than 10 points from the plan (rebalance).
-- **How we pick** tab: the scorecard, the screens, how funds are picked, and further criteria for handpicking, buying,
+- **IPO tab**: open, closing-soon, upcoming and recently listed IPOs from NSE, with price band, lot and minimum
+  amount, subscription by category and a verdict (`ipoadvice.py`). Two judgements: **listing demand** (QIB first, then
+  the total, then the grey-market premium if entered) and **business quality** (sales and profit growth, ROE, debt,
+  P/E vs listed peers, share of OFS; typed in from the RHP per phone). Verdicts: apply and hold long term, apply and
+  sell half on listing, apply for listing gains only, apply for the long term on a quiet listing, skip, avoid, or wait
+  for the last day's QIB numbers; SME IPOs listing gains only on strong demand. Retail allotment odds. After listing:
+  exit on a close below the listing-day low or 10% under the issue price, book big gains in weak businesses, hold
+  strong ones (price chart, link to the stock's scorecard). **I got shares** tracks an allotment; **Check any IPO**
+  takes hand-entered numbers. Alerts (per phone): an IPO opening, the last-day verdict, and listing-day / exit alerts
+  for its allotments.
+- **How we pick** tab: the scorecard, the screens, how IPOs and funds are picked, and further criteria for handpicking, buying,
   holding and selling.
 
 ## Where the data comes from
@@ -76,11 +86,15 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
   new NAV added to the stored history; each fund's full history once from mfapi.in (one fund a second, about half an
   hour for all, re-read monthly). "The market" for funds is the oldest Nifty 50 index fund's NAV (NIFTY with dividends).
   Expense ratio and fund size aren't in these files: the report says to check them. Demo: made-up funds (`demofunds.py`).
+- **IPOs**: NSE's public IPO JSON (current and upcoming issues, subscription by category), every 30 minutes in market
+  hours, after a browser-like visit for cookies. Listing is taken as 3 working days after the issue closes; listed
+  IPOs get Dhan daily prices. Remembered for a year in `ipo/known.json`. NSE can block server addresses: the Data tab
+  shows the error, and **Check any IPO** works without NSE. Demo: made-up IPOs (`demoipo.py`).
 - Data is kept in `LT_DATA_DIR` (`/var/lib/long-term-picks` on the droplet): one small file per stock, one per fund in `mf/`.
 
 Files: `fundamentals.py` (reads a Screener page, works out ratios and the F-score), `technicals.py` (trend), `signals.py` (buy and exit signals), `planner.py` (plans), `webpush.py` (alerts), `sectors.py` (sector list and matching),
 `scoring.py` (criteria, red flags, verdicts, screens), `funds.py` (fund files, measures, category scoring),
-`fundplan.py` (fund plans), `mf.py` (fund data, lists, reports, fund alerts), `server.py` (data, crawlers, web), `demo.py`,
+`fundplan.py` (fund plans), `ipoadvice.py` (IPO rules), `ipo.py` (IPO data, alerts), `demoipo.py`, `mf.py` (fund data, lists, reports, fund alerts), `server.py` (data, crawlers, web), `demo.py`,
 `demofunds.py`, `static/index.html`.
 
 ## Run it
