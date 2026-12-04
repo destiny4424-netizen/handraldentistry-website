@@ -93,6 +93,16 @@ A sixth setup, in `btst.py`, shown on Trade plans ("Overnight") and replayed in 
 - **Backtest limit:** the expired-options data holds only the nearest expiry, so nights when it is under 5 days away can't
   be tested. They are counted and shown.
 
+## Open positions, always in view
+Every open position in every paper book appears in one panel at the top of every tab: index options, BTST overnight,
+shares and stock options. A pill in the header ("● 3 open · +₹12,450") stays in view too.
+- **Each card shows:** the trade and quantity, entry → live price, the P&L in ₹ and %, the stop and target (as index or
+  stock levels), and when it was entered. Its edge is green when winning and red when losing.
+- **Tapping a card** opens the tab the trade belongs to.
+- **Prices:** `GET /api/positions` gathers them every 10 seconds with live prices: `quotes()` for index options (the
+  expiry the trade uses) and `stock_quote()` for shares and stock options. The live price is kept as the book's mark.
+- **Nothing open:** the panel and the pill disappear.
+
 ## Intraday stocks (shares and stock options)
 `stocks.py`, on the **Stocks** tab.
 - **Candidates:** Meridian's intraday breakout picks. The Options Lab reads `trades-YYYY-MM-DD.json` in Meridian's data
