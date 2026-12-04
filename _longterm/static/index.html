@@ -159,6 +159,8 @@
   .ipo .nums span { color: var(--muted); font-size: 12px; }
   .subs { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
   .ipogrid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  #ipoPasteText, #ipoSubsText { width: 100%; box-sizing: border-box; background: var(--card); color: var(--text); border: 1px solid var(--line2);
+    border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 13px; resize: vertical; }
   .ipogrid label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
   .ipogrid input { background: var(--card); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 9px;
                    font: inherit; font-size: 15px; width: 100%; }
@@ -355,6 +357,19 @@
         <label class="small" style="display:flex;gap:8px;margin:10px 0"><input type="checkbox" id="ipoCheckSme"> SME IPO</label>
         <button class="btn" id="ipoCheckGo">Check</button>
         <div id="ipoCheckOut" style="margin-top:12px"></div>
+      </div>
+      <div class="card" id="ipoPasteCard">
+        <h3>Fill the list from NSE (copy and paste)</h3>
+        <ol class="small" style="margin:0 0 8px;padding-left:18px">
+          <li>On your phone open <b>nseindia.com → Market Data → IPO → Current Issues</b> (or Upcoming Issues).</li>
+          <li>Press and hold on the first company's name, drag to the end of the table, and tap <b>Copy</b>.</li>
+          <li>Come back here and tap <b>Paste from NSE</b> (or paste into the box) and then <b>Add to the list</b>.</li>
+        </ol>
+        <p class="small muted" style="margin-top:0">Pasting again updates the IPOs already listed. On an IPO's last day,
+          open it here and paste its subscription table for the QIB, NII and retail numbers.</p>
+        <textarea id="ipoPasteText" rows="4" placeholder="Paste NSE's IPO table here"></textarea>
+        <div class="acts"><button class="btn ghost" id="ipoPasteClip">Paste from NSE</button><button class="btn" id="ipoPasteGo">Add to the list</button></div>
+        <div id="ipoPasteOut" class="small" style="margin-top:8px"></div>
       </div>
     </div>
     <div id="ipoDetail" hidden></div>
@@ -866,7 +881,7 @@ async function loadStatus() {
     <p class="small">NAVs up to ${esc(s.mf.nav_day || "–")}${s.mf.navall_at ? " · AMFI list read " + new Date(s.mf.navall_at * 1000).toLocaleString("en-IN") : ""}
       ${s.mf.hist_current ? ` · <span class="spin"></span>reading histories, ${fmt(s.mf.hist_todo, 0)} to go` : ""}</p>
     <h3 style="margin-top:16px">IPOs</h3>
-    <p class="small">IPOs known (last year): <b>${fmt(s.ipo.ipos, 0)}</b>${s.ipo.at ? " · NSE read " + new Date(s.ipo.at * 1000).toLocaleString("en-IN") : ""}
+    <p class="small">IPOs known (last year): <b>${fmt(s.ipo.ipos, 0)}</b>${s.ipo.at ? " · NSE read " + new Date(s.ipo.at * 1000).toLocaleString("en-IN") : ""}${s.ipo.pasted_at ? " · last pasted " + new Date(s.ipo.pasted_at * 1000).toLocaleString("en-IN") : ""}
       ${s.ipo.error ? ` · <span class="neg">${esc(s.ipo.error)}</span>` : ""}</p>
     ${s.mf.navall_error ? `<p class="small neg">AMFI: ${esc(s.mf.navall_error)}</p>` : ""}${s.mf.hist_error ? `<p class="small neg">Histories: ${esc(s.mf.hist_error)}</p>` : ""}`;
   $("#keysCard").hidden = s.cloud;
@@ -1294,15 +1309,16 @@ async function loadIpos() {
     if (!rows.length) continue;
     html += `<div class="card"><h3>${IPO_STATUS[st]} <span class="small muted">(${rows.length})</span></h3>${rows.map(ipoCard).join("")}</div>`;
   }
-  const blocked = !IPO.rows.length && j.status && j.status.error;
+  const empty = !IPO.rows.length, blocked = empty && j.status && j.status.error;
   $("#ipoBoard").innerHTML = html || (blocked
-    ? `<div class="card"><h3>The IPO list isn't available on this server yet</h3><p class="small">NSE doesn't let servers read its IPO pages,
-        so the list can't load here for now. Meanwhile, check any IPO below: type its price band, subscription (from the exchange
-        or any IPO site, on the last day after about 3 pm) and, if you like, the grey-market premium and the company's numbers.
-        You get the same verdict and listing-day plan.</p><p class="small muted">Details: ${esc(j.status.error)}</p></div>`
+    ? `<div class="card"><h3>Fill the IPO list from NSE</h3><p class="small">NSE doesn't let servers read its IPO pages, so the
+        list can't fill itself here. Copy NSE's IPO table on your phone and paste it below (it takes a few seconds), or check
+        any IPO by hand: type its price band and subscription and you get the same verdict and listing-day plan.</p>
+        <p class="small muted">Details: ${esc(j.status.error)}</p></div>`
     : `<div class="card empty">No IPOs right now.</div>`);
-  const chk = $("#ipoCheckCard");                       // with no list, the hand checker comes first
-  if (blocked) $("#ipoBoard").after(chk); else $("#ipoAllotCard").after(chk);
+  const chk = $("#ipoCheckCard"), pst = $("#ipoPasteCard");   // with no list, pasting and the hand checker come first
+  if (empty) { $("#ipoBoard").after(pst); pst.after(chk); } else { $("#ipoAllotCard").after(chk); chk.after(pst); }
+  $("#ipoPasteCard h3").textContent = empty ? "Fill the list from NSE (copy and paste)" : "Update the list from NSE (copy and paste)";
   drawAllot();
 }
 function ipoCard(r) {
@@ -1354,7 +1370,7 @@ function renderIpo(j) {
           ["Listing-day low", "₹" + fmt(a.listing_low, 2)], ["Last close", "₹" + fmt(a.last, 2) + " " + sign(a.gain)], ["High since listing", "₹" + fmt(a.high, 2)],
           ["Days listed", a.days]].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
         ${j.chart && j.chart.length > 1 ? multiLine(j.chart.map(p => new Date(p[0] * 1000).toISOString().slice(0, 10)), [{vals: j.chart.map(p => p[1]), color: "var(--gold-hi)", label: "Close since listing", w: 2}], "", {label: "Price since listing", ref: j.price_hi}) : ""}
-        <p class="small">${j.score != null ? `Scorecard as a stock: <b style="color:${scoreColor(j.score)}">${j.score}</b>. ` : ""}<a href="#${esc(j.symbol)}">Full stock report</a> (once its results are on Screener).</p>` : ""}
+        <p class="small">${j.score != null ? `Scorecard as a stock: <b style="color:${scoreColor(j.score)}">${j.score}</b>. ` : ""}<a href="#${esc(j.ticker || j.symbol)}">Full stock report</a> (once its results are on Screener).</p>` : ""}
       <div class="hold"><div class="acts"><button class="btn ghost" data-ipoallot="${esc(j.symbol)}" data-px="${j.price_hi ?? ""}">${mine ? "I got shares ✓ (edit)" : "I got shares (track it, get listing and exit alerts)"}</button></div><div class="mini" hidden></div></div>
     </div>
     <div class="grid">
@@ -1367,7 +1383,20 @@ function renderIpo(j) {
         <div class="ipogrid" id="ipoInputs">${step}</div>
         <div class="acts"><button class="btn" id="ipoSave">Save and re-check</button><button class="btn ghost" id="ipoClear">Clear</button><span class="small" id="ipoSaveMsg"></span></div>
       </div>
+      <div class="card"><h3>Paste the subscription from NSE</h3>
+        <p class="small muted" style="margin-top:-6px">On NSE open this IPO (Market Data → IPO → the company), copy the
+          subscription table (QIB, NII, Retail, Total and the times subscribed) and paste it here. Best on the last day after
+          about 3 pm. The price band, lot size and NSE symbol are picked up too if you copy them.</p>
+        <textarea id="ipoSubsText" rows="3" placeholder="Paste the subscription table here"></textarea>
+        <div class="acts"><button class="btn ghost" id="ipoSubsClip">Paste from NSE</button><button class="btn" id="ipoSubsGo">Update this IPO</button><span class="small" id="ipoSubsMsg"></span></div>
+      </div>
     </div>`;
+  $("#ipoSubsClip").onclick = () => clipInto("#ipoSubsText", "#ipoSubsMsg");
+  $("#ipoSubsGo").onclick = async () => {
+    const r = await post("/api/ipo/paste", {symbol: j.symbol, text: $("#ipoSubsText").value});
+    if (r.error) { $("#ipoSubsMsg").textContent = r.error; $("#ipoSubsMsg").className = "small neg"; return; }
+    openIpo(j.symbol);
+  };
   const send = async vals => {
     const r = await post("/api/ipo/inputs", {symbol: j.symbol, inputs: vals});
     if (r.error) { $("#ipoSaveMsg").textContent = r.error; $("#ipoSaveMsg").className = "small neg"; return; }
@@ -1387,6 +1416,19 @@ function drawAllot() {
     <div class="acts"><button class="btn ghost" data-ipo="${esc(x.symbol)}">Details</button><button class="btn ghost" data-ipounallot="${esc(x.symbol)}">Sold / remove</button></div></div>`).join("")
     : `<p class="small muted">Got shares in an IPO? Open it and tap “I got shares”: you'll get the listing-day plan and exit alerts (a close below the listing-day low or 10% under the issue price).</p>`}`;
 }
+async function clipInto(box, msg) {
+  try { $(box).value = await navigator.clipboard.readText(); }
+  catch (e) { $(msg).textContent = "This browser didn't allow reading the clipboard: press and hold in the box and tap Paste."; $(msg).className = "small muted"; $(box).focus(); }
+}
+$("#ipoPasteClip").onclick = () => clipInto("#ipoPasteText", "#ipoPasteOut");
+$("#ipoPasteGo").onclick = async () => {
+  const out = $("#ipoPasteOut"), r = await post("/api/ipo/paste", {text: $("#ipoPasteText").value});
+  if (r.error) { out.textContent = r.error; out.className = "small neg"; return; }
+  const part = (n, w) => n.length ? `${w} ${n.length}: ${n.join(", ")}.` : "";
+  out.textContent = [part(r.added, "Added"), part(r.updated, "Updated")].filter(Boolean).join(" ") || "Nothing new.";
+  out.className = "small pos"; $("#ipoPasteText").value = "";
+  loadIpos();
+};
 $("#ipoAlerts").onchange = () => post("/api/ipo/alerts", {on: $("#ipoAlerts").checked});
 $("#ipoCheckGo").onclick = async () => {
   const body = {sme: $("#ipoCheckSme").checked};

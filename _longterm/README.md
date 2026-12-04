@@ -88,8 +88,12 @@ It looks for stocks to buy and hold for years, not for trades. It never places o
   Expense ratio and fund size aren't in these files: the report says to check them. Demo: made-up funds (`demofunds.py`).
 - **IPOs**: NSE's public IPO JSON (current and upcoming issues, subscription by category), every 30 minutes in market
   hours, after a browser-like visit for cookies. Listing is taken as 3 working days after the issue closes; listed
-  IPOs get Dhan daily prices. Remembered for a year in `ipo/known.json`. NSE can block server addresses: the Data tab
-  shows the error, and **Check any IPO** works without NSE. Demo: made-up IPOs (`demoipo.py`).
+  IPOs get Dhan daily prices. Remembered for a year in `ipo/known.json`. NSE blocks many server addresses (the Data tab
+  shows the error). Then the list is filled by **pasting from NSE**: copy NSE's Current / Upcoming Issues table on the
+  phone and paste it into the IPO tab (`/api/ipo/paste`; pasting again updates, never doubles), and on an IPO's page paste
+  its subscription table for the QIB / NII / retail numbers (the price band, lot and symbol are picked up too). IPOs pasted
+  without their symbol are keyed by name and matched to their NSE symbol in Dhan's list once they trade. NSE's official AI
+  service (mcp.nseindia.in) has no IPO data. **Check any IPO** works without any list. Demo: made-up IPOs (`demoipo.py`).
 - Data is kept in `LT_DATA_DIR` (`/var/lib/long-term-picks` on the droplet): one small file per stock, one per fund in `mf/`.
 
 Files: `fundamentals.py` (reads a Screener page, works out ratios and the F-score), `technicals.py` (trend), `signals.py` (buy and exit signals), `planner.py` (plans), `webpush.py` (alerts), `sectors.py` (sector list and matching),

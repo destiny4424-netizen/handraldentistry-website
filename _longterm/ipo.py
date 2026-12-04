@@ -5,6 +5,10 @@ apply / hold / exit advice (ipoadvice.py) and the IPO alerts.
     in market hours, and each open IPO's subscription by category (QIB, NII, retail). NSE wants a browser-like
     visit first (cookies), which this does. Anything NSE doesn't give (GMP, the company's numbers from its RHP) the
     user types in; it is kept per phone.
+  - Pasted from NSE's website: NSE blocks servers from its IPO pages, so the owner copies NSE's Current / Upcoming
+    Issues table on the phone and pastes it into the IPO tab (parse_paste), and on the last day an IPO's
+    subscription-by-category table (parse_detail). Rows without NSE's symbol get a key made from the name; once the
+    company is trading, its NSE symbol is found by name in Dhan's list (ticker_fn) for the prices after listing.
   - IPOs seen are remembered for a year (LT_DATA_DIR/ipo/known.json); after listing (about 3 working days after
     the issue closes) their daily prices come from Dhan, as for any stock, and the stock's scorecard once Screener
     has its results.
@@ -29,9 +33,10 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 DATA, DEMO = None, False
 KNOWN = {}                                             # symbol -> record
-STATE = {"at": 0, "error": None, "subs_at": 0}
+STATE = {"at": 0, "error": None, "subs_at": 0, "pasted_at": 0}
 _lock = threading.Lock()
 px_fn = lambda sym, fetch=False: None                  # noqa: E731 - set by the server: daily candles of a symbol
+ticker_fn = lambda name: None                          # noqa: E731 - set by the server: NSE symbol of a company name
 score_fn = lambda sym: None                            # noqa: E731 - set by the server: the stock's scorecard row
 on_check = None                                        # set by the server: called after each refresh (alerts)
 
@@ -101,12 +106,13 @@ def pick(d, *names):
 def parse_date(s):
     if not s:
         return None
-    s = str(s).strip()[:11]
-    for f in ("%d-%b-%Y", "%Y-%m-%d", "%d-%m-%Y", "%d %b %Y", "%d-%B-%Y"):
-        try:
-            return datetime.strptime(s, f).date()
-        except ValueError:
-            pass
+    s = re.sub(r"[\s,/]+", " ", str(s).strip()).replace("- ", "-").replace(" -", "-")
+    for t in (s, s[:11], s[:10]):
+        for f in ("%d-%b-%Y", "%Y-%m-%d", "%d-%m-%Y", "%d %b %Y", "%d-%B-%Y", "%d %B %Y", "%d %m %Y"):
+            try:
+                return datetime.strptime(t, f).date()
+            except ValueError:
+                pass
     return None
 
 
@@ -228,7 +234,7 @@ def loop():
                     for rec in list(KNOWN.values()):
                         if status_of(rec) == "listed":
                             try:
-                                px_fn(rec["symbol"], True)
+                                px_fn(tick(rec), True)
                             except Exception:                       # noqa: BLE001 - not on Dhan yet
                                 pass
                 if on_check:
@@ -238,6 +244,226 @@ def loop():
             print("IPOs:", e, flush=True)
             STATE["at"] = time.time() - 1200          # try again in about 10 minutes
         time.sleep(120)
+
+
+# ── Pasted from NSE's website ────────────────────────────────────────────────────────────────
+TYPES = re.compile(r"^(?:equity|equity shares?|sme|sme ipo|ipo|debt|ncds?|bonds?|reits?|invits?)$", re.I)
+STATUS_W = re.compile(r"^(?:active|forthcoming|upcoming|open|closed?|live)$", re.I)
+_N = r"(?i:rs\.?|₹|inr)?\s*\d[\d,]*(?:\.\d+)?"
+VAL = re.compile(rf"^(?:-|–|na|n\.a\.?|nil|{_N}\s*(?:x|times|cr\.?|crores?|lakhs?|shares)?(?:\s*(?:to|-|–)\s*{_N})?)$", re.I)
+SYM = re.compile(r"^[A-Z][A-Z0-9&\-]{1,19}$")
+DATE_CELL = re.compile(r"^(?:\d{1,2}[- ]?[A-Za-z]{3,9}[- ,]*\d{4}|\d{4}-\d\d-\d\d|\d{1,2}[-/]\d{1,2}[-/]\d{4})$")
+HEAD = re.compile(r"company|security|issue|status|price|size|offered|reserved|bid|times|subscri|symbol|lot|date|series|type|range", re.I)
+
+
+def _cells(text):
+    out = [re.sub(r"\s+", " ", c).strip() for c in re.split(r"[\t\r\n]+", str(text or ""))]
+    return [c for c in out if c]
+
+
+def _dcell(c):
+    return parse_date(c) if DATE_CELL.match(c) else None
+
+
+def norm_name(name):
+    """'Monomark Engineering (India) Limited' -> 'MONOMARKENGINEERINGINDIA' (to match names across sources)."""
+    n = re.sub(r"\b(?:limited|ltd|pvt|private|the)\b\.?", " ", str(name or "").lower())
+    return re.sub(r"[^a-z0-9]", "", n).upper()
+
+
+def _key(name):
+    k = re.sub(r"INDIA$", "", norm_name(name))[:20] or norm_name(name)[:20]
+    return k if k and k[0].isalpha() else ("X" + k)[:20]
+
+
+def _field(label):
+    lb = label.lower()
+    for words, f in ((("times", "subscri"), "total"), (("lot",), "lot"), (("range", "band"), "band"), (("price",), "price"),
+                     (("offered", "reserved"), "offered"), (("bid",), "bid"), (("size",), "size"), (("symbol",), "symbol")):
+        if any(w in lb for w in words):
+            return f
+    return None
+
+
+def parse_paste(text):
+    """NSE's Current Issues / Upcoming Issues table, as copied from the website on a phone or computer (cells split
+    by tabs or new lines; with or without the header row) -> [record]."""
+    cells = _cells(text)
+    anchors = [i for i in range(len(cells) - 1) if _dcell(cells[i]) and _dcell(cells[i + 1])]
+    heads = [c for c in cells[:anchors[0]] if HEAD.search(c) and len(c) < 60] if anchors else []
+    after = next((i for i, h in enumerate(heads) if "status" in h.lower()), None)
+    if after is None:
+        after = next((i for i, h in enumerate(heads) if "end" in h.lower() or "close" in h.lower()), None)
+    tail_heads = [_field(h) for h in heads[after + 1:]] if after is not None else []
+    rows, prev_end = [], 0
+    for a in anchors:
+        if a < prev_end:
+            continue
+        j, typ, sym = a - 1, None, None
+        for _ in range(2):                                     # security type and/or symbol right before the dates
+            if j >= prev_end and TYPES.match(cells[j]) and not typ:
+                typ = cells[j]
+            elif j >= prev_end and SYM.match(cells[j]) and not sym and " " not in cells[j]:
+                sym = cells[j]
+            else:
+                break
+            j -= 1
+        name = cells[j] if j >= prev_end and re.search(r"[A-Za-z]", cells[j]) and not _dcell(cells[j]) \
+            and not VAL.match(cells[j]) and not HEAD.fullmatch(cells[j]) else None
+        if not name and sym:
+            name = sym
+        start, end = _dcell(cells[a]), _dcell(cells[a + 1])
+        k = a + 2
+        if k < len(cells) and STATUS_W.match(cells[k]):
+            k += 1
+        vals = []
+        while k < len(cells) and VAL.match(cells[k]):
+            vals.append(cells[k])
+            k += 1
+        prev_end = k
+        if not name or not end:
+            continue
+        got = {}
+        if tail_heads and len(tail_heads) == len(vals):
+            for f, v in zip(tail_heads, vals):
+                if f and v not in ("-", "–") and f not in got:
+                    got[f] = v
+        else:
+            for n, v in enumerate(vals):
+                if re.search(r"\d\s*(?:to|-|–)\s*(?:rs\.?|₹)?\s*\d|rs|₹", v, re.I) and "band" not in got:
+                    got["band"] = v
+                elif re.search(r"x|times", v, re.I) and "total" not in got:
+                    got["total"] = v
+                elif n == len(vals) - 1 and n and "." in v and "total" not in got and (ipoadvice.num(v) or 1e9) < 10000:
+                    got["total"] = v
+        lo, hi = prices(got.get("band") or got.get("price"))
+        sme = bool(typ and "sme" in typ.lower())
+        rec = {"symbol": sym or _key(name), "name": name, "sme": sme, "series": "SME" if sme else "EQ",
+               "open": (start or end).isoformat(), "close": end.isoformat(), "listing": working_days_after(end, 3).isoformat(),
+               "price_lo": lo, "price_hi": hi, "subs": {}}
+        if not sym:
+            rec["guess"] = True
+        lot = ipoadvice.num(got.get("lot"))
+        if lot and lot > 0:
+            rec["lot"] = int(lot)
+        if got.get("size"):
+            rec["issue_size"] = got["size"]
+        t = ipoadvice.num(re.sub(r"(?i)x|times", "", got.get("total") or ""))
+        if t is None and ipoadvice.num(got.get("offered")) and ipoadvice.num(got.get("bid")) is not None:
+            t = round(ipoadvice.num(got["bid"]) / ipoadvice.num(got["offered"]), 2)
+        if t is not None:
+            rec["subs"]["total"] = t
+        rows.append(rec)
+    return rows
+
+
+def parse_detail(text):
+    """One IPO's page or subscription table from NSE -> {"subs": {...}, "price_lo", "price_hi", "lot", "symbol"}."""
+    text = str(text or "")
+    if "\t" in text:                                           # copied on a computer: one table row per line
+        rows = [[c.strip() for c in ln.split("\t") if c.strip()] for ln in text.splitlines()]
+    else:                                                      # on a phone: one cell per line
+        rows = [_cells(text)]
+    subs = {}
+    for cells in rows:
+        for i, c in enumerate(cells):
+            low = c.lower()
+            if len(c) > 90 or VAL.match(c) or re.search(r"\bno\.|\bshares\b|times|categor|meant|offered", low):
+                continue
+            key = next((k for w, k in CATS if w in low), None)
+            if not key or key in subs:
+                continue
+            raw, k = [], i + 1
+            while k < len(cells) and VAL.match(cells[k]):
+                raw.append(cells[k])
+                k += 1
+            nums = [ipoadvice.num(re.sub(r"(?i)x|times|rs\.?|₹", "", v)) for v in raw]
+            dec = [n for v, n in zip(raw, nums) if n is not None and "." in v]
+            nums = [n for n in nums if n is not None]
+            if not nums:
+                continue
+            t = dec[-1] if dec else nums[-1]
+            if t > 2000 and len(nums) >= 2 and nums[-2] > 0:           # only shares offered and bid for were copied
+                t = round(nums[-1] / nums[-2], 2)
+            if t <= 2000:
+                subs[key] = round(t, 2)
+    cells = _cells(text)
+    flat = " ".join(cells)
+    out = {"subs": subs}
+    m = re.search(rf"(?i:price\s*(?:band|range)|issue\s*price|offer\s*price)[^\d]{{0,20}}({_N})(?:\s*(?:to|-|–)\s*({_N}))?", flat)
+    if m:
+        out["price_lo"], out["price_hi"] = prices(m.group(0)[m.start(1) - m.start(0):])
+    m = re.search(r"(?i:lot\s*size|market\s*lot|bid\s*lot|minimum\s*bid(?:\s*quantity)?)[^\d]{0,25}(\d[\d,]*)", flat)
+    if m:
+        out["lot"] = int(m.group(1).replace(",", ""))
+    m = re.search(r"(?i:\bsymbol\b)[\s:]*([A-Z][A-Z0-9&\-]{1,19})\b", flat)
+    if m and not TYPES.match(m.group(1)):
+        out["symbol"] = m.group(1)
+    return out
+
+
+def merge_pasted(rows):
+    """Add or update pasted IPOs; an IPO already known (by NSE symbol or by name) is updated, not doubled."""
+    by_name = {norm_name(r["name"]): s for s, r in KNOWN.items()}
+    added, updated = [], []
+    with _lock:
+        for rec in rows:
+            sym = rec["symbol"] if rec["symbol"] in KNOWN else by_name.get(norm_name(rec["name"]))
+            if sym:
+                old = KNOWN[sym]
+                subs = dict(old.get("subs") or {}, **rec["subs"])
+                new = {k: v for k, v in rec.items() if v is not None and k not in ("symbol", "subs", "guess")}
+                if not rec.get("guess") and old.get("guess"):
+                    new["ticker"] = rec["symbol"]
+                KNOWN[sym] = dict(old, **new, subs=subs)
+                updated.append(old["name"])
+            else:
+                sym = rec["symbol"]
+                while sym in KNOWN:
+                    sym = sym[:18] + "2"
+                KNOWN[sym] = dict(rec, symbol=sym)
+                by_name[norm_name(rec["name"])] = sym
+                added.append(rec["name"])
+        cut = (date.today() - timedelta(days=400)).isoformat()
+        for sym in [s for s, r in KNOWN.items() if r["close"] < cut]:
+            KNOWN.pop(sym)
+        STATE["pasted_at"] = time.time()
+        _save()
+    return {"added": added, "updated": updated}
+
+
+def paste_into(sym, text):
+    """The subscription (and price band, lot, symbol) of one IPO, pasted from its NSE page."""
+    rec = KNOWN.get(str(sym or "").upper())
+    if not rec:
+        return {"error": "Unknown IPO."}
+    got = parse_detail(text)
+    if not (got["subs"] or got.get("price_hi") or got.get("lot") or got.get("symbol")):
+        return {"error": "Couldn't find subscription numbers in that. Copy the table with the categories (QIB, NII, "
+                         "Retail, Total) and the number of times each is subscribed."}
+    with _lock:
+        if got["subs"]:
+            rec["subs"] = dict(rec.get("subs") or {}, **got["subs"])
+            rec["subs_at"] = time.time()
+        for k in ("price_lo", "price_hi", "lot"):
+            if got.get(k):
+                rec[k] = got[k]
+        if got.get("symbol") and rec.get("guess"):
+            rec["ticker"] = got["symbol"]
+        _save()
+    return {"ok": True, "got": got}
+
+
+def tick(rec):
+    """The NSE symbol to read prices and the scorecard by (looked up by name for pasted IPOs)."""
+    if rec.get("guess") and not rec.get("ticker"):
+        try:
+            t = ticker_fn(rec["name"])
+        except Exception:                             # noqa: BLE001
+            t = None
+        if t:
+            rec["ticker"] = t
+    return rec.get("ticker") or rec["symbol"]
 
 
 # ── Answers ──────────────────────────────────────────────────────────────────────────────────
@@ -258,7 +484,7 @@ def listed_candles(rec):
         c = demoipo.candles(rec)
     else:
         try:
-            c = px_fn(rec["symbol"])
+            c = px_fn(tick(rec))
         except Exception:                             # noqa: BLE001 - prices are a bonus
             c = None
     if not c:
@@ -284,10 +510,10 @@ def view(rec, dev_inputs=None, detail=False):
                min_invest=round(rec["lot"] * rec["price_hi"]) if rec.get("lot") and rec.get("price_hi") else None)
     if st == "listed":
         c = listed_candles(rec)
-        r = score_fn(rec["symbol"])
+        r = score_fn(tick(rec))
         score = (r or {}).get("s", {}).get("score") if r else None
         a = ipoadvice.after_listing(rec.get("price_hi"), c, j["quality"], score) if c else None
-        out.update(after=a, score=score)
+        out.update(after=a, score=score, ticker=tick(rec))
         if detail and c:
             out["chart"] = [[x["t"], x["c"]] for x in c[-260:]]
     if detail:
@@ -333,7 +559,7 @@ def check(body):
 
 
 def status():
-    return {"ipos": len(KNOWN), "at": STATE["at"], "error": STATE["error"]}
+    return {"ipos": len(KNOWN), "at": STATE["at"], "error": STATE["error"], "pasted_at": STATE["pasted_at"]}
 
 
 # ── A phone's allotments and IPO alerts ──────────────────────────────────────────────────────

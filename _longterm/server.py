@@ -14,7 +14,8 @@ Where the data comes from:
     relative strength.
 Analysis: fundamentals.py (page reader and ratios), technicals.py (trend), scoring.py (scorecard, red flags,
 screens). Page: static/index.html.
-IPOs (the IPO tab): NSE's current and upcoming issues and their subscription, apply / hold / exit rules (ipoadvice.py),
+IPOs (the IPO tab): NSE's current and upcoming issues and their subscription (read from NSE, or pasted from NSE's
+website where NSE blocks the server), apply / hold / exit rules (ipoadvice.py),
 kept and served by ipo.py.
 Mutual funds (the Funds tab): every Direct plan, Growth option fund from AMFI's daily NAV file, with each fund's
 history from mfapi.in; scored within its category (funds.py), plans (fundplan.py), kept and served by mf.py.
@@ -914,6 +915,15 @@ ipo.px_fn = lambda sym, fetch=False: (get_px(sym, fetch=fetch) or {}).get("candl
 ipo.score_fn = lambda sym: row(sym)
 
 
+def ticker_for(name):
+    """The NSE symbol of a company, by its name in Dhan's list (for IPOs pasted without their symbol)."""
+    key = ipo.norm_name(name)
+    return next((s for s, u in UNIVERSE.items() if ipo.norm_name(u["name"]) == key), None) if key else None
+
+
+ipo.ticker_fn = ticker_for
+
+
 def signals_loop():
     """Runs the day's signal check once the day's prices are in (live), or at once on the stored prices."""
     while True:
@@ -945,6 +955,16 @@ def post_me(path, body):
         sym = str(body.get("symbol") or "").upper()
         if path == "/api/ipo/check":
             return 200, ipo.check(body)
+        if path == "/api/ipo/paste":
+            text = str(body.get("text") or "")[:300000]
+            if sym:
+                r = ipo.paste_into(sym, text)
+                return (400 if r.get("error") else 200), r
+            rows = ipo.parse_paste(text)
+            if not rows:
+                return 400, {"error": "Couldn't find any IPOs in that. Copy NSE's Current Issues or Upcoming Issues table: "
+                                      "each row needs the company name and the issue start and end dates."}
+            return 200, ipo.merge_pasted(rows)
         if path == "/api/ipo/alerts":
             d["alerts"] = bool(body.get("on"))
         elif path == "/api/ipo/inputs":
