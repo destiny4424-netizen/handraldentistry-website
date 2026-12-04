@@ -34,16 +34,18 @@ import mcx                                              # noqa: E402
 from webpush import Push                                # noqa: E402
 from alerts import Alerts, KINDS as ALERT_KINDS          # noqa: E402
 from movers import Movers                               # noqa: E402
+from picks import sector_of                             # noqa: E402  (the scanner's sector list)
 import klb                                              # noqa: E402
 import quick                                            # noqa: E402
 import stream                                           # noqa: E402
 import screener                                         # noqa: E402
 import news as stocknews                                # noqa: E402
 import odds                                             # noqa: E402
+import best                                             # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "4 Dec 2026 · Dhan requests paced together with the scanner (no more rate limits)"
+VERSION = "4 Dec 2026 · Best setups: every scan and check, one plain list with stock and option levels"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1239,6 +1241,99 @@ def odds_check(q):
     return odds.simulate(bars, q.get("side", "BUY"), entry, sl, tgt, now())
 
 
+# ---- Best setups: every scan, every check, one plain list (best.py) ---------------------------
+BEST = {"intraday": [], "swing": [], "at": None}
+BAN = {"day": None, "syms": set()}
+OPT_PLANS = {}                                           # (sym, side, entry) -> (time, option plan or None)
+
+
+def ban_list():
+    """Today's NSE F&O ban (no fresh F&O positions). Read once a day; empty if NSE can't be reached."""
+    day = now().strftime("%Y-%m-%d")
+    if BAN["day"] == day or DEMO:
+        return BAN["syms"]
+    BAN["day"] = day
+    try:
+        import urllib.request
+        req = urllib.request.Request("https://nsearchives.nseindia.com/content/fo/fo_secban.csv",
+                                     headers={"User-Agent": "Mozilla/5.0", "Accept": "text/csv,*/*"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            text = r.read().decode("utf-8", "replace")
+        BAN["syms"] = set(re.findall(r"^\s*\d+\s*,\s*([A-Z0-9&\-]+)", text, re.M))
+    except Exception as e:                              # not fatal: the list stays as it was
+        print("ban list:", e)
+        BAN["day"] = None if not BAN["syms"] else day
+    return BAN["syms"]
+
+
+def best_option(sym, side, c):
+    """A call (buy) or put (sell) near the money for a setup with no option plan yet, priced from the live chain,
+    plus the option wall (biggest call OI above a buy, put OI below a sell). Cached 10 minutes."""
+    ck = (sym, side, c["entry"])
+    hit = OPT_PLANS.get(ck)
+    if hit and time.time() - hit[0] < 600:
+        return dict(hit[1]) if hit[1] else None
+    plan = None
+    try:
+        import options as sopt                          # Meridian's option maths
+        kind = "CE" if side == "BUY" else "PE"
+        exps = INST.chain_info(sym) or []
+        expiry, rolled = sopt.choose_expiry(exps, now().date())
+        if expiry:
+            ch = chain(sym, expiry)
+            rows = ch.get("rows") or []
+            spot = ch.get("spot") or c["entry"]
+            near = sopt.strikes_near([r["strike"] for r in rows if r.get(kind)], c["entry"], kind)
+            by = {r["strike"]: r[kind] for r in rows if r.get(kind)}
+            for k in near:
+                o = by.get(k) or {}
+                if not o.get("ltp") or o.get("delta") is None:
+                    continue
+                bid, ask = o.get("bid") or 0, o.get("ask") or 0
+                opt = {"ltp": float(o["ltp"]), "delta": float(o["delta"]), "gamma": 0, "iv": o.get("iv"),
+                       "oi": o.get("oi"), "volume": o.get("vol"),
+                       "spread_pct": round(100 * (ask - bid) / o["ltp"], 2) if bid and ask else None}
+                pl = sopt.plan(kind, opt, spot, {"entry": c["entry"], "sl": c["sl"], "t1": c["t1"],
+                                                 "t2": c.get("t2") or c["t1"]}, ch.get("lot"), expiry, rolled, k)
+                if pl:
+                    plan = dict(pl, key=o.get("key"))
+                    break
+            sgn = 1 if side == "BUY" else -1
+            walls = [(r[kind].get("oi") or 0, r["strike"]) for r in rows      # calls above a buy, puts below a sell
+                     if r.get(kind) and (r["strike"] - c["entry"]) * sgn > 0]
+            if plan and walls:
+                plan["wall"] = max(walls)[1]
+    except Exception:
+        traceback.print_exc()
+    OPT_PLANS[ck] = (time.time(), plan)
+    return dict(plan) if plan else None
+
+
+def best_once():
+    global BEST
+    view = SCANNER.view() if SCANNER else {}
+    m = MOVERS
+    BEST = best.build(view, m.klb if m else {}, (m.retest or {}).get("rows") if m else [], m.c15 if m else {},
+                      (m.sectors or {}).get("table") if m else [], ban_list(),
+                      lambda k: float((QUOTES.get(k) or {}).get("ltp") or 0) or None, now(),
+                      option_for=best_option, sector_of=sector_of)
+    want([r["key"] for x in ("intraday", "swing") for r in BEST[x] if r.get("key")] +
+         [r["opt"]["key"] for x in ("intraday", "swing") for r in BEST[x] if r.get("opt") and r["opt"].get("key")])
+    return BEST
+
+
+def best_loop():
+    time.sleep(40)
+    while True:
+        try:
+            if D.ready and (SCANNER or MOVERS):
+                best_once()
+        except Exception:
+            traceback.print_exc()
+        t = now()
+        time.sleep(60 if t.weekday() < 5 and (9, 15) <= (t.hour, t.minute) < (15, 30) else 600)
+
+
 # ---- rules mode -----------------------------------------------------------------------------
 RULES = None
 
@@ -1635,6 +1730,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, BOT.view())
         if path == "/api/pin":
             return self.send(200, {"set": pin_set(), "hours": PIN_HOURS})
+        if path == "/api/best":
+            if not SCANNER_ON:
+                return self.send(200, {"intraday": [], "swing": [], "off": True})
+            return self.send(200, BEST if BEST.get("at") and not q.get("now") else best_once())
         if path == "/api/odds":
             return self.send(200, odds_check(q))
         if path == "/api/retest":
@@ -2084,6 +2183,8 @@ def main():
     else:
         STREAM = stream.Stream(FEED_URL, lambda: (D.client_id, D.token) if D.ready else None, on_stream, enabled=STREAM_ON)
     threading.Thread(target=STREAM.run, daemon=True).start()
+    if SCANNER_ON:
+        threading.Thread(target=best_loop, daemon=True).start()
     for fn in (keep_token, feed, sync_loop, instruments_loop, bot_loop, rules_loop, alerts_loop, share_token_loop):
         threading.Thread(target=fn, daemon=True).start()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
