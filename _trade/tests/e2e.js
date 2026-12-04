@@ -519,6 +519,7 @@ function check(ok, what) {
   check(scOk, 'screener: intraday picks and the performance / backtest table');
   if (scOk) {
     check(/Entry\s*[\d,.]+\s*SL\s*[\d,.]+\s*Exit\s*[\d,.]+/.test(await page.textContent('.sc-row')), 'screener: each pick shows entry, stop-loss and exit');
+    check(!!(await page.$('.sc-row .sc-score')), "screener: intraday picks show the scanner's quality score");
     check((await page.$$eval('.sc-stats th', t => t.map(x => x.textContent).join(' '))).includes('Backtest'), 'screener: live and backtest side by side');
     await shot('28-screener');
     await page.click('#scSeg button[data-v="swing"]');
@@ -575,6 +576,12 @@ function check(ok, what) {
   await page.waitForFunction(() => document.querySelector('#scBody .klb-sum') && (S.klbScan.rows || []).length, null, {timeout: 60000, polling: 2000}).catch(() => {});
   const nKlb = await page.evaluate(() => (S.klbScan.rows || []).length);
   if (nKlb) {
+    if (!(await page.$('#klbAllBtn.on'))) await page.click('#klbAllBtn');           // every crossing, ranked
+    await page.waitForSelector('#scBody .sc-row .sc-score');
+    const scores = await page.$$eval('#scBody [data-kli]', rs => rs.map(r => +r.querySelector('.sc-score').textContent));
+    const ranked = await page.evaluate(() => S.klbList.map(r => r.score - (r.chased ? 15 : 0)));
+    check(scores.length === nKlb && ranked.every((x, i) => i === 0 || ranked[i - 1] >= x), `screener: HTF-KLB ranked best-first by score (${scores.slice(0, 5).join(', ')}…)`);
+    check(/Track record, last \d+ sessions/.test(await page.textContent('#scBody')), 'screener: HTF-KLB shows the score bands\' track record');
     check(/Closed [\d,.]+ (above|below) the (green|red) line|Entry [\d,.]+/.test(await page.textContent('#scBody .sc-row')), `screener: HTF-KLB crossings listed (${nKlb})`);
     await shot('32-screener-klb');
     await page.click('#scBody [data-kli="0"]');
@@ -582,6 +589,13 @@ function check(ok, what) {
     check(await page.$eval('#tf button.on', b => b.dataset.tf) === '15', 'screener: an HTF-KLB row opens that stock on the 15m chart');
     await page.click('.sh-close');
   }
+  // Retest ✓: breakouts and golden crosses counted only after a retest held
+  await page.click('#scSeg button[data-v="retest"]');
+  const rtOk = await page.waitForFunction(() => /15m candles · levels/.test((document.querySelector('#scBody') || {}).textContent || ''),
+    null, {timeout: 30000, polling: 1000}).then(() => true, () => false);
+  check(rtOk && /confirmed/.test(await page.textContent('#scBody .klb-sum')) && /fake-out/.test(await page.textContent('#scBody')),
+    'screener: Retest ✓ list (confirmed / waiting / fake-outs) with how a breakout is confirmed');
+  await shot('33-screener-retest');
   await page.click('#scSeg button[data-v="intraday"]');
 
   // Check a stock: the scanner's rules on any stock, right away
@@ -598,6 +612,18 @@ function check(ok, what) {
   await page.waitForSelector('#tkSl');
   check(await page.inputValue('#tkSl') === String(lkSl) && (await page.textContent('#sheetBody h2')).includes('SBIN'),
     "screener: Trade opens the stock's ticket with the stop-loss filled in");
+  const oddsWait = () => page.waitForFunction(() => /Target first [\d.]+%/.test(document.querySelector('#tkOdds').textContent),
+    null, {timeout: 20000}).then(() => true, () => false);
+  let oddsOk = await oddsWait();
+  if (!oddsOk && /already past/.test(await page.textContent('#tkOdds'))) {   // the pretend price ran past the plan: widen it
+    const ltp = parseFloat((await page.textContent('#tkLtp')).replace(/,/g, ''));
+    await page.fill('#tkSl', (ltp * 0.98).toFixed(2)); await page.fill('#tkTgt', (ltp * 1.03).toFixed(2));
+    await page.click('#tkOdds [data-odds]');
+    oddsOk = await oddsWait();
+  }
+  check(oddsOk && await page.$$eval('#tkOdds .odds-fan polyline', p => p.length) > 10,
+    `ticket: odds check, target or stop first over 10,000 replays (${(await page.textContent('#tkOdds .odds-nums').catch(() => '')).replace(/\s+/g, ' ').trim()})`);
+  await shot('30b-odds');
   await page.click('.sh-close');
   await page.fill('#scSym', 'NOTASTOCK');
   await page.click('#scGo');

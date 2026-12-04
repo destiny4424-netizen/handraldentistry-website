@@ -57,6 +57,32 @@ same droplet), compactly:
 - **When the scanner stops scanning:** if its last scan failed, it's still scanning, or (in market hours) it hasn't
   scanned for 25 minutes, a box at the top shows the scanner's own message and the problems from its health report
   (Dhan token, last scan, stocks that couldn't be fetched), with **Scan now**. Picks from an earlier day are labelled.
+- **Odds check (order ticket, `odds.py`, `GET /api/odds`):** before a trade, the rest of the session replayed 10,000
+  times from the stock's own 15-minute candles of the last ~20 sessions: each remaining candle drawn at random from
+  the same time of day (±1 slot; the 09:15 gap candle never mixed), scaled to today's swings (0.5×–2×), checked
+  against the stop and the target (a candle touching both counts as the stop; neither by 15:15 = squared off). Shows
+  target first / stop first / neither, the win rate the R:R needs to pay, the average R, the usual time to target and
+  60 of the paths. Opens by itself for screener plans; any ticket with an SL and target has the 🎲 button. After the
+  close it replays the next session. A simulation, not a prediction. (Idea from a "Time Machine" in an Instagram
+  reel; that repo has no such tool, so this is our own.)
+- **Sector rotation (Screener, top of HTF-KLB and Retest ✓):** each sector's average move from yesterday's close (its
+  F&O stocks, at least 2), strongest and weakest three, and the best setup in each: a BUY in the 3 strongest, a SELL
+  in the 3 weakest (a confirmed retest first, then an HTF-KLB score of 50+, then a retest in progress). New score check
+  "Sector" (10 points): the stock's sector moving the trade's way by 0.3% or more, as of that candle (so the track
+  record has no look-ahead); VWAP now 7, before 2 PM 3. Retest rows say "sector ✓" or "against", and with-sector ones
+  list first.
+- **Retest ✓ (Screener):** breakouts of key levels and golden / death crosses, counted only once a retest held
+  (`retest.py`; owner: "most of them go above the level for a minute and come back"). On closed 15-minute candles of
+  every good-volume F&O stock: (1) a candle **closes** through the level (a wick doesn't count); (2) within 8 candles
+  price comes back to it (within 0.15 × ATR) and no candle closes back through it; (3) a candle closes beyond that
+  retest candle's high (low). Then: ✅ **confirmed**, a phone alert (once a stock a day), entry = that close, stop just
+  past the retest (0.1 × ATR), target = the next level if 1.5–3R away, else 2R. A close back through the level (more
+  than 0.15 × ATR) is a ❌ **fake-out**; no retest within 2 hours is "ran away" (not chased). After a fake-out, a later
+  clean break counts again. Levels: yesterday's / last week's high and low and the daily swing highs / lows (the
+  scanner's `breakout.htf_levels`, on daily candles built from the 15-minute ones). Golden cross: the 15-minute 50 EMA
+  crossing the 200 EMA after being clearly the other side (0.25 × ATR within 25 candles; tangled averages in a flat
+  stock don't count), confirmed the same way with the 50 EMA as the level that must hold. The 15-minute candles are
+  now read for 20 days (for the 200 EMA): same number of Dhan requests. Tests: `tests/test_retest.py`.
 - **News, deals and upcoming events** on every pick (Intraday, Swing, HTF-KLB), the stock check and every stock's
   chart sheet ("News & events"), with the scanner's own helpers (`news.py` → `_scanner/events.py`): headlines from
   Google News for the last 7 days, tagged good / bad / results / **deal** (block or bulk deal, stake, order win,
@@ -129,6 +155,13 @@ options shown under its chart). It needs the Dhan Data API subscription.
     time of day or more (the Market's "good volume" rule; the header says how many were left out).
   - **Once a stock a day** (owner: a stock given at 9:30 isn't given again): its first signal of the day, or before
     one, its first crossing. One alert a stock a day.
+  - **Ranked best-first by a quality score (0–100)** (owner: too many junk stocks, too many going the wrong way):
+    HTF-KLB signal 20, breakout volume 20 (1× → 3× the usual), VWAP 12, with NIFTY 15, **daily trend** 15 (price vs
+    its last-5-session average close), **strong close** 10 (top / bottom 40% of the candle), before 2 PM 8; a check
+    that can't be told counts half. Only 50+ shows unless **Show all**; a chased signal is marked and ranked lower.
+  - **Track record:** every past session in the 12 days of candles is replayed the same way (each stock's row that
+    day), and the header shows how each score band did: how often price went 1R (1.5 × the 15-minute ATR) in favour
+    before 1R against, the same day. If the higher bands don't win more often, the score isn't helping.
   - **Intraday checks** on every row (✓ / ✗): breakout candle volume 1.5× the usual for that time of day; close on
     the right side of the day's VWAP; with NIFTY's direction (NIFTY then vs its open; one extra request a scan);
     before 2 PM; and for signals, price not already 1R past the entry. A signal passing all of them is

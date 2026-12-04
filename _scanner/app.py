@@ -41,6 +41,7 @@ import cas
 import discipline
 import earnings
 import notify
+import dhanpace
 import outlook
 import pulse
 import swing
@@ -155,20 +156,31 @@ class DhanError(Exception):
         self.fatal = fatal
 
 
+RATE_LIMITED = {"in_a_row": 0}                         # requests that gave up on rate limits, one after another
+
+
 def dhan_post(path, body, retries=3):
     req = urllib.request.Request(
         API + path, data=json.dumps(body).encode(), method="POST",
         headers={"access-token": TOKEN, "client-id": CLIENT_ID,
                  "Content-Type": "application/json", "Accept": "application/json"})
-    for attempt in range(retries):
+    limited = 0
+    attempt = 0
+    while attempt < retries:
+        dhanpace.wait(path)                            # one speed limit shared with the Trading Desk
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
-                return json.loads(r.read())
+                out = json.loads(r.read())
+            RATE_LIMITED["in_a_row"] = 0
+            return out
         except urllib.error.HTTPError as e:
             text = e.read().decode(errors="replace")
-            if e.code == 429 or "DH-904" in text:          # rate limited
-                time.sleep(2 * (attempt + 1))
-                continue
+            if e.code == 429 or "DH-904" in text:          # rate limited: everyone waits, then try again
+                limited += 1
+                if limited >= 6:
+                    break
+                dhanpace.penalty(path, 2 * limited)
+                continue                               # rate limits don't use up the normal retries
             if e.code in (401, 403) or "DH-901" in text:
                 raise DhanError("Dhan rejected the access token (it may have expired - "
                                 "tokens from web.dhan.co last 24 hours). Click Update token "
@@ -181,7 +193,11 @@ def dhan_post(path, body, retries=3):
             if attempt == retries - 1:
                 raise DhanError(f"Can't reach Dhan: {e.reason}") from None
             time.sleep(2)
-    raise DhanError("Dhan kept rate-limiting the requests")
+        attempt += 1
+    # Still rate-limited after about 30 seconds of waiting: skip this one request. Only when that keeps
+    # happening (Dhan is refusing everything) does the whole scan stop.
+    RATE_LIMITED["in_a_row"] += 1
+    raise DhanError("Dhan kept rate-limiting the requests", fatal=RATE_LIMITED["in_a_row"] >= 4)
 
 
 MASTER_LOCK = threading.Lock()

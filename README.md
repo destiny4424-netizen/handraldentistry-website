@@ -304,6 +304,32 @@ Meridian's Dhan keys when Meridian is on the same droplet. Details: `_options/RE
 curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistry-website/main/_options/deploy/install.sh | sudo bash
 ```
 
+## Long Term Picks (long-term stock picker on the droplet)
+
+`_longterm/` is a separate app for finding Indian stocks worth holding for years. It scores every NSE stock out of 100 on
+fundamentals (quality, growth, financial strength, value) and the long-term trend, lists red flags, offers ready-made
+screens (Coffee Can, Magic Formula, quality at a fair price, debt-free growers and more), and has a search bar for a full
+report on any one stock. A Funds tab does the same for mutual funds (every Direct Growth fund scored within its
+category, a SIP / lump-sum plan, fund holdings and alerts). It never places orders. Fundamentals come from Screener.in,
+prices from Dhan (Meridian's keys when Meridian is on the same droplet), fund NAVs from AMFI and mfapi.in.
+Details: `_longterm/README.md`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistry-website/main/_longterm/deploy/install.sh | sudo bash
+```
+
+## Nemotron Scanner (F&O picks reviewed by NVIDIA Nemotron, on the droplet)
+
+`_nemotron/` scans every NSE F&O stock on Dhan data for intraday (5-minute VWAP / EMA / opening-range / volume) and swing
+(daily trend with a 20-day breakout or a pullback to the 20 EMA) setups. It then sends the 10 best longs and shorts of each
+to NVIDIA's Nemotron model, which marks each one Take, Watch or Skip, with why and the main risk. It never places orders,
+uses Meridian's Dhan keys when Meridian is on the same droplet, and needs an NVIDIA API key (build.nvidia.com) pasted in
+its Settings. Details: `_nemotron/README.md`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistry-website/main/_nemotron/deploy/install.sh | sudo bash
+```
+
 ## Handral Trading Desk (trading app on the droplet)
 
 `_trade/` is a personal trading app on your Dhan account, in its own service, separate from the scanner.

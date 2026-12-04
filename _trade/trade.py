@@ -23,7 +23,8 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import dhan as dhanlib                                  # noqa: E402
+import dhan as dhanlib
+import dhanpace                                  # noqa: E402
 import kite as kitelib                                  # noqa: E402
 import kitestream                                       # noqa: E402
 import insights                                         # noqa: E402
@@ -38,10 +39,11 @@ import quick                                            # noqa: E402
 import stream                                           # noqa: E402
 import screener                                         # noqa: E402
 import news as stocknews                                # noqa: E402
+import odds                                             # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "30 Nov 2026 · Screener: news, deals and upcoming events; option plans on every pick"
+VERSION = "4 Dec 2026 · Dhan requests paced together with the scanner (no more rate limits)"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -68,6 +70,8 @@ PUBLIC_URL = os.environ.get("MT_PUBLIC_URL", "").rstrip("/")
 SCANNER_ON = not KITE or bool(os.environ.get("MT_SCANNER_URL"))
 
 DATA.mkdir(parents=True, exist_ok=True)
+if DEMO:                                               # the pretend Dhan mustn't slow the real apps down
+    dhanpace.DIR = str(DATA)
 SETTINGS_FILE = DATA / "settings.json"
 AUDIT = DATA / "orders-log.jsonl"
 LOCK = threading.RLock()
@@ -983,6 +987,16 @@ def watch_traded(trades=None):
     return added
 
 
+def retest_alert(rows):
+    """A breakout (or golden / death cross) that broke, came back to the level, held and moved on: one alert."""
+    if not ALERTS:
+        return
+    lines = [f"✅ {r['sym']} {'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} · {r['name']} {r['level']:,.2f} broke, retested, held · "
+             f"entry {r['entry']:,.2f} · SL {r['sl']:,.2f} · T {r['tgt']:,.2f} (1:{r['rr']:.1f})" for r in rows[:6]]
+    title = f"Retest confirmed: {rows[0]['sym']}" + (f" +{len(rows) - 1} more" if len(rows) > 1 else "")
+    ALERTS.notify("retest", title, "\n".join(lines), url="/#retest")
+
+
 def klb_alert(rows):
     """New HTF-KLB signals on the 15-minute candle that just closed: one phone alert."""
     if not ALERTS:
@@ -1193,6 +1207,36 @@ def candles(key, tf):
     if not all(isinstance(d.get(k), list) for k in ks):
         return {"rows": []}
     return {"rows": [[int(a), o, h, l, c, v] for a, o, h, l, c, v in zip(*(d[k] for k in ks))]}
+
+
+# ---- odds check: replay the rest of the session, target first or stop first ------------------
+ODDS_CACHE = {}                                          # key -> (time fetched, 15-minute candles)
+
+
+def odds_bars(key):
+    """20 sessions of 15-minute candles: the scanner's copy when it has the stock, else Dhan (kept 5 minutes)."""
+    if MOVERS:
+        for k, closed in list(MOVERS.c15.values()):
+            if k == key and closed:
+                return closed
+    hit = ODDS_CACHE.get(key)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    d = candles(key, "15")
+    if d.get("error"):
+        raise ValueError(d["error"])
+    bars = [{"t": r[0], "o": r[1], "h": r[2], "l": r[3], "c": r[4], "v": r[5]} for r in d.get("rows", [])]
+    ODDS_CACHE[key] = (time.time(), bars)
+    return bars
+
+
+def odds_check(q):
+    try:
+        entry, sl, tgt = (float(q.get(k) or 0) for k in ("entry", "sl", "tgt"))
+        bars = odds_bars(q.get("key", ""))
+    except ValueError as e:
+        return {"error": str(e)}
+    return odds.simulate(bars, q.get("side", "BUY"), entry, sl, tgt, now())
 
 
 # ---- rules mode -----------------------------------------------------------------------------
@@ -1591,9 +1635,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, BOT.view())
         if path == "/api/pin":
             return self.send(200, {"set": pin_set(), "hours": PIN_HOURS})
+        if path == "/api/odds":
+            return self.send(200, odds_check(q))
+        if path == "/api/retest":
+            return self.send(200, dict(MOVERS.retest, job=MOVERS.job, sectors=MOVERS.sectors) if MOVERS else {"rows": []})
         if path == "/api/klb":
             v = dict(MOVERS.klb) if MOVERS else {"rows": []}
-            v.update(job=MOVERS.job if MOVERS else "", opts=dict(klb.DEFAULTS, **klb.clean_opts(SETTINGS.get("klb") or {})))
+            v.update(job=MOVERS.job if MOVERS else "", opts=dict(klb.DEFAULTS, **klb.clean_opts(SETTINGS.get("klb") or {})),
+                     sectors=MOVERS.sectors if MOVERS else {})
             return self.send(200, v)
         if path == "/api/market":
             return self.send(200, MOVERS.snapshot())
@@ -2025,7 +2074,7 @@ def main():
     threading.Thread(target=quick_loop, daemon=True).start()
     global MOVERS
     MOVERS = Movers(D, INST, now, lambda: BOT.hist if BOT else {}, lambda: SETTINGS.get("liquidity"), QUOTES,
-                    klb_opts_fn=lambda: SETTINGS.get("klb") or {}, on_klb=klb_alert)
+                    klb_opts_fn=lambda: SETTINGS.get("klb") or {}, on_klb=klb_alert, on_retest=retest_alert)
     threading.Thread(target=MOVERS.loop, args=(lambda: D.ready and bool(INST.by_key),), daemon=True).start()
     if KITE:
         STREAM = kitestream.KiteStream("ws://127.0.0.1:3094/" if DEMO else KITE_FEED,

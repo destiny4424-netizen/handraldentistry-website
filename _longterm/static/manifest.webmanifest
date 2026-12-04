@@ -1,0 +1,3 @@
+{"name": "Long Term Picks", "short_name": "Long Term", "description": "Indian stocks worth holding for years: fundamentals, trend and red flags",
+ "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#0d1015", "theme_color": "#0d1015",
+ "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}, {"src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]}

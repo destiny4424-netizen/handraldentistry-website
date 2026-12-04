@@ -1,0 +1,1211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1015">
+<link rel="icon" href="/icon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Long Term">
+<title>Long Term Picks</title>
+<style>
+  :root {
+    --bg: #0d1015; --panel: #13171e; --card: #1a1f27; --line: #252b35; --line2: #2c3340;
+    --text: #e7e2d6; --muted: #8d8a83; --good: #2fa37d; --bad: #d9534f; --warn: #e0a14a; --gold: #c9a45c;
+    --gold-hi: #e3c98f; --blue: #6b9bd1; --violet: #a88bd6;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { overflow-x: hidden; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--gold-hi); }
+  header { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line);
+           padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top)); }
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; max-width: 1280px; margin: 0 auto; }
+  .brand { font-weight: 800; font-size: 18px; letter-spacing: -.01em; white-space: nowrap; }
+  .brand small { display: block; font-weight: 500; color: var(--muted); font-size: 12px; letter-spacing: 0; }
+  .search { position: relative; flex: 1 1 260px; max-width: 520px; }
+  .search input { width: 100%; padding: 10px 12px 10px 36px; border-radius: 10px; border: 1px solid var(--line2);
+                  background: var(--panel); color: var(--text); font-size: 15px; }
+  .search input:focus { outline: none; border-color: var(--gold); }
+  .search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+  .drop { position: absolute; left: 0; right: 0; top: calc(100% + 4px); background: var(--card); border: 1px solid var(--line2);
+          border-radius: 10px; overflow: hidden; box-shadow: 0 10px 30px #0008; }
+  .drop button { display: flex; width: 100%; gap: 10px; align-items: baseline; text-align: left; background: none; border: 0;
+                 color: var(--text); padding: 9px 12px; cursor: pointer; font: inherit; border-bottom: 1px solid var(--line); }
+  .drop button:last-child { border-bottom: 0; }
+  .drop button:hover, .drop button.on { background: var(--line); }
+  .drop b { min-width: 92px; }
+  .drop span { color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  nav button { background: none; border: 1px solid transparent; color: var(--muted); padding: 7px 12px; border-radius: 8px;
+               cursor: pointer; font: inherit; font-size: 14px; }
+  nav button.on { color: var(--text); background: var(--card); border-color: var(--line2); }
+  .demo { background: #3a2c12; color: var(--gold-hi); border: 1px solid #6a5226; padding: 3px 9px; border-radius: 99px;
+          font-size: 12px; font-weight: 600; }
+  main { max-width: 1280px; margin: 0 auto; padding: 16px; }
+  h2 { font-size: 20px; margin: 4px 0 10px; letter-spacing: -.01em; }
+  h3 { font-size: 15px; margin: 0 0 10px; color: var(--gold-hi); font-weight: 650; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chip { background: var(--card); border: 1px solid var(--line2); color: var(--text); padding: 6px 11px; border-radius: 99px;
+          cursor: pointer; font: inherit; font-size: 13px; }
+  .chip.on { background: var(--gold); color: #17130b; border-color: var(--gold); font-weight: 650; }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; flex-basis: 100%; }
+  .seg button { background: var(--card); color: var(--text); border: 1px solid var(--line2); border-radius: 99px;
+                padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button.on { background: var(--gold); border-color: var(--gold); color: #17130b; font-weight: 650; }
+  .capnote { flex-basis: 100%; margin-top: -4px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 10px 0 12px; font-size: 14px; }
+  select, .filters input[type=text], .form input { background: var(--card); color: var(--text); border: 1px solid var(--line2);
+          border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 14px; }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { padding: 8px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 600; font-size: 12px;
+       cursor: pointer; user-select: none; }
+  th.l, td.l { text-align: left; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--card); }
+  td .nm { color: var(--muted); font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .t-good { background: #133428; color: #6fd3ac; } .t-ok { background: #1d2a3a; color: #9cc1ea; }
+  .t-warn { background: #3a2c12; color: #f0c27a; } .t-bad { background: #3a1716; color: #f0908d; }
+  .t-muted { background: var(--card); color: var(--muted); }
+  .bar { display: inline-block; width: 70px; height: 7px; background: var(--line); border-radius: 9px; vertical-align: middle;
+         margin-right: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 9px; }
+  .pos { color: #6fd3ac; } .neg { color: #f0908d; }
+  .star { background: none; border: 0; cursor: pointer; font-size: 16px; color: var(--muted); padding: 0 2px; }
+  .star.on { color: var(--gold); }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .hero { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+  .ring { width: 110px; height: 110px; flex: none; }
+  .hero h2 { margin: 0; font-size: 24px; }
+  .hero .meta { color: var(--muted); font-size: 14px; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .kv div { background: var(--card); border-radius: 10px; padding: 8px 10px; }
+  .kv b { display: block; font-size: 16px; }
+  .kv span { color: var(--muted); font-size: 12px; }
+  .gbar { display: grid; grid-template-columns: 82px 1fr 56px; gap: 8px; align-items: center; margin: 6px 0; font-size: 14px; }
+  .gbar .track { height: 9px; background: var(--line); border-radius: 9px; overflow: hidden; }
+  .gbar .track i { display: block; height: 100%; }
+  .crit { width: 100%; }
+  .crit td { white-space: normal; text-align: left; vertical-align: top; }
+  .crit td.ic { width: 28px; font-size: 16px; }
+  .crit td.pt { text-align: right; white-space: nowrap; width: 64px; }
+  .crit .why { color: var(--muted); font-size: 12.5px; }
+  .crit tr { cursor: default; }
+  .crit tr.grp td { background: var(--card); color: var(--gold-hi); font-weight: 650; font-size: 13px; }
+  .flag { padding: 8px 12px; border-radius: 10px; margin: 6px 0; font-size: 14px; }
+  .flag.serious { background: #3a1716; color: #f6b3b0; } .flag.warn { background: #33280f; color: #f0d29a; }
+  .note { background: #16241f; border: 1px solid #234536; color: #bfe7d5; padding: 10px 12px; border-radius: 10px; font-size: 14px; }
+  svg text { fill: var(--muted); font-size: 11px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+  ul.plain { margin: 0; padding-left: 18px; } ul.plain li { margin: 4px 0; }
+  .check label { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-bottom: 1px solid var(--line);
+                 cursor: pointer; font-size: 14px; }
+  .check input { margin-top: 4px; accent-color: var(--gold); }
+  .check small { display: block; color: var(--muted); }
+  .btn { background: var(--gold); color: #17130b; border: 0; padding: 8px 14px; border-radius: 9px; font-weight: 650;
+         cursor: pointer; font: inherit; font-size: 14px; }
+  .btn.ghost { background: var(--card); color: var(--text); border: 1px solid var(--line2); }
+  .prose p, .prose li { color: #d8d3c7; } .prose h3 { margin-top: 18px; }
+  .prose table td, .prose table th { text-align: left; white-space: normal; cursor: default; }
+  .empty { text-align: center; padding: 40px 10px; color: var(--muted); }
+  .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line2); border-top-color: var(--gold);
+          border-radius: 50%; animation: s 0.8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  .progress { height: 8px; background: var(--line); border-radius: 9px; overflow: hidden; margin: 8px 0; }
+  .progress i { display: block; height: 100%; background: var(--gold); }
+  .form2 { display: grid; gap: 10px; max-width: 720px; }
+  .fl { font-weight: 600; font-size: 14px; display: grid; gap: 6px; }
+  .fl input, .mini input { background: var(--card); color: var(--text); border: 1px solid var(--line2); border-radius: 9px;
+                           padding: 9px 10px; font: inherit; font-size: 16px; max-width: 260px; }
+  .pick { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 10px 0; background: var(--card); }
+  .pick .top { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+  .pick .nums { display: flex; gap: 16px; flex-wrap: wrap; margin: 8px 0; font-size: 14px; }
+  .pick .nums b { display: block; font-size: 16px; }
+  .pick .nums span { color: var(--muted); font-size: 12px; }
+  .pick ul { margin: 6px 0; padding-left: 18px; font-size: 13px; color: #d8d3c7; }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .mini { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; margin-top: 8px; }
+  .mini label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .mini input { width: 130px; font-size: 15px; padding: 7px 9px; }
+  .sig { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; cursor: pointer; }
+  .sig:last-child { border-bottom: 0; }
+  .sig small { color: var(--muted); display: block; }
+  .form { display: grid; gap: 8px; max-width: 420px; }
+  .drop .mf { font-style: normal; font-size: 10.5px; font-weight: 700; color: var(--violet); border: 1px solid var(--violet);
+              border-radius: 5px; padding: 0 4px; margin-right: 2px; }
+  .tabs2 { margin: 2px 0 14px; }
+  .mkt { display: flex; gap: 10px 18px; flex-wrap: wrap; align-items: baseline; }
+  .mkt b { font-size: 18px; }
+  .alloc { display: flex; height: 12px; border-radius: 9px; overflow: hidden; margin: 8px 0; background: var(--line); }
+  .alloc i { display: block; height: 100%; }
+  @media (max-width: 640px) {
+    header { position: static; }
+    nav { gap: 2px; flex-wrap: nowrap; }
+    nav button { padding: 7px 8px; font-size: 13.5px; }
+    main { padding: 12px; }
+    .brand small { display: none; }
+    .hero h2 { font-size: 20px; }
+    .ring { width: 88px; height: 88px; }
+    th, td { padding: 7px 8px; }
+    .crit tr:not(.grp) { display: grid; grid-template-columns: 26px 1fr auto; grid-template-areas: "ic name pt" ". val val"; }
+    .crit tr:not(.grp) td { border-bottom: 0; }
+    .crit tr:not(.grp) { border-bottom: 1px solid var(--line); }
+    .crit td.ic { grid-area: ic; } .crit td:nth-child(2) { grid-area: name; } .crit td:nth-child(3) { grid-area: val; padding-top: 0; }
+    .crit td.pt { grid-area: pt; width: auto; }
+    .crit tr.grp { display: flex; justify-content: space-between; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="brand">Long Term Picks<small>Indian stocks and mutual funds worth holding for years</small></div>
+    <div class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Search a stock or mutual fund" autocomplete="off" spellcheck="false" aria-label="Search a stock or mutual fund">
+      <div class="drop" id="drop" hidden></div>
+    </div>
+    <nav id="nav">
+      <button data-v="screens" class="on">Screens</button>
+      <button data-v="interact">Interact</button>
+      <button data-v="funds">Funds</button>
+      <button data-v="stock">Stock</button>
+      <button data-v="guide">How we pick</button>
+      <button data-v="status">Data</button>
+    </nav>
+    <span class="demo" id="demoBadge" hidden>DEMO DATA</span>
+  </div>
+</header>
+
+<main>
+  <!-- Screens -->
+  <section id="v-screens">
+    <div class="chips" id="screens"></div>
+    <div class="muted small" id="screenDesc"></div>
+    <div class="filters">
+<div class="seg" id="fCap" role="group" aria-label="Company size">
+        <button data-c="">All sizes</button><button data-c="large">Large cap</button><button data-c="mid">Mid cap</button>
+        <button data-c="small">Small cap</button><button data-c="micro">Micro cap</button></div>
+      <label>Sector <select id="fSector"><option value="">All sectors</option></select></label>
+      <label><input type="checkbox" id="fClean" checked> Hide serious red flags</label>
+      <label><input type="checkbox" id="fStar"> ★ My watchlist only</label>
+      <input type="text" id="fText" placeholder="Filter this list…">
+      <span class="muted small" id="count"></span>
+      <span class="muted small capnote" id="capNote"></span>
+    </div>
+    <div class="tablewrap"><table id="tbl">
+      <thead><tr>
+        <th class="l" data-k="star"></th><th class="l" data-k="sym">Stock</th><th data-k="score">Score</th>
+        <th class="l" data-k="verdict">Verdict</th><th class="l" data-k="sector">Sector</th>
+        <th data-k="mcap">Mkt cap ₹Cr</th><th class="l" data-k="cap">Size</th><th data-k="roce" title="ROCE (ROE for banks and NBFCs)">ROCE %</th>
+        <th data-k="sales5">Sales 5y</th><th data-k="profit5">Profit 5y</th><th data-k="de">Debt/Eq</th>
+        <th data-k="pe">P/E</th><th data-k="peg">PEG</th><th data-k="promoter">Promoter</th>
+        <th data-k="from_high">From high</th><th data-k="trend_up">Trend</th>
+      </tr></thead><tbody></tbody></table></div>
+    <div class="empty" id="emptyScreen" hidden></div>
+  </section>
+
+  <!-- Stock -->
+  <section id="v-interact" hidden>
+    <div class="card">
+      <h2>Tell me what you're looking for</h2>
+      <p class="small muted" style="margin-top:-4px">The app picks stocks to fit, says how much to put in each, when to buy
+        and when to exit, and alerts this phone when one of them gives a buy or exit signal.</p>
+      <div class="form2">
+        <label class="fl">Money to invest (₹)
+          <input id="pCap" type="text" inputmode="numeric" placeholder="e.g. 2,00,000" autocomplete="off"></label>
+        <div class="chips" id="pCapQuick">
+          <button class="chip" data-v="50000">₹50k</button><button class="chip" data-v="100000">₹1 lakh</button>
+          <button class="chip" data-v="500000">₹5 lakh</button><button class="chip" data-v="1000000">₹10 lakh</button>
+          <button class="chip" data-v="2500000">₹25 lakh</button></div>
+        <div class="fl">How long will you stay invested?</div>
+        <div class="seg" id="pHz"></div>
+        <div class="fl">How much ups and downs can you take?</div>
+        <div class="seg" id="pRisk"></div>
+        <div class="small muted" id="pRiskNote"></div>
+        <div class="fl">Sectors <span class="small muted">(leave empty for any; tap to choose)</span></div>
+        <div class="chips" id="pSec"></div>
+        <div><button class="btn" id="pGo">Suggest my stocks</button></div>
+      </div>
+    </div>
+    <div id="planOut"></div>
+    <div class="card" id="alertCard"></div>
+    <div class="card" id="holdCard"></div>
+    <div class="grid">
+      <div class="card"><h3>Signals on my stocks</h3><div id="mySigs"></div></div>
+      <div class="card"><h3>Buy signals in good stocks (all market)</h3>
+        <p class="small muted" style="margin-top:-6px">Score 60+ and no serious red flag. Checked each evening after the close.</p>
+        <div id="mktSigs"></div></div>
+    </div>
+  </section>
+
+  <!-- Mutual funds -->
+  <section id="v-funds" hidden>
+    <div class="seg tabs2" id="mfTabs"><button data-t="list">Best funds</button><button data-t="plan">My fund plan &amp; holdings</button></div>
+    <div class="card mkt" id="mfMarket"></div>
+    <div id="mfList">
+      <div class="chips" id="mfScreens"></div>
+      <div class="muted small" id="mfDesc"></div>
+      <div class="filters">
+        <label>Category <select id="mfGroup"><option value="">All categories</option></select></label>
+        <label><input type="checkbox" id="mfHideLag"> Hide lagging funds</label>
+        <input type="text" id="mfText" placeholder="Filter by name or fund house…">
+        <span class="muted small" id="mfCount"></span>
+      </div>
+      <div class="tablewrap"><table id="mfTbl">
+        <thead><tr>
+          <th class="l" data-k="name">Fund</th><th data-k="score">Score</th><th class="l" data-k="verdict">Verdict</th>
+          <th class="l" data-k="group">Category</th><th data-k="ret_1y">1y</th><th data-k="cagr_3y">3y a yr</th>
+          <th data-k="cagr_5y">5y a yr</th><th data-k="consistency" title="Share of monthly 3-year periods it beat the category's middle fund">Beats category</th>
+          <th data-k="max_dd" title="Worst fall in 5 years">Worst fall</th><th data-k="down_capture" title="Share of NIFTY's falls it took (equity)">Down capture</th>
+          <th data-k="sharpe">Sharpe</th><th data-k="age">Age</th>
+        </tr></thead><tbody></tbody></table></div>
+      <div class="empty" id="mfEmpty" hidden></div>
+    </div>
+    <div id="mfPlanView" hidden>
+      <div class="card">
+        <h2>Plan my mutual funds</h2>
+        <p class="small muted" style="margin-top:-4px">The app splits your money between equity and debt for how long you'll
+          stay invested, picks the top fund of each category, and alerts this phone when a fund starts lagging, the market dips
+          (top-up time) or your mix needs rebalancing.</p>
+        <div class="form2">
+          <div class="seg" id="mfMode"><button data-k="sip">Monthly SIP</button><button data-k="lump">Lump sum</button></div>
+          <label class="fl"><span id="mfAmtLabel">Amount (₹)</span>
+            <input id="mfAmt" type="text" inputmode="numeric" placeholder="e.g. 10,000" autocomplete="off"></label>
+          <div class="chips" id="mfAmtQuick"></div>
+          <div class="fl">How long will you stay invested?</div>
+          <div class="seg" id="mfHz"></div>
+          <div class="fl">How much ups and downs can you take?</div>
+          <div class="seg" id="mfRisk"></div>
+          <label class="small"><input type="checkbox" id="mfTax"> Save tax under 80C (ELSS, old tax regime; 3-year lock-in)</label>
+          <label class="small"><input type="checkbox" id="mfIndex"> Use an index fund for the large-cap part (lowest cost)</label>
+          <div><button class="btn" id="mfGo">Suggest my funds</button></div>
+        </div>
+      </div>
+      <div id="mfPlanOut"></div>
+      <div class="card" id="mfHoldCard"></div>
+      <div class="card"><h3>Fund alerts</h3>
+        <p class="small muted" style="margin-top:-6px">For the funds in your plan and holdings: lagging its category for a year
+          (with the fund to switch to), market dips of 10 / 15 / 20% (top-up time) and rebalancing. Phone notifications use the
+          same switch as stocks: <a href="#interact">turn alerts on in Interact</a>.</p>
+        <div id="mfAlerts"></div></div>
+    </div>
+    <div id="mfReport" hidden></div>
+  </section>
+
+  <section id="v-stock" hidden>
+    <div id="stockBody"><div class="empty">Search a stock above to see its full long-term analysis,<br>or click any row in Screens.</div></div>
+  </section>
+
+  <!-- Guide -->
+  <section id="v-guide" hidden class="prose">
+    <div class="card">
+      <h2>How stocks are picked</h2>
+      <p>Each stock gets a scorecard out of 100, built from the questions a long-term investor asks. Fundamentals carry 85
+        points, the price trend 15. Red flags are shown separately because a high score can hide a dealbreaker.</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Group</th><th>Points</th><th>What is checked</th></tr></thead>
+        <tbody>
+          <tr><td><b>Quality</b></td><td>30</td><td>ROCE (ROE and return on assets for banks/NBFCs), 5-year average ROE, profit turning into
+            cash, margins holding up, no loss years, Piotroski F-score.</td></tr>
+          <tr><td><b>Growth</b></td><td>25</td><td>5-year sales and profit growth, how steadily profit grew over 10 years, and whether growth
+            is continuing (last 12 months, latest quarter).</td></tr>
+          <tr><td><b>Strength</b></td><td>20</td><td>Debt to equity, interest cover, promoter stake and whether promoters are selling,
+            pledged shares, FII + DII buying or selling.</td></tr>
+          <tr><td><b>Value</b></td><td>10</td><td>PEG (P/E ÷ growth) and a P/E that isn't extreme.</td></tr>
+          <tr><td><b>Trend</b></td><td>15</td><td>Above a rising 200-day average, 50-day above 200-day, near the 52-week high, beating NIFTY
+            over a year, and not stretched.</td></tr>
+        </tbody></table></div>
+      <h3>Verdicts</h3>
+      <ul>
+        <li><span class="pill t-good">Strong long-term candidate</span> score 70+, no serious red flag, trend at least half right.</li>
+        <li><span class="pill t-ok">Good business — wait for a better entry</span> fundamentals in the top band, but the price is
+          stretched or falling. Keep it on a watchlist.</li>
+        <li><span class="pill t-ok">Watchlist</span> decent, with gaps.</li>
+        <li><span class="pill t-warn">Check the red flag first</span> otherwise fine, but one serious warning needs reading.</li>
+        <li><span class="pill t-bad">Avoid for now</span> score under 45 or two or more serious red flags.</li>
+      </ul>
+      <h3>Red flags (checked for every stock)</h3>
+      <ul>
+        <li>Promoter shares pledged over 20%, or promoters selling more than 10 points of their stake in 3 years.</li>
+        <li>Debt over 1.5x equity, interest cover under 2x, debt more than doubling in 3 years.</li>
+        <li>Less than half of 5 years' profit received as cash (a classic sign of accounting trouble).</li>
+        <li>Customers paying much slower (debtor days up 50%+ in 3 years).</li>
+        <li>A loss in the latest year, or losses in 3+ of 10 years.</li>
+        <li>Tiny companies (under ₹500 Cr), low trading volume, falling knives, P/E over 100.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>Ready-made screens</h2>
+      <div id="screenList"></div>
+    </div>
+
+    <div class="card">
+      <h2>More criteria to handpick properly</h2>
+      <p>Numbers find candidates; these questions pick the few worth owning. Each stock page has them as a checklist
+        you can tick (saved on this device only).</p>
+      <h3>1. The business and its moat</h3>
+      <ul>
+        <li><b>Can you explain how it makes money in two lines?</b> If not, skip it: you won't hold it through a 30% fall.</li>
+        <li><b>Moat:</b> brand (people ask for it by name), network effects, switching costs, low-cost producer, licences or
+          scale. A moat is what keeps ROCE high for decades.</li>
+        <li><b>Pricing power:</b> did margins hold when raw materials jumped (2021–22)?</li>
+        <li><b>Long runway:</b> small share of a large, growing market (India's consumption, financialisation, manufacturing,
+          healthcare). A 30% market share in a stagnant industry has little room left.</li>
+        <li><b>Not too dependent</b> on one customer, one product, one government contract or one commodity price.</li>
+      </ul>
+      <h3>2. Management and governance</h3>
+      <ul>
+        <li><b>Integrity first:</b> no history of fraud, regulatory action, frequent auditor changes or resignations.</li>
+        <li><b>Related-party transactions</b> small (annual report): money flowing to promoter-owned firms is a red flag.</li>
+        <li><b>Promoter pay</b> reasonable vs profit; no repeated preferential allotments or warrants to promoters at low prices.</li>
+        <li><b>Capital allocation:</b> do they reinvest at high returns, pay dividends or buy back when they can't, and avoid
+          unrelated diversification and expensive acquisitions?</li>
+        <li><b>Candour:</b> do they explain bad quarters plainly in earnings calls, and deliver on past guidance?</li>
+        <li><b>Contingent liabilities</b> (tax and legal claims) small compared with net worth.</li>
+      </ul>
+      <h3>3. Industry and timing</h3>
+      <ul>
+        <li><b>Tailwinds:</b> industries the economy is shifting towards (e.g. electronics manufacturing, specialty chemicals,
+          private financials, healthcare, travel) rather than away from.</li>
+        <li><b>Cyclicals</b> (metals, cement, sugar, commodity chemicals) look cheapest at their peak profits: buy them when
+          P/E looks high and profits are depressed, not the other way round.</li>
+        <li><b>Regulatory risk:</b> price controls, export bans, tax changes that could cap profits.</li>
+        <li><b>Disruption:</b> could technology or a new business model make it obsolete in 10 years?</li>
+      </ul>
+      <h3>4. Valuation sense</h3>
+      <ul>
+        <li>Compare today's P/E with the stock's own 5–10-year range (Screener shows the median P/E); buying near the low end
+          adds a margin of safety.</li>
+        <li>Reverse DCF: what growth does today's price assume? If it needs 25% a year for 10 years, the bar is very high.</li>
+        <li>Earnings yield (1 ÷ P/E) above the 10-year government bond yield (about 6.5%) is cheap for a quality business.</li>
+      </ul>
+      <h3>5. How to buy, hold and sell</h3>
+      <ul>
+        <li><b>Buy in parts:</b> 3–4 tranches over 3–6 months, adding on dips towards the 200-day average.</li>
+        <li><b>Size:</b> 12–20 stocks, no single stock over 10% at cost, no sector over 25%.</li>
+        <li><b>Review every quarter</b> against your reasons for buying, not against the share price.</li>
+        <li><b>Sell when the story breaks:</b> ROCE below 12% for two years, a governance issue, promoters pledging or
+          selling heavily, cash flow far below profit, or the valuation becomes extreme (P/E over twice its long-term median).
+          Not because the price fell.</li>
+        <li><b>Hold winners:</b> the big gains in long-term investing come from a few stocks compounding for 10+ years.</li>
+      </ul>
+    </div>
+
+    <div class="card" id="mfGuide">
+      <h2>How mutual funds are picked</h2>
+      <p>Only <b>Direct plans with the Growth option</b> (no distributor commission, nothing paid out, so returns compound).
+        Each fund is compared only with funds of its own category (a small-cap fund against small-cap funds; an index fund
+        against funds on the same index), and scored out of 100:</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Part</th><th>Points</th><th>What is checked</th></tr></thead>
+        <tbody>
+          <tr><td><b>Consistency</b></td><td>30</td><td>At every month-end of the last 5 years, did its 3-year return beat the
+            category's middle fund? 80%+ of the time gets full marks. Consistency matters more than one great year.</td></tr>
+          <tr><td><b>Returns</b></td><td>25</td><td>3- and 5-year yearly returns, ranked in the category.</td></tr>
+          <tr><td><b>Risk</b></td><td>25</td><td>Worst fall in 5 years, how much it swings, and (equity) how much of NIFTY's
+            falling months it took (down capture).</td></tr>
+          <tr><td><b>Risk-adjusted</b></td><td>20</td><td>Sharpe and Sortino ratios: return above a 6.5% risk-free rate per unit of risk.</td></tr>
+        </tbody></table></div>
+      <h3>Flags and verdicts</h3>
+      <ul>
+        <li><b>Lagging:</b> below the category's middle fund on 1-year return at each of the last 4 quarter-ends. The app
+          alerts you to switch to the category's best fund (switching is a sale: mind exit load and tax).</li>
+        <li><b>New fund:</b> under 3 years of history: not scored until it has a record.</li>
+        <li><b>Falls more than the market:</b> took over 110% of NIFTY's falling months.</li>
+        <li>Verdicts: <span class="pill t-good">Top fund</span> 70+, <span class="pill t-ok">Good</span> 55+,
+          <span class="pill t-muted">Average</span> 40+, <span class="pill t-bad">Below its category</span> under 40.</li>
+      </ul>
+      <h3>Before you invest, also check</h3>
+      <ul>
+        <li><b>Expense ratio</b> (not in AMFI's daily file): lower is better, especially for index and debt funds.</li>
+        <li><b>Fund size:</b> very small funds can close; very large small-cap funds can struggle to deploy money.</li>
+        <li><b>Manager change:</b> a fund's record belongs to the manager who made it.</li>
+        <li><b>Overlap:</b> two flexi-cap funds often hold the same stocks; one per category is enough.</li>
+        <li><b>Debt funds:</b> credit quality (prefer AAA / government) and duration that matches when you need the money.</li>
+      </ul>
+    </div>
+
+    <div class="card small muted">
+      <b>Sources.</b> Fundamentals from each company's Screener.in page (consolidated accounts when reported), prices from
+      Dhan; mutual-fund NAVs from AMFI (history via mfapi.in). Numbers can be late or wrong; always read the annual report before investing. This app is a research tool, not
+      investment advice. Banks and NBFCs skip the debt and cash-flow tests, which don't fit lenders.
+    </div>
+  </section>
+
+  <!-- Data status -->
+  <section id="v-status" hidden>
+    <div class="card" id="statusBody"></div>
+    <div class="card" id="keysCard" hidden>
+      <h3>Dhan keys</h3>
+      <p class="small muted">Used only to read daily prices. On the droplet the app uses Meridian's keys by itself.</p>
+      <div class="form">
+        <input id="cid" placeholder="Client id" autocomplete="off">
+        <input id="tok" placeholder="Access token" type="password" autocomplete="off">
+        <button class="btn" id="saveKeys">Save</button>
+        <span class="small" id="keysMsg"></span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const fmt = (v, d = 1, unit = "") => v == null ? "–" : Number(v).toLocaleString("en-IN", {maximumFractionDigits: d, minimumFractionDigits: 0}) + unit;
+const sign = (v, d = 1, unit = "%") => v == null ? "–" : `<span class="${v >= 0 ? "pos" : "neg"}">${v > 0 ? "+" : ""}${fmt(v, d)}${unit}</span>`;
+const store = {get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+               set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }};
+const api = async (url, opt) => { const r = await fetch(url, opt); const j = await r.json(); if (!r.ok && !j.error) j.error = r.statusText; return j; };
+const scoreColor = s => s == null ? "var(--muted)" : s >= 70 ? "var(--good)" : s >= 55 ? "var(--blue)" : s >= 45 ? "var(--warn)" : "var(--bad)";
+
+const CAPS = {large: "Large", mid: "Mid", small: "Small", micro: "Micro"};
+let capSel = store.get("lt.cap", ""), CAPS_BY = "market cap";
+let SECTOR_LIST = [];
+let SCREENS = [], ROWS = [], screenId = store.get("lt.screen", "top"), sortKey = "score", sortDir = -1;
+let stars = new Set(store.get("lt.stars", []));
+
+// ── Views ───────────────────────────────────────────────────────────────
+function show(v) {
+  document.querySelectorAll("main > section").forEach(s => s.hidden = s.id !== "v-" + v);
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  if (v === "status") loadStatus();
+  if (v === "interact" && typeof loadMe === "function" && ME) loadMe();
+  if (v === "funds" && typeof loadFunds === "function") loadFunds();
+  window.scrollTo(0, 0);
+}
+$("#nav").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.v === "funds") { history.replaceState(null, "", location.pathname + "#funds"); mfTab(MF.tab === "report" ? "list" : MF.tab); } show(b.dataset.v); if (b.dataset.v === "stock") history.replaceState(null, "", location.pathname + (curSym ? "#" + curSym : "")); };
+
+// ── Screens ─────────────────────────────────────────────────────────────
+async function loadScreens() {
+  const j = await api("/api/screens");
+  SCREENS = j.screens;
+  SECTOR_LIST = j.sectors || [];
+  SCREENS.push({id: "_stars", name: "★ Watchlist", desc: "Stocks you starred (kept on this device)."});
+  $("#screens").innerHTML = SCREENS.map(s => `<button class="chip" data-id="${s.id}">${esc(s.name)}</button>`).join("");
+  $("#screenList").innerHTML = SCREENS.filter(s => s.id !== "_stars" && s.id !== "all").map(s => `<p><b>${esc(s.name)}.</b> ${esc(s.desc)}</p>`).join("");
+  $("#screens").onclick = e => { const b = e.target.closest(".chip"); if (b) { screenId = b.dataset.id; store.set("lt.screen", screenId); loadScreen(); } };
+  if (!SCREENS.some(s => s.id === screenId)) screenId = "top";
+  loadScreen();
+}
+
+async function loadScreen() {
+  document.querySelectorAll("#screens .chip").forEach(b => b.classList.toggle("on", b.dataset.id === screenId));
+  const sc = SCREENS.find(s => s.id === screenId);
+  $("#screenDesc").textContent = sc ? sc.desc : "";
+  $("#tbl tbody").innerHTML = `<tr><td colspan="16" class="l"><span class="spin"></span>Loading…</td></tr>`;
+  const j = await api("/api/screen?id=" + (screenId === "_stars" ? "all" : screenId));
+  ROWS = j.rows || [];
+  if (screenId === "_stars") ROWS = ROWS.filter(r => stars.has(r.sym));
+  $("#demoBadge").hidden = !j.status?.demo;
+  CAPS_BY = j.caps_by || "market cap";
+  const cur = $("#fSector").value || store.get("lt.sector", "");
+  const counts = {}; ROWS.forEach(r => counts[r.sector] = (counts[r.sector] || 0) + 1);
+  const list = [...SECTOR_LIST, ...Object.keys(counts).filter(x => x && !SECTOR_LIST.includes(x))];
+  $("#fSector").innerHTML = `<option value="">All sectors</option>` +
+    list.map(x => `<option value="${esc(x)}" ${x === cur ? "selected" : ""}>${esc(x)} (${counts[x] || 0})</option>`).join("");
+  if (screenId === "magic") { sortKey = null; }
+  renderTable(j.status);
+}
+
+function renderTable(st) {
+  document.querySelectorAll("#fCap button").forEach(b => b.classList.toggle("on", b.dataset.c === capSel));
+  $("#capNote").textContent = CAPS_BY === "rank"
+    ? "Size by market-cap rank (SEBI): large 1–100, mid 101–250, small 251–500, micro beyond."
+    : "Size by market cap (about where SEBI's ranks fall): large ≥ ₹1,00,000 Cr, mid ≥ ₹33,000 Cr, small ≥ ₹10,000 Cr, micro below. Switches to exact ranks once most stocks are read.";
+  const counts = {}; ROWS.forEach(r => { if (!capSel || r.cap === capSel) counts[r.sector] = (counts[r.sector] || 0) + 1; });
+  [...$("#fSector").options].forEach(o => { if (o.value) o.textContent = `${o.value} (${counts[o.value] || 0})`; });
+  const sec = $("#fSector").value, clean = $("#fClean").checked, only = $("#fStar").checked;
+  const txt = $("#fText").value.trim().toUpperCase();
+  let rows = ROWS.filter(r => (!capSel || r.cap === capSel) && (!sec || r.sector === sec) && (!clean || !r.serious) &&
+    (!only || stars.has(r.sym)) && (!txt || r.sym.includes(txt) || (r.name || "").toUpperCase().includes(txt) || (r.industry || "").toUpperCase().includes(txt)));
+  if (sortKey) rows.sort((a, b) => {
+    const order = {large: 1, mid: 2, small: 3, micro: 4};
+    const x = sortKey === "cap" ? order[a.cap] : a[sortKey], y = sortKey === "cap" ? order[b.cap] : b[sortKey];
+    if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * sortDir;
+  });
+  $("#count").textContent = `${rows.length} stock${rows.length === 1 ? "" : "s"}`;
+  const empty = $("#emptyScreen");
+  if (!rows.length) {
+    empty.hidden = false;
+    empty.innerHTML = !ROWS.length && st && !st.demo && st.fundamentals < st.universe * 0.5
+      ? `<span class="spin"></span>Still reading company results: ${st.fundamentals.toLocaleString("en-IN")} of ${st.universe.toLocaleString("en-IN")} stocks so far. The first full pass takes a few hours; screens fill in as it goes. Search any stock above meanwhile.`
+      : "No stocks match. Try a smaller size or another screen.";
+  } else empty.hidden = true;
+  $("#tbl tbody").innerHTML = rows.slice(0, 400).map(r => `<tr data-sym="${esc(r.sym)}">
+    <td class="l"><button class="star ${stars.has(r.sym) ? "on" : ""}" data-star="${esc(r.sym)}" aria-label="Star">${stars.has(r.sym) ? "★" : "☆"}</button></td>
+    <td class="l"><b>${esc(r.sym)}</b><span class="nm">${esc(r.name)}</span></td>
+    <td><span class="bar"><i style="width:${r.score ?? 0}%;background:${scoreColor(r.score)}"></i></span><b>${r.score ?? "–"}</b></td>
+    <td class="l"><span class="pill t-${r.tone}">${esc(r.verdict)}</span>${r.flags ? ` <span class="small ${r.serious ? "neg" : "muted"}" title="red flags">⚑${r.flags}</span>` : ""}</td>
+    <td class="l small">${esc(r.industry || r.sector || "")}</td>
+    <td>${fmt(r.mcap, 0)}</td><td class="l small">${CAPS[r.cap] || "–"}</td><td>${fmt(r.roce)}</td><td>${fmt(r.sales5, 0, "%")}</td><td>${fmt(r.profit5, 0, "%")}</td>
+    <td>${r.fin ? '<span class="muted">bank</span>' : fmt(r.de, 2)}</td><td>${fmt(r.pe)}</td><td>${fmt(r.peg, 2)}</td>
+    <td>${r.promoter ? fmt(r.promoter, 1, "%") : "–"}</td><td>${sign(r.from_high, 0)}</td>
+    <td>${r.trend_up == null ? "–" : r.trend_up ? '<span class="pos">▲ up</span>' : '<span class="neg">▼</span>'}</td></tr>`).join("");
+}
+$("#tbl thead").onclick = e => {
+  const th = e.target.closest("th"); if (!th || th.dataset.k === "star") return;
+  const k = th.dataset.k; sortDir = sortKey === k ? -sortDir : (["sym", "sector", "verdict", "de", "pe", "peg", "cap"].includes(k) ? 1 : -1); sortKey = k;
+  renderTable();
+};
+$("#tbl tbody").onclick = e => {
+  const s = e.target.closest("[data-star]");
+  if (s) { e.stopPropagation(); toggleStar(s.dataset.star); renderTable(); return; }
+  const tr = e.target.closest("tr[data-sym]"); if (tr) openStock(tr.dataset.sym);
+};
+["#fClean", "#fStar"].forEach(id => $(id).onchange = () => renderTable());
+$("#fSector").onchange = () => { store.set("lt.sector", $("#fSector").value); renderTable(); };
+$("#fCap").onclick = e => { const b = e.target.closest("button"); if (!b) return; capSel = b.dataset.c; store.set("lt.cap", capSel); renderTable(); };
+$("#fText").oninput = () => renderTable();
+function toggleStar(sym) { stars.has(sym) ? stars.delete(sym) : stars.add(sym); store.set("lt.stars", [...stars]); syncStars(); }
+function syncStars() { if (typeof post === "function") post("/api/me/watch", {watch: [...stars]}); }
+
+// ── Search ──────────────────────────────────────────────────────────────
+let hits = [], hi = -1, searchTimer;
+$("#q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(doSearch, 120); };
+async function doSearch() {
+  const q = $("#q").value.trim();
+  if (!q) { $("#drop").hidden = true; return; }
+  const j = await api("/api/search?q=" + encodeURIComponent(q));
+  hits = [...(j.hits || []), ...(j.funds || [])]; hi = hits.length ? 0 : -1;
+  drawDrop(q);
+}
+function drawDrop(q) {
+  const d = $("#drop");
+  d.innerHTML = hits.map((h, i) => h.code
+    ? `<button class="${i === hi ? "on" : ""}" data-fcode="${esc(h.code)}"><b><em class="mf">FUND</em></b><span>${esc(h.name)} · ${esc(GROUP_SHORT(h.group))}</span>${h.score != null ? `<em class="small" style="color:${scoreColor(h.score)}">${h.score}</em>` : ""}</button>`
+    : `<button class="${i === hi ? "on" : ""}" data-sym="${esc(h.sym)}"><b>${esc(h.sym)}</b><span>${esc(h.name)}</span>${h.score != null ? `<em class="small" style="color:${scoreColor(h.score)}">${h.score}</em>` : ""}</button>`).join("")
+    || `<button data-sym="${esc(q.toUpperCase())}"><b>${esc(q.toUpperCase())}</b><span>Not in the NSE list: try anyway</span></button>`;
+  d.hidden = false;
+}
+$("#q").onkeydown = e => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!hits.length) return; hi = (hi + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length; drawDrop(); }
+  else if (e.key === "Enter") { e.preventDefault(); const q = $("#q").value.trim(); if (!q) return; const h = hi >= 0 ? hits[hi] : null; h && h.code ? openFund(h.code) : openStock(h ? h.sym : q.toUpperCase()); }
+  else if (e.key === "Escape") $("#drop").hidden = true;
+};
+$("#drop").onclick = e => { const b = e.target.closest("button"); if (!b) return; b.dataset.fcode ? openFund(b.dataset.fcode) : openStock(b.dataset.sym); };
+document.addEventListener("click", e => { if (!e.target.closest(".search")) $("#drop").hidden = true; });
+
+// ── Stock report ────────────────────────────────────────────────────────
+let curSym = null;
+async function openStock(sym) {
+  $("#drop").hidden = true; $("#q").value = ""; $("#q").blur();
+  curSym = sym; history.replaceState(null, "", "#" + encodeURIComponent(sym));
+  show("stock");
+  $("#stockBody").innerHTML = `<div class="empty"><span class="spin"></span>Analysing ${esc(sym)}… (reading results and prices can take a few seconds the first time)</div>`;
+  const j = await api("/api/stock?symbol=" + encodeURIComponent(sym));
+  if (curSym !== sym) return;
+  if (j.error) {
+    $("#stockBody").innerHTML = `<div class="card"><h2>${esc(sym)}</h2><p class="neg">${esc(j.error)}</p>${j.retry ? `<button class="btn" id="retryBtn">Try again</button>` : ""}</div>`;
+    if (j.retry) $("#retryBtn").onclick = () => openStock(sym);
+    return;
+  }
+  $("#demoBadge").hidden = !j.demo;
+  renderStock(j);
+}
+
+function ring(score, tone) {
+  const r = 46, c = 2 * Math.PI * r, p = (score ?? 0) / 100;
+  return `<svg class="ring" viewBox="0 0 110 110"><circle cx="55" cy="55" r="${r}" fill="none" stroke="var(--line)" stroke-width="10"/>
+    <circle cx="55" cy="55" r="${r}" fill="none" stroke="${scoreColor(score)}" stroke-width="10" stroke-linecap="round"
+      stroke-dasharray="${c * p} ${c}" transform="rotate(-90 55 55)"/>
+    <text x="55" y="58" text-anchor="middle" style="fill:var(--text);font-size:30px;font-weight:800">${score ?? "–"}</text>
+    <text x="55" y="78" text-anchor="middle" style="font-size:11px">of 100</text></svg>`;
+}
+
+function lineChart(pts, opts = {}) {
+  // pts: [[t, close, d50, d200]]
+  if (!pts || pts.length < 2) return `<div class="muted small">No price history.</div>`;
+  const W = 640, H = 220, L = 46, R = 8, T = 10, B = 22;
+  const vals = pts.flatMap(p => p.slice(1).filter(v => v != null));
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  const x = i => L + (W - L - R) * i / (pts.length - 1), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const path = k => { let s = "", pen = false; pts.forEach((p, i) => { if (p[k] == null) { pen = false; return; } s += (pen ? "L" : "M") + x(i).toFixed(1) + " " + y(p[k]).toFixed(1); pen = true; }); return s; };
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => lo + (hi - lo) * f);
+  const years = []; let last = null;
+  pts.forEach((p, i) => { const yy = new Date(p[0] * 1000).getFullYear(); if (yy !== last) { if (last !== null) years.push([i, yy]); last = yy; } });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Price with 50 and 200 day averages">
+    ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, v > 1000 ? 0 : 1)}</text>`).join("")}
+    ${years.map(([i, yy]) => `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${yy}</text>`).join("")}
+    <path d="${path(3)}" fill="none" stroke="var(--violet)" stroke-width="1.6"/>
+    <path d="${path(2)}" fill="none" stroke="var(--blue)" stroke-width="1.4"/>
+    <path d="${path(1)}" fill="none" stroke="var(--gold-hi)" stroke-width="2"/></svg>
+    <div class="legend"><span><i style="background:var(--gold-hi)"></i>Price (weekly)</span><span><i style="background:var(--blue)"></i>50-day avg</span><span><i style="background:var(--violet)"></i>200-day avg</span></div>`;
+}
+
+function barChart(labels, a, b) {
+  const n = labels.length; if (!n) return `<div class="muted small">No annual results.</div>`;
+  const W = 640, H = 200, L = 52, R = 6, T = 10, B = 24;
+  const vals = [...a, ...b].filter(v => v != null); const hi = Math.max(...vals, 0), lo = Math.min(...vals, 0);
+  const y = v => T + (H - T - B) * (1 - (v - lo) / ((hi - lo) || 1)), bw = (W - L - R) / n;
+  const bars = (arr, off, col) => arr.map((v, i) => v == null ? "" : `<rect x="${L + i * bw + off}" width="${bw * 0.36}" y="${Math.min(y(v), y(0))}" height="${Math.abs(y(v) - y(0))}" fill="${col}" rx="2"><title>${esc(labels[i])}: ₹${fmt(v, 0)} Cr</title></rect>`).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Sales and net profit by year">
+    ${[lo, (lo + hi) / 2, hi].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, 0)}</text>`).join("")}
+    ${bars(a, bw * 0.1, "var(--blue)")}${bars(b, bw * 0.5, "var(--gold)")}
+    ${labels.map((l, i) => i % Math.ceil(n / 8) ? "" : `<text x="${L + i * bw + bw / 2}" y="${H - 7}" text-anchor="middle">${esc(String(l).slice(-4))}</text>`).join("")}</svg>
+    <div class="legend"><span><i style="background:var(--blue)"></i>Sales ₹Cr</span><span><i style="background:var(--gold)"></i>Net profit ₹Cr</span></div>`;
+}
+
+function sparkLine(labels, vals, unit, color, ref) {
+  const pts = vals.map((v, i) => [i, v]).filter(p => p[1] != null);
+  if (pts.length < 2) return `<div class="muted small">No data.</div>`;
+  const W = 600, H = 170, L = 40, R = 8, T = 10, B = 22;
+  let lo = Math.min(...pts.map(p => p[1]), ref ?? Infinity), hi = Math.max(...pts.map(p => p[1]), ref ?? -Infinity);
+  const pad = (hi - lo) * 0.15 || 2; lo -= pad; hi += pad;
+  const x = i => L + (W - L - R) * i / Math.max(vals.length - 1, 1), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%">
+    ${ref != null ? `<line x1="${L}" x2="${W - R}" y1="${y(ref)}" y2="${y(ref)}" stroke="var(--line2)" stroke-dasharray="4 4"/><text x="${W - R}" y="${y(ref) - 4}" text-anchor="end">${ref}${unit}</text>` : ""}
+    <text x="${L - 4}" y="${y(hi - pad) + 4}" text-anchor="end">${fmt(hi - pad, 0)}</text><text x="${L - 4}" y="${y(lo + pad) + 4}" text-anchor="end">${fmt(lo + pad, 0)}</text>
+    <path d="${pts.map((p, k) => (k ? "L" : "M") + x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1)).join("")}" fill="none" stroke="${color}" stroke-width="2"/>
+    ${pts.map(p => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="2.5" fill="${color}"><title>${esc(labels[p[0]])}: ${fmt(p[1])}${unit}</title></circle>`).join("")}
+    <text x="${L}" y="${H - 5}">${esc(labels[0] || "")}</text><text x="${W - R}" y="${H - 5}" text-anchor="end">${esc(labels[labels.length - 1] || "")}</text></svg>`;
+}
+
+const CHECKS = [
+  ["understand", "I can explain how it makes money in two lines", "If you can't, you won't hold it through a fall."],
+  ["moat", "It has a moat", "Brand, network, switching costs, lowest cost, licences or scale that rivals can't copy quickly."],
+  ["pricing", "It has pricing power", "Margins held up when costs rose (look at 2021–22)."],
+  ["runway", "A long runway ahead", "Small share of a big, growing market; can grow 10+ years."],
+  ["mgmt", "Management I trust", "No fraud/regulatory history, plain-spoken calls, delivers on guidance."],
+  ["rpt", "Clean related-party dealings", "Little money flowing to promoter-owned firms (annual report)."],
+  ["capital", "Good capital allocation", "Reinvests at high returns, no wild diversification or costly acquisitions."],
+  ["concentration", "Not dependent on one customer/product", "No single client, product or contract over ~25% of sales."],
+  ["disrupt", "Unlikely to be disrupted in 10 years", "Technology or regulation won't make it obsolete."],
+  ["valuation", "Price is sensible vs its own history", "P/E near or below its 5–10 year median (Screener shows it)."],
+  ["size", "Fits my portfolio", "Under 10% of my money at cost; sector under 25%."],
+];
+
+function renderStock(j) {
+  const s = j.score, m = j.metrics, t = j.tech || {}, h = j.history;
+  const icon = st => st === "pass" ? '<span class="pos">✓</span>' : st === "part" ? '<span style="color:var(--warn)">◐</span>' : st === "fail" ? '<span class="neg">✗</span>' : '<span class="muted">–</span>';
+  const groups = s.groups.map(g => `<div class="gbar"><span>${esc(g.name)}</span><span class="track"><i style="width:${g.score == null ? 0 : g.score / g.weight * 100}%;background:${scoreColor(g.score == null ? null : g.score / g.weight * 100)}"></i></span><span class="small">${g.score == null ? "no data" : fmt(g.score, 0) + " / " + g.weight}</span></div>`).join("");
+  let crit = "", lastG = null;
+  for (const c of s.criteria) {
+    if (c.group !== lastG) { const g = s.groups.find(x => x.id === c.group); crit += `<tr class="grp"><td colspan="3">${esc(g.name)}</td><td class="pt">${g.score == null ? "" : fmt(g.score, 0) + " / " + g.weight}</td></tr>`; lastG = c.group; }
+    crit += `<tr><td class="ic">${icon(c.status)}</td><td><b>${esc(c.name)}</b><div class="why">${esc(c.why)}</div></td>
+      <td>${esc(c.value)}<div class="why">${esc(c.rule)}</div></td><td class="pt">${c.points == null ? '<span class="muted small">n/a</span>' : fmt(c.points, 1) + " / " + c.max}</td></tr>`;
+  }
+  const checks = store.get("lt.check." + j.sym, {});
+  const nTick = CHECKS.filter(c => checks[c[0]]).length;
+  const stared = stars.has(j.sym);
+  const kv = [
+    ["Price", "₹" + fmt(m.price, 2)], ["Market cap", "₹" + fmt(m.market_cap, 0) + " Cr"], ["P/E", fmt(m.pe)], ["PEG", fmt(m.peg, 2)],
+    ["P/B", fmt(m.pb, 2)], ["Dividend yield", fmt(m.div_yield, 2, "%")],
+    [m.financial ? "ROE" : "ROCE", fmt(m.financial ? m.roe : m.roce, 1, "%")], ["ROE", fmt(m.roe, 1, "%")],
+    ["Sales growth 10y / 5y / 3y", [m.sales_cagr_10, m.sales_cagr_5, m.sales_cagr_3].map(v => fmt(v, 0, "%")).join(" · ")],
+    ["Profit growth 10y / 5y / 3y", [m.profit_cagr_10, m.profit_cagr_5, m.profit_cagr_3].map(v => fmt(v, 0, "%")).join(" · ")],
+    ["Stock CAGR 10y / 5y / 3y", [m.price_cagr_10, m.price_cagr_5, m.price_cagr_3].map(v => fmt(v, 0, "%")).join(" · ")],
+    ["Debt / equity", m.financial ? "lender" : fmt(m.debt_equity, 2)], ["Interest cover", m.interest_cover === 999 ? "debt free" : fmt(m.interest_cover, 1, "x")],
+    ["Cash from ops ÷ profit (5y)", fmt(m.cfo_to_profit, 2, "x")], ["Promoter holding", m.promoter ? fmt(m.promoter, 1, "%") : "–"],
+    ["Pledged", m.pledge == null ? "–" : fmt(m.pledge, 1, "%")], ["FII + DII", fmt(m.institutions, 1, "%")],
+    ["Piotroski F-score", m.fscore_of ? `${m.fscore} / ${m.fscore_of}` : "–"], ["Coffee Can", m.coffee_can == null ? "–" : m.coffee_can ? "passes" : "no"],
+    ["52-week high / low", `₹${fmt(t.high52, 0)} / ₹${fmt(t.low52, 0)}`], ["200-day avg", "₹" + fmt(t.dma200, 0)],
+    ["RSI daily / weekly", `${fmt(t.rsi, 0)} / ${fmt(t.rsi_weekly, 0)}`], ["1-year return", t.ret_1y == null ? "–" : `${fmt(t.ret_1y, 0)}% (NIFTY ${fmt(t.index_ret_1y, 0)}%)`],
+    ["Volatility (1y)", fmt(t.volatility, 0, "%")], ["Worst fall (3y)", fmt(t.drawdown_3y, 0, "%")], ["Traded a day (3m)", t.traded_value_cr == null ? "–" : "₹" + fmt(t.traded_value_cr, 1) + " Cr"],
+  ];
+  $("#stockBody").innerHTML = `
+    <div class="card"><div class="hero">${ring(s.score, s.tone)}
+      <div style="flex:1;min-width:220px">
+        <h2>${esc(j.name)} <button class="star ${stared ? "on" : ""}" id="starBtn" title="Add to watchlist" style="font-size:22px">${stared ? "★" : "☆"}</button></h2>
+        <div class="meta">${esc(j.sym)} · ${esc([j.sector, j.industry].filter(Boolean).join(" · ") || "sector unknown")} · ₹${fmt(m.price, 2)} · ₹${fmt(m.market_cap, 0)} Cr${j.cap ? " · " + CAPS[j.cap] + " cap" : ""}</div>
+        <div style="margin-top:8px"><span class="pill t-${s.tone}" style="font-size:14px">${esc(s.verdict)}</span>
+          <span class="small muted"> checked ${Math.round(s.checked * 100)}% of the scorecard · fundamentals ${s.fundamental_pct ?? "–"}% · trend ${s.trend_pct ?? "–"}%</span></div>
+      </div></div>
+      <div class="note" style="margin-top:12px"><b>How to buy:</b> ${esc(j.entry)}</div>
+      ${j.partial ? "" : `<div class="hold"><div class="acts"><button class="btn ghost" data-buy="${esc(j.sym)}" data-px="${m.price ?? ""}" data-q="1">I bought this (track it, get exit alerts)</button></div><div class="mini" hidden></div></div>`}
+      ${s.flags.length ? `<div style="margin-top:8px">${s.flags.map(f => `<div class="flag ${f.level}">⚑ ${esc(f.text)}</div>`).join("")}</div>` : j.partial ? "" : `<div class="small pos" style="margin-top:8px">No red flags found.</div>`}
+      ${j.notes.map(n => `<div class="small muted" style="margin-top:6px">${esc(n)}</div>`).join("")}
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Scorecard</h3>${groups}</div>
+      <div class="card"><h3>Price, 3 years</h3>${lineChart(j.chart)}</div>
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Sales and profit</h3>${barChart(h.years, h.sales, h.profit)}</div>
+      <div class="card"><h3>${m.financial ? "Return on equity" : "ROCE %"} by year</h3>${m.financial ? '<div class="muted small">See ROE above (banks report no ROCE).</div>' : sparkLine(h.years, h.roce, "%", "var(--good)", 15)}
+        ${(h.promoter || []).some(v => v) ? `<h3 style="margin-top:12px">Promoter holding by quarter</h3>${sparkLine(h.quarters, h.promoter, "%", "var(--gold)")}` : ""}</div>
+    </div>
+    <div class="card"><h3>Every check</h3><div class="tablewrap"><table class="crit"><tbody>${crit}</tbody></table></div></div>
+    <div class="card"><h3>Key numbers</h3><div class="kv">${kv.map(([k, v]) => `<div><span>${esc(k)}</span><b>${v}</b></div>`).join("")}</div></div>
+    <div class="grid">
+      <div class="card check"><h3>Handpicking checklist <span class="small muted" id="tickCount">${nTick} / ${CHECKS.length}</span></h3>
+        <p class="small muted" style="margin-top:-4px">The things numbers can't tell you. Ticks are saved on this device.</p>
+        ${CHECKS.map(([k, q, why]) => `<label><input type="checkbox" data-chk="${k}" ${checks[k] ? "checked" : ""}><span>${esc(q)}<small>${esc(why)}</small></span></label>`).join("")}
+      </div>
+      <div class="card"><h3>Piotroski F-score tests</h3>
+        <ul class="plain">${(j.fscore_tests || []).map(([n, ok]) => `<li>${ok ? '<span class="pos">✓</span>' : '<span class="neg">✗</span>'} ${esc(n)}</li>`).join("") || "<li class='muted'>No data</li>"}</ul>
+        ${j.pros.length || j.cons.length ? `<h3 style="margin-top:14px">Screener's notes</h3>
+          <ul class="plain">${j.pros.map(p => `<li><span class="pos">+</span> ${esc(p)}</li>`).join("")}${j.cons.map(p => `<li><span class="neg">−</span> ${esc(p)}</li>`).join("")}</ul>` : ""}
+        <p class="small muted" style="margin-top:14px">Figures: ${esc(j.basis || "demo")} accounts${j.fund_at ? ", read " + new Date(j.fund_at * 1000).toLocaleDateString("en-IN") : ""}; prices to ${esc(j.px_day || "–")}.
+          ${j.screener ? `<a href="${esc(j.screener)}" target="_blank" rel="noopener">Open on Screener</a>` : ""}</p>
+      </div>
+    </div>`;
+  if (j.partial) {
+    const b = document.createElement("div");
+    b.className = "flag warn"; b.style.marginTop = "10px";
+    b.innerHTML = `Only the price checks are shown: the company's results couldn't be read just now. <button class="btn ghost" id="retryBtn" style="margin-left:6px;padding:4px 10px">Try again</button>`;
+    $("#stockBody .card").appendChild(b);
+    $("#retryBtn").onclick = () => openStock(j.sym);
+  }
+  $("#starBtn").onclick = () => { toggleStar(j.sym); const on = stars.has(j.sym); $("#starBtn").textContent = on ? "★" : "☆"; $("#starBtn").classList.toggle("on", on); };
+  document.querySelectorAll("[data-chk]").forEach(cb => cb.onchange = () => {
+    const c = store.get("lt.check." + j.sym, {}); c[cb.dataset.chk] = cb.checked; store.set("lt.check." + j.sym, c);
+    $("#tickCount").textContent = `${CHECKS.filter(x => c[x[0]]).length} / ${CHECKS.length}`;
+  });
+}
+
+// ── Data status ─────────────────────────────────────────────────────────
+async function loadStatus() {
+  const s = await api("/api/status");
+  const pct = s.universe ? Math.round(s.fundamentals / s.universe * 100) : 0;
+  $("#statusBody").innerHTML = `<h3>Data</h3>
+    ${s.demo ? `<p class="neg">Demo mode: the companies and numbers are made up. ${s.cloud ? "" : "Add Dhan keys below and restart the app for real stocks."}</p>` : ""}
+    <p>Stocks in the list (NSE, series EQ): <b>${fmt(s.universe, 0)}</b></p>
+    <p>Company results read: <b>${fmt(s.fundamentals, 0)}</b> (${pct}%) · scored: <b>${fmt(s.scored, 0)}</b></p>
+    <div class="progress"><i style="width:${pct}%"></i></div>
+    ${s.fund_running ? `<p class="small"><span class="spin"></span>Reading ${esc(s.fund_current || "")}… ${fmt(s.fund_todo, 0)} to go (one page every ${s.fund_gap}s; results are re-read weekly).</p>` : ""}
+    ${s.screener_paused ? `<p class="small neg">Screener asked us to slow down. The background reader is paused for about ${s.screener_resume} min and then reads more slowly; searches still try straight away.</p>` : ""}
+    ${s.fund_error ? `<p class="small neg">Results: ${esc(s.fund_error)}</p>` : ""}
+    <p class="small">Prices: ${s.px_running ? `<span class="spin"></span>updating ${s.px_progress ? s.px_progress[0] + " / " + s.px_progress[1] : ""}` : s.px_day ? "up to " + esc(s.px_day) : "not yet"}${s.px_error ? ` · <span class="neg">${esc(s.px_error)}</span>` : ""}</p>
+    <p class="small muted">Dhan keys: ${s.keys_from ? "from " + esc(s.keys_from) + " (" + esc(s.client_id) + ")" : "none"}</p>
+    <h3 style="margin-top:16px">Mutual funds</h3>
+    <p>Direct Growth funds in AMFI's list: <b>${fmt(s.mf.funds, 0)}</b> · NAV histories: <b>${fmt(s.mf.histories, 0)}</b> · scored: <b>${fmt(s.mf.scored, 0)}</b></p>
+    <p class="small">NAVs up to ${esc(s.mf.nav_day || "–")}${s.mf.navall_at ? " · AMFI list read " + new Date(s.mf.navall_at * 1000).toLocaleString("en-IN") : ""}
+      ${s.mf.hist_current ? ` · <span class="spin"></span>reading histories, ${fmt(s.mf.hist_todo, 0)} to go` : ""}</p>
+    ${s.mf.navall_error ? `<p class="small neg">AMFI: ${esc(s.mf.navall_error)}</p>` : ""}${s.mf.hist_error ? `<p class="small neg">Histories: ${esc(s.mf.hist_error)}</p>` : ""}`;
+  $("#keysCard").hidden = s.cloud;
+}
+$("#saveKeys").onclick = async () => {
+  const j = await api("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({client_id: $("#cid").value, access_token: $("#tok").value})});
+  $("#keysMsg").textContent = j.error || j.note; $("#keysMsg").className = "small " + (j.error ? "neg" : "pos");
+};
+
+// ── Interact: requirements → plan, holdings, alerts ─────────────────────
+const DEVICE = (() => { let d = store.get("lt.device", null); if (!d) { d = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)); store.set("lt.device", d); } return d; })();
+const post = (url, body) => api(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(Object.assign({device: DEVICE}, body))});
+const RISK_NOTE = {low: "Mostly large companies (70% large, 30% mid): smaller falls, steadier growth.",
+  medium: "A mix: 50% large, 30% mid, 20% small caps.", high: "More mid and small caps (30 / 35 / 35): bigger swings, more growth potential."};
+const inr = v => "₹" + Math.round(v).toLocaleString("en-IN");
+let ME = null, pref = store.get("lt.prefs", {capital: "", horizon: "3-5", risk: "medium", sectors: []});
+
+async function loadMe() {
+  ME = await api("/api/me?device=" + encodeURIComponent(DEVICE));
+  if (ME.error) return;
+  if (ME.prefs && !store.get("lt.prefs", null)) pref = Object.assign(pref, ME.prefs);
+  drawForm();
+  if (ME.plan) drawPlan(ME.plan);
+  drawAlerts(); drawHoldings(); drawSigs();
+}
+function drawForm() {
+  if (!ME) return;
+  $("#pCap").value = pref.capital ? Number(pref.capital).toLocaleString("en-IN") : "";
+  $("#pHz").innerHTML = Object.entries(ME.horizons).map(([k, l]) => `<button data-k="${k}" class="${pref.horizon === k ? "on" : ""}">${esc(l)}</button>`).join("");
+  $("#pRisk").innerHTML = Object.entries(ME.risks).map(([k, l]) => `<button data-k="${k}" class="${pref.risk === k ? "on" : ""}">${esc(l)} risk</button>`).join("");
+  $("#pRiskNote").textContent = RISK_NOTE[pref.risk] || "";
+  $("#pSec").innerHTML = ME.sectors.filter(x => x !== "Other").map(x => `<button class="chip ${pref.sectors.includes(x) ? "on" : ""}" data-s="${esc(x)}">${esc(x)}</button>`).join("");
+}
+$("#pCap").oninput = () => { const v = $("#pCap").value.replace(/[^0-9]/g, ""); pref.capital = v ? +v : ""; };
+$("#pCap").onblur = () => drawForm();
+$("#pCapQuick").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { pref.capital = +b.dataset.v; drawForm(); } };
+$("#pHz").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { pref.horizon = b.dataset.k; drawForm(); } };
+$("#pRisk").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { pref.risk = b.dataset.k; drawForm(); } };
+$("#pSec").onclick = e => { const b = e.target.closest("[data-s]"); if (!b) return; const x = b.dataset.s;
+  pref.sectors = pref.sectors.includes(x) ? pref.sectors.filter(y => y !== x) : [...pref.sectors, x]; drawForm(); };
+$("#pGo").onclick = async () => {
+  if (!pref.capital || pref.capital < 5000) { $("#planOut").innerHTML = `<div class="card neg">Enter the money to invest (at least ₹5,000).</div>`; return; }
+  store.set("lt.prefs", pref);
+  $("#planOut").innerHTML = `<div class="card"><span class="spin"></span>Finding stocks that fit…</div>`;
+  const plan = await post("/api/plan", pref);
+  if (plan.error) { $("#planOut").innerHTML = `<div class="card neg">${esc(plan.error)}</div>`; return; }
+  ME.plan = plan; drawPlan(plan); drawSigs();
+  $("#planOut").scrollIntoView({behavior: "smooth"});
+};
+function drawPlan(p) {
+  if (!p.picks.length) {
+    $("#planOut").innerHTML = `<div class="card"><h3>No stocks fit yet</h3><p class="small">${p.pool ? "Try more sectors or a larger amount." : "The app is still reading company results; try again in a while, or choose fewer limits."}</p></div>`;
+    return;
+  }
+  const mix = arr => arr.map(([k, v]) => `<span class="pill t-muted">${esc(CAPS[k] ? CAPS[k] + " cap" : k)} ${Math.round(v / Math.max(p.invested, 1) * 100)}%</span>`).join(" ");
+  const held = new Set((ME.holdings || []).map(h => h.sym));
+  $("#planOut").innerHTML = `<div class="card">
+    <h2>Your plan: ${p.picks.length} stocks</h2>
+    <p class="small">${inr(p.prefs.capital)} · ${esc(p.horizon_label)} · ${esc(p.risk_label)} risk. <b>${inr(p.invested)}</b> in stocks,
+      ${inr(p.cash)} left as cash (whole shares only). Buy each in <b>${p.parts} monthly parts</b>; exit on a <b>${p.trail}% trailing stop</b>
+      or if the business weakens. Chosen from ${p.pool} stocks that passed the checks.</p>
+    <div class="small" style="display:flex;gap:6px;flex-wrap:wrap">${mix(p.cap_mix)}</div>
+    <div class="small" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${mix(p.sector_mix)}</div>
+    ${p.picks.map(x => `<div class="pick" data-sym="${esc(x.sym)}">
+      <div class="top"><div><b style="font-size:17px">${esc(x.sym)}</b> <span class="small muted">${esc(x.name)}</span></div>
+        <div><span class="pill t-muted">${esc(CAPS[x.cap] || "")} cap</span> <span class="pill t-muted">${esc(x.sector)}</span>
+        <span class="pill t-${x.tone}">Score ${x.score}</span></div></div>
+      <div class="nums"><div><span>Put in</span><b>${inr(x.amount)}</b></div><div><span>Shares</span><b>${x.shares}</b></div>
+        <div><span>Price</span><b>₹${fmt(x.price, 2)}</b></div><div><span>First part</span><b>${x.buy_now ? x.part_shares + " now" : "wait"}</b></div></div>
+      <div class="flag ${x.buy_now ? "" : "warn"}" style="${x.buy_now ? "background:#16241f;color:#bfe7d5" : ""}">${x.buy_now ? "✓ " : "⏳ "}${esc(x.action)}</div>
+      <ul>${x.why.map(w => `<li>${esc(w)}</li>`).join("")}</ul>
+      <div class="small muted"><b>When to exit:</b> ${esc(x.exit)}</div>
+      <div class="acts"><button class="btn ghost" data-open="${esc(x.sym)}">Full report</button>
+        <button class="btn ghost" data-buy="${esc(x.sym)}" data-px="${x.price}" data-q="${x.part_shares || 1}">${held.has(x.sym) ? "Bought ✓ (edit)" : "I bought this"}</button></div>
+      <div class="mini" hidden></div></div>`).join("")}
+  </div>`;
+}
+function buyForm(box, sym, px, q) {
+  box.hidden = false;
+  box.innerHTML = `<label>Price paid (₹)<input type="text" inputmode="decimal" value="${px}"></label><label>Shares<input type="text" inputmode="numeric" value="${q}"></label>
+    <button class="btn">Save</button><span class="small"></span>`;
+  box.querySelector("button").onclick = async () => {
+    const [p, n] = [...box.querySelectorAll("input")].map(i => i.value.replace(/,/g, ""));
+    const j = await post("/api/me/holding", {sym, price: p, qty: n});
+    if (j.error) { box.querySelector("span").textContent = j.error; box.querySelector("span").className = "small neg"; return; }
+    box.innerHTML = `<span class="small pos">Saved. You'll get exit alerts for ${esc(sym)} on this phone.</span>`;
+    await loadMe();
+  };
+}
+document.addEventListener("click", e => {
+  const o = e.target.closest("[data-open]"); if (o) { openStock(o.dataset.open); return; }
+  const b = e.target.closest("[data-buy]");
+  if (b) { const box = b.closest(".pick, .hold").querySelector(".mini"); buyForm(box, b.dataset.buy, b.dataset.px, b.dataset.q); return; }
+  const r = e.target.closest("[data-unhold]");
+  if (r && confirm(`Remove ${r.dataset.unhold} from your holdings?`)) post("/api/me/holding", {sym: r.dataset.unhold, remove: true}).then(loadMe);
+  const sg = e.target.closest(".sig[data-sym]"); if (sg) openStock(sg.dataset.sym);
+});
+function drawHoldings() {
+  const hs = ME.holdings || [];
+  $("#holdCard").innerHTML = `<h3>My holdings</h3>${hs.length ? hs.map(h => `<div class="pick hold">
+    <div class="top"><div><b>${esc(h.sym)}</b> <span class="small muted">${esc(h.name)}</span></div>
+      <span class="pill t-${h.tone}">${h.tone === "good" ? "Hold" : h.tone === "bad" ? "Exit?" : "Watch"}</span></div>
+    <div class="nums"><div><span>Bought</span><b>₹${fmt(h.price, 2)}${h.qty ? " × " + h.qty : ""}</b></div><div><span>Now</span><b>₹${fmt(h.last, 2)}</b></div>
+      <div><span>Gain</span><b>${sign(h.gain_pct)}</b></div><div><span>Trailing stop</span><b>₹${fmt(h.stop, 0)}</b></div></div>
+    <div class="small">${esc(h.advice)}</div>
+    <div class="acts"><button class="btn ghost" data-open="${esc(h.sym)}">Report</button><button class="btn ghost" data-buy="${esc(h.sym)}" data-px="${h.price}" data-q="${h.qty}">Edit</button>
+      <button class="btn ghost" data-unhold="${esc(h.sym)}">Sold / remove</button></div><div class="mini" hidden></div></div>`).join("")
+    : `<p class="small muted">Tap “I bought this” on a suggestion (or on any stock's report) to track it here. You'll get exit alerts for it: trailing stop, trend broken, or the business weakening.</p>`}`;
+}
+const sigLine = x => `<div class="sig" data-sym="${esc(x.sym)}"><b class="${x.side === "buy" ? "pos" : "neg"}">${x.side === "buy" ? "▲" : "▼"} ${esc(x.sym)} · ${esc(x.title)}</b>
+  <small>${esc(x.day)} · ${esc(x.name)} ${esc(x.text)}.${x.score != null ? " Score " + x.score + "." : ""}</small></div>`;
+function drawSigs() {
+  $("#mySigs").innerHTML = (ME.alerts || []).slice(0, 15).map(sigLine).join("") || `<p class="small muted">None yet. Signals for your plan, ★ watchlist and holdings show here (last 60 days).</p>`;
+  $("#mktSigs").innerHTML = (ME.market || []).slice(0, 15).map(sigLine).join("") || `<p class="small muted">None in the last days.</p>`;
+}
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+const keyBytes = k => { const p = "=".repeat((4 - k.length % 4) % 4), b = atob((k + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...b].map(c => c.charCodeAt(0))); };
+async function swReg() { if (!("serviceWorker" in navigator)) return null; try { return await navigator.serviceWorker.register("/sw.js"); } catch { return null; } }
+function drawAlerts(msg) {
+  const p = ME.push, mkt = !!(ME.prefs || {}).alerts_market;
+  $("#alertCard").innerHTML = `<h3>Alerts on this phone</h3>
+    <p class="small">You get a notification when a stock in your <b>plan</b>, <b>★ watchlist</b> or <b>holdings</b>:</p>
+    <ul class="plain small"><li><span class="pos">▲</span> starts an uptrend (closes above a 200-day average that's turning up), makes a golden cross,
+      breaks out to a 52-week high on big volume, or <b>bounces off support</b> (its 50- or 200-day average);</li>
+      <li><span class="neg">▼</span> breaks its uptrend, makes a death cross, hits your trailing stop, gets stretched (book part profit),
+      or its business weakens.</li></ul>
+    <p class="small muted">Checked once a day after the market closes, on daily closes. These are trend rules, not predictions.</p>
+    ${msg ? `<p id="alertMsg" class="small ${msg.startsWith("✓") ? "pos" : "neg"}">${esc(msg)}</p>` : ""}
+    <div class="acts">${p.on ? `<span class="pill t-good">Alerts are on</span><button class="btn ghost" id="pushTest">Send a test</button><button class="btn ghost" id="pushOff">Turn off</button>`
+      : `<button class="btn" id="pushOn">Turn on alerts</button>`}</div>
+    <label class="small" style="display:flex;gap:8px;margin-top:10px"><input type="checkbox" id="mktAlerts" ${mkt ? "checked" : ""}> Also alert me to the day's best buy signals across the market (up to 3 a day, score 70+)</label>
+    ${!p.on && isIOS() && !isStandalone() ? `<p class="small muted">On iPhone: first add the app to your Home Screen (Share → Add to Home Screen), open it from there, then turn alerts on.</p>` : ""}`;
+  if ($("#pushOn")) $("#pushOn").onclick = () => enablePush().then(() => loadMe()).catch(e => drawAlerts(e.message));
+  if ($("#pushOff")) $("#pushOff").onclick = async () => { await post("/api/push/unsubscribe", {}); try { const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch {} loadMe(); };
+  if ($("#pushTest")) $("#pushTest").onclick = async () => { const j = await post("/api/push/test", {}); drawAlerts(j.error || "✓ Test sent."); };
+  $("#mktAlerts").onchange = () => post("/api/me/prefs", {alerts_market: $("#mktAlerts").checked}).then(loadMe);
+}
+async function enablePush() {
+  if (ME.demo) throw new Error("Alerts work with live data only (this is the demo).");
+  if (isIOS() && !isStandalone()) throw new Error("Add Long Term Picks to your Home Screen first (Share → Add to Home Screen), then turn alerts on from that icon.");
+  if (!("Notification" in window) || !("PushManager" in window)) throw new Error("This browser can't receive notifications.");
+  if (!ME.push.available || !ME.push.key) throw new Error("Notifications aren't available on the server yet (it may still be installing a part; try again in 10 minutes).");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("Notifications are blocked. Allow them in Settings → Notifications → Long Term.");
+  const reg = await swReg(); if (!reg) throw new Error("Couldn't start the notification service.");
+  await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(ME.push.key)});
+  const j = await post("/api/push/subscribe", {subscription: sub.toJSON(), name: isIOS() ? "iPhone" : (navigator.platform || "phone")});
+  if (j.error) throw new Error(j.error);
+}
+// ── Mutual funds ────────────────────────────────────────────────────────
+const GROUP_SHORT = g => String(g || "").replace(/ Fund$/, "").replace("Dynamic Asset Allocation or ", "");
+let MF = {rows: [], screen: store.get("lt.mfscreen", "best"), sort: "score", dir: -1, tab: "list", code: null, screens: [], groups: []};
+let MFME = null, mfPref = store.get("lt.mfprefs", {mode: "sip", amount: "", horizon: "5+", risk: "medium", tax: false, index: false});
+const MF_RISK = {low: "Large companies and debt: smaller falls.", medium: "Large, flexi, mid and some small caps.", high: "More mid and small caps: bigger swings, more growth."};
+
+function mfTab(t) {
+  MF.tab = t;
+  $("#mfList").hidden = t !== "list"; $("#mfPlanView").hidden = t !== "plan"; $("#mfReport").hidden = t !== "report";
+  document.querySelectorAll("#mfTabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  if (t === "plan") loadMfMe();
+}
+$("#mfTabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; mfTab(b.dataset.t); history.replaceState(null, "", location.pathname + (b.dataset.t === "plan" ? "#funds-plan" : "#funds")); window.scrollTo(0, 0); };
+
+async function loadFunds() {
+  if (MF.tab === "list") $("#mfTbl tbody").innerHTML = `<tr><td colspan="12" class="l"><span class="spin"></span>Loading funds…</td></tr>`;
+  const j = await api("/api/funds?id=" + encodeURIComponent(MF.screen));
+  MF.rows = j.rows || []; MF.screens = j.screens || []; MF.groups = j.groups || [];
+  $("#demoBadge").hidden = !j.demo;
+  $("#mfScreens").innerHTML = MF.screens.map(s => `<button class="chip ${s.id === MF.screen ? "on" : ""}" data-id="${s.id}">${esc(s.name)}</button>`).join("");
+  $("#mfDesc").textContent = (MF.screens.find(s => s.id === MF.screen) || {}).desc || "";
+  const cur = $("#mfGroup").value || store.get("lt.mfgroup", "");
+  const counts = {}; MF.rows.forEach(r => counts[r.group] = (counts[r.group] || 0) + 1);
+  let lastA = null, opts = `<option value="">All categories</option>`;
+  for (const g of MF.groups) {
+    if (g.asset !== lastA) { if (lastA) opts += `</optgroup>`; opts += `<optgroup label="${esc(g.asset)}">`; lastA = g.asset; }
+    opts += `<option value="${esc(g.group)}" ${g.group === cur ? "selected" : ""}>${esc(GROUP_SHORT(g.group))} (${counts[g.group] || 0})</option>`;
+  }
+  $("#mfGroup").innerHTML = opts + (lastA ? "</optgroup>" : "");
+  drawMarket(j.market);
+  renderFunds(j.status);
+}
+function drawMarket(m) {
+  if (!m || m.below_high == null) { $("#mfMarket").innerHTML = `<span class="small muted">Market level: waiting for fund data.</span>`; return; }
+  const col = m.below_high >= 10 ? "var(--good)" : m.below_high >= 5 ? "var(--warn)" : "var(--muted)";
+  $("#mfMarket").innerHTML = `<div><span class="small muted">NIFTY (with dividends) vs its 52-week high</span><br><b style="color:${col}">${m.below_high > 0 ? "−" + fmt(m.below_high, 1) + "%" : "at the high"}</b></div>
+    <div class="small" style="flex:1;min-width:200px">${esc(m.tip || "")} <span class="muted">Top-up alerts come at 10, 15 and 20% below the high. NAVs to ${esc(m.day || "–")}.</span></div>`;
+}
+function renderFunds(st) {
+  const g = $("#mfGroup").value, lag = $("#mfHideLag").checked, txt = $("#mfText").value.trim().toLowerCase();
+  let rows = MF.rows.filter(r => (!g || r.group === g) && (!lag || !r.lagging) && (!txt || (r.name + " " + r.house + " " + r.group).toLowerCase().includes(txt)));
+  const k = MF.sort;
+  if (k) rows.sort((a, b) => { const x = a[k], y = b[k]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * MF.dir; });
+  $("#mfCount").textContent = `${rows.length} fund${rows.length === 1 ? "" : "s"}`;
+  const empty = $("#mfEmpty");
+  empty.hidden = rows.length > 0;
+  if (!rows.length) empty.innerHTML = st && !MF.rows.length && st.scored === 0
+    ? `<span class="spin"></span>Reading fund data from AMFI: ${fmt(st.histories, 0)} of ${fmt(st.funds, 0)} fund histories so far. This takes about half an hour the first time.`
+    : "No funds match. Try another list or category.";
+  $("#mfTbl tbody").innerHTML = rows.slice(0, 500).map(r => `<tr data-fund="${esc(r.code)}">
+    <td class="l"><b>${esc(r.name)}</b><span class="nm">${esc(r.house)}${r.asset ? " · " + esc(r.asset) : ""}</span></td>
+    <td><span class="bar"><i style="width:${r.score ?? 0}%;background:${scoreColor(r.score)}"></i></span><b>${r.score ?? "–"}</b></td>
+    <td class="l"><span class="pill t-${r.tone}">${esc(r.verdict)}</span>${r.flags ? ` <span class="small muted">⚑${r.flags}</span>` : ""}</td>
+    <td class="l small">${esc(GROUP_SHORT(r.group))}</td><td>${sign(r.ret_1y)}</td><td>${sign(r.cagr_3y)}</td><td>${sign(r.cagr_5y)}</td>
+    <td>${r.consistency == null ? "–" : r.consistency + "%"}</td><td>${fmt(r.max_dd, 0, "%")}</td>
+    <td>${r.down_capture == null ? "–" : r.down_capture + "%"}</td><td>${fmt(r.sharpe, 2)}</td><td>${fmt(r.age, 0)}y</td></tr>`).join("");
+}
+$("#mfScreens").onclick = e => { const b = e.target.closest(".chip"); if (!b) return; MF.screen = b.dataset.id; store.set("lt.mfscreen", MF.screen); loadFunds(); };
+$("#mfGroup").onchange = () => { store.set("lt.mfgroup", $("#mfGroup").value); renderFunds(); };
+$("#mfHideLag").onchange = () => renderFunds();
+$("#mfText").oninput = () => renderFunds();
+$("#mfTbl thead").onclick = e => { const th = e.target.closest("th"); if (!th) return; const k = th.dataset.k;
+  MF.dir = MF.sort === k ? -MF.dir : (["name", "group", "verdict", "max_dd", "down_capture", "age"].includes(k) ? 1 : -1);
+  if (k === "max_dd" && MF.sort !== k) MF.dir = -1;
+  MF.sort = k; renderFunds(); };
+
+function multiLine(labels, sets, unit = "", opts = {}) {
+  const all = sets.flatMap(s => s.vals).filter(v => v != null);
+  if (all.length < 2) return `<div class="muted small">Not enough history.</div>`;
+  const W = 640, H = 210, L = 46, R = 8, T = 10, B = 22, n = labels.length;
+  let lo = Math.min(...all, opts.ref ?? Infinity), hi = Math.max(...all, opts.ref ?? -Infinity); const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  const x = i => L + (W - L - R) * i / Math.max(n - 1, 1), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const path = vals => { let s = "", pen = false; vals.forEach((v, i) => { if (v == null) { pen = false; return; } s += (pen ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); pen = true; }); return s; };
+  const ticks = [0, 0.33, 0.66, 1].map(f => lo + pad + (hi - lo - 2 * pad) * f);
+  const marks = []; let last = null;
+  labels.forEach((l, i) => { const yy = String(l).slice(0, 4); if (yy !== last) { if (last !== null) marks.push([i, yy]); last = yy; } });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opts.label || "chart")}">
+    ${ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, Math.abs(v) >= 100 ? 0 : 1)}${unit}</text>`).join("")}
+    ${opts.ref != null ? `<line x1="${L}" x2="${W - R}" y1="${y(opts.ref)}" y2="${y(opts.ref)}" stroke="var(--line2)" stroke-dasharray="4 4"/>` : ""}
+    ${marks.filter((_, i) => i % Math.ceil(marks.length / 7 || 1) === 0).map(([i, yy]) => `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${yy}</text>`).join("")}
+    ${sets.slice().reverse().map(s => `<path d="${path(s.vals)}" fill="none" stroke="${s.color}" stroke-width="${s.w || 1.8}"/>`).join("")}</svg>
+    <div class="legend">${sets.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join("")}</div>`;
+}
+
+async function openFund(code) {
+  $("#drop").hidden = true; $("#q").value = ""; $("#q").blur();
+  MF.code = code; history.replaceState(null, "", "#mf-" + encodeURIComponent(code));
+  mfTab("report"); show("funds");
+  $("#mfReport").innerHTML = `<div class="empty"><span class="spin"></span>Loading the fund…</div>`;
+  const j = await api("/api/fund?code=" + encodeURIComponent(code));
+  if (MF.code !== code) return;
+  if (j.error) { $("#mfReport").innerHTML = `<div class="card"><p class="neg">${esc(j.error)}</p><button class="btn ghost" data-mfback>← Back to funds</button></div>`; return; }
+  if (!MFME) loadMfMe(true);
+  renderFund(j);
+}
+function renderFund(j) {
+  const m = j.m, s = j.s, cs = j.category_stats, eq = j.asset !== "Debt";
+  const parts = s.parts.map(p => `<tr><td class="ic">${p.points == null ? '<span class="muted">–</span>' : p.points >= p.max * 0.6 ? '<span class="pos">✓</span>' : p.points >= p.max * 0.35 ? '<span style="color:var(--warn)">◐</span>' : '<span class="neg">✗</span>'}</td>
+    <td><b>${esc(p.name)}</b><div class="why">${esc(p.rule)}</div></td><td>${esc(p.value)}</td><td class="pt">${p.points == null ? '<span class="muted small">n/a</span>' : fmt(p.points, 1) + " / " + p.max}</td></tr>`).join("");
+  const labels = j.chart.map(p => new Date(p[0] * 1000).toISOString().slice(0, 10));
+  const navSets = [{vals: j.chart.map(p => p[1]), color: "var(--gold-hi)", label: "This fund (NAV)", w: 2}];
+  if (eq && j.chart.some(p => p[2] != null)) navSets.push({vals: j.chart.map(p => p[2] ?? null), color: "var(--blue)", label: "NIFTY 50 with dividends (same start)"});
+  const kv = [
+    ["NAV", "₹" + fmt(m.nav, 2) + " · " + esc(j.nav_day || "")], ["1-year return", sign(m.ret_1y)],
+    ["3 years, a year", `${sign(m.cagr_3y)} <span class="small muted">cat. ${fmt(cs.median_cagr_3y, 1, "%")}</span>`],
+    ["5 years, a year", `${sign(m.cagr_5y)} <span class="small muted">cat. ${fmt(cs.median_cagr_5y, 1, "%")}</span>`],
+    ["10 years, a year", sign(m.cagr_10y)], ["Worst fall (5y)", `${fmt(m.max_dd, 1, "%")} <span class="small muted">cat. ${fmt(cs.median_max_dd, 0, "%")}</span>`],
+    ["Volatility (3y)", fmt(m.volatility, 1, "%")], ["Sharpe / Sortino", `${fmt(m.sharpe, 2)} / ${fmt(m.sortino, 2)}`],
+    ["Beat category (3y periods)", s.consistency == null ? "–" : s.consistency + "% of the time"],
+    ["Worst 3-year return", fmt(m.roll3_min, 1, "% a yr")],
+    ...(eq ? [["Up / down capture vs NIFTY", m.up_capture == null ? "–" : `${m.up_capture}% / ${m.down_capture}%`], ["Beta", fmt(m.beta, 2)]] : []),
+    ["History", fmt(m.age, 1) + " years"],
+  ];
+  const held = (MFME?.holdings || []).find(h => h.code === j.code);
+  $("#mfReport").innerHTML = `
+    <div class="acts" style="margin:0 0 10px"><button class="btn ghost" data-mfback>← Funds</button></div>
+    <div class="card"><div class="hero">${ring(s.score, s.tone)}
+      <div style="flex:1;min-width:220px">
+        <h2>${esc(j.name)}</h2>
+        <div class="meta">${esc((j.house || "").replace(" Mutual Fund", ""))} · ${esc(GROUP_SHORT(j.group))} · ${esc(j.asset)} · Direct, Growth</div>
+        <div style="margin-top:8px"><span class="pill t-${s.tone}" style="font-size:14px">${esc(s.verdict)}</span>
+          <span class="small muted"> #${j.rank} of ${j.of} in its category</span></div>
+      </div></div>
+      <div class="note" style="margin-top:12px"><b>What to do:</b> ${esc(j.advice)}</div>
+      <div class="hold"><div class="acts"><button class="btn ghost" data-mfhold="${esc(j.code)}">${held ? "I hold this ✓ (edit)" : "I hold this / I invested (track it, get alerts)"}</button></div><div class="mini" hidden></div></div>
+      ${s.flags.length ? `<div style="margin-top:8px">${s.flags.map(f => `<div class="flag ${f.level}">⚑ ${esc(f.text)}</div>`).join("")}</div>` : `<div class="small pos" style="margin-top:8px">No flags.</div>`}
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Scorecard (vs its category)</h3><div class="tablewrap"><table class="crit"><tbody>${parts}</tbody></table></div></div>
+      <div class="card"><h3>Growth of the NAV, 5 years</h3>${multiLine(labels, navSets, "", {label: "NAV over 5 years"})}</div>
+    </div>
+    <div class="grid">
+      <div class="card"><h3>3-year return at each month-end (% a year)</h3>
+        <p class="small muted" style="margin-top:-6px">The steadier and the more often above the category's middle fund, the better.</p>
+        ${multiLine(j.roll.months, [{vals: j.roll.fund, color: "var(--gold-hi)", label: "This fund", w: 2}, {vals: j.roll.category, color: "var(--violet)", label: "Category's middle fund"}], "%", {label: "Rolling 3-year returns", ref: 0})}</div>
+      <div class="card"><h3>Key numbers</h3><div class="kv">${kv.map(([k, v]) => `<div><span>${esc(k)}</span><b>${v}</b></div>`).join("")}</div></div>
+    </div>
+    <div class="card"><h3>Top funds in ${esc(GROUP_SHORT(j.group))}</h3><div class="tablewrap"><table><thead><tr><th class="l">Fund</th><th>Score</th><th>3y</th><th>5y</th><th>Worst fall</th></tr></thead>
+      <tbody>${j.peers.map(r => `<tr data-fund="${esc(r.code)}"><td class="l">${r.code === j.code ? "<b>" + esc(r.name) + "</b> (this)" : esc(r.name)}</td><td><b style="color:${scoreColor(r.score)}">${r.score ?? "–"}</b></td>
+        <td>${sign(r.cagr_3y)}</td><td>${sign(r.cagr_5y)}</td><td>${fmt(r.max_dd, 0, "%")}</td></tr>`).join("")}</tbody></table></div>
+      <p class="small muted" style="margin-top:10px">Also check the expense ratio, fund size and the fund manager on the fund house's site before investing (not in AMFI's daily file).
+        ${j.demo ? "Demo: the fund is made up." : `<a href="https://www.valueresearchonline.com/search/?q=${encodeURIComponent(j.name)}" target="_blank" rel="noopener">Look it up on Value Research</a>`}</p></div>`;
+}
+function mfHoldForm(box, code, h) {
+  box.hidden = false;
+  box.innerHTML = `<label>Invested so far (₹)<input type="text" inputmode="decimal" value="${h?.amount || ""}"></label>
+    <label>Units held (from your statement)<input type="text" inputmode="decimal" value="${h?.units || ""}" placeholder="optional"></label>
+    <label>Monthly SIP (₹)<input type="text" inputmode="numeric" value="${h?.sip || ""}" placeholder="optional"></label>
+    <button class="btn">Save</button><span class="small"></span>`;
+  box.querySelector("button").onclick = async () => {
+    const [amount, units, sip] = [...box.querySelectorAll("input")].map(i => i.value.replace(/,/g, ""));
+    const j = await post("/api/me/fund", {code, amount, units, sip});
+    if (j.error) { const sp = box.querySelector("span"); sp.textContent = j.error; sp.className = "small neg"; return; }
+    box.innerHTML = `<span class="small pos">Saved. You'll get alerts for this fund on this phone (switch, top-up, rebalance).</span>`;
+    loadMfMe(true);
+  };
+}
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-mfback]")) { mfTab("list"); history.replaceState(null, "", location.pathname + "#funds"); if (!MF.rows.length) loadFunds(); return; }
+  const hb = e.target.closest("[data-mfhold]");
+  if (hb) { const h = (MFME?.holdings || []).find(x => x.code === hb.dataset.mfhold); mfHoldForm(hb.closest(".hold, .pick").querySelector(".mini"), hb.dataset.mfhold, h); return; }
+  const un = e.target.closest("[data-mfunhold]");
+  if (un) { if (confirm("Remove this fund from your holdings?")) post("/api/me/fund", {code: un.dataset.mfunhold, remove: true}).then(() => loadMfMe()); return; }
+  const fb = e.target.closest("button[data-fund]"); if (fb) { openFund(fb.dataset.fund); return; }
+  if (e.target.closest("button, a, input, label")) return;
+  const fr = e.target.closest("[data-fund]"); if (fr) openFund(fr.dataset.fund);
+});
+
+async function loadMfMe(quiet) {
+  const j = await api("/api/me?device=" + encodeURIComponent(DEVICE));
+  if (j.error) return;
+  MFME = j.funds;
+  if (quiet) return;
+  if (MFME.prefs && !store.get("lt.mfprefs", null)) mfPref = Object.assign(mfPref, MFME.prefs);
+  drawMfForm();
+  if (MFME.plan) drawMfPlan(MFME.plan); drawMfHold(); drawMfAlerts();
+}
+function drawMfForm() {
+  const sip = mfPref.mode === "sip";
+  document.querySelectorAll("#mfMode button").forEach(b => b.classList.toggle("on", b.dataset.k === mfPref.mode));
+  $("#mfAmtLabel").textContent = sip ? "Monthly SIP (₹)" : "Lump sum (₹)";
+  $("#mfAmt").value = mfPref.amount ? Number(mfPref.amount).toLocaleString("en-IN") : "";
+  const quick = sip ? [[2000, "₹2,000"], [5000, "₹5,000"], [10000, "₹10,000"], [25000, "₹25,000"], [50000, "₹50,000"]]
+                    : [[50000, "₹50k"], [100000, "₹1 lakh"], [500000, "₹5 lakh"], [1000000, "₹10 lakh"], [2500000, "₹25 lakh"]];
+  $("#mfAmtQuick").innerHTML = quick.map(([v, l]) => `<button class="chip" data-v="${v}">${l}</button>`).join("");
+  $("#mfHz").innerHTML = Object.entries(MFME.horizons).map(([k, l]) => `<button data-k="${k}" class="${mfPref.horizon === k ? "on" : ""}">${esc(l)}</button>`).join("");
+  $("#mfRisk").innerHTML = Object.entries(MFME.risks).map(([k, l]) => `<button data-k="${k}" class="${mfPref.risk === k ? "on" : ""}" title="${esc(MF_RISK[k])}">${esc(l)} risk</button>`).join("");
+  $("#mfTax").checked = !!mfPref.tax; $("#mfIndex").checked = !!mfPref.index;
+}
+$("#mfMode").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { mfPref.mode = b.dataset.k; mfPref.amount = ""; drawMfForm(); } };
+$("#mfAmt").oninput = () => { const v = $("#mfAmt").value.replace(/[^0-9]/g, ""); mfPref.amount = v ? +v : ""; };
+$("#mfAmt").onblur = () => drawMfForm();
+$("#mfAmtQuick").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { mfPref.amount = +b.dataset.v; drawMfForm(); } };
+$("#mfHz").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { mfPref.horizon = b.dataset.k; drawMfForm(); } };
+$("#mfRisk").onclick = e => { const b = e.target.closest("[data-k]"); if (b) { mfPref.risk = b.dataset.k; drawMfForm(); } };
+$("#mfTax").onchange = () => { mfPref.tax = $("#mfTax").checked; };
+$("#mfIndex").onchange = () => { mfPref.index = $("#mfIndex").checked; };
+$("#mfGo").onclick = async () => {
+  const min = mfPref.mode === "sip" ? 500 : 5000;
+  if (!mfPref.amount || mfPref.amount < min) { $("#mfPlanOut").innerHTML = `<div class="card neg">Enter the amount (at least ₹${min.toLocaleString("en-IN")}).</div>`; return; }
+  store.set("lt.mfprefs", mfPref);
+  $("#mfPlanOut").innerHTML = `<div class="card"><span class="spin"></span>Picking funds…</div>`;
+  const p = await post("/api/mfplan", mfPref);
+  if (p.error) { $("#mfPlanOut").innerHTML = `<div class="card neg">${esc(p.error)}</div>`; return; }
+  MFME.plan = p; drawMfPlan(p);
+  $("#mfPlanOut").scrollIntoView({behavior: "smooth"});
+};
+function drawMfPlan(p) {
+  const held = new Set((MFME.holdings || []).map(h => h.code));
+  const unit = p.unit === "a month" ? "/month" : "";
+  $("#mfPlanOut").innerHTML = `<div class="card">
+    <h2>Your fund plan: ${p.picks.length} fund${p.picks.length === 1 ? "" : "s"}</h2>
+    <p class="small">${inr(p.prefs.amount)} ${esc(p.unit)} · ${esc(p.horizon_label)} · ${esc(p.risk_label)} risk${p.prefs.tax ? " · tax saving" : ""}.
+      <b>${p.equity_pct}% equity</b>, ${p.debt_pct}% debt.</p>
+    <div class="alloc"><i style="width:${p.equity_pct}%;background:var(--gold)"></i><i style="width:${p.debt_pct}%;background:var(--blue)"></i></div>
+    <div class="legend"><span><i style="background:var(--gold)"></i>Equity ${p.equity_pct}%</span><span><i style="background:var(--blue)"></i>Debt ${p.debt_pct}%</span></div>
+    ${p.picks.map(x => `<div class="pick">
+      <div class="top"><div><span class="pill t-muted">${esc(GROUP_SHORT(x.group))}</span> <b style="font-size:17px">${inr(x.amount)}${unit}</b> <span class="small muted">${fmt(x.weight, 0)}%</span></div>
+        ${x.fund ? `<span class="pill t-${x.fund.tone}">Score ${x.fund.score}</span>` : ""}</div>
+      ${x.fund ? `<div style="margin-top:6px"><b>${esc(x.fund.name)}</b></div>
+        <div class="nums"><div><span>3 yrs, a year</span><b>${sign(x.fund.cagr_3y)}</b></div><div><span>5 yrs, a year</span><b>${sign(x.fund.cagr_5y)}</b></div>
+          <div><span>Worst fall</span><b>${fmt(x.fund.max_dd, Math.abs(x.fund.max_dd) < 3 ? 1 : 0, "%")}</b></div><div><span>Beat category</span><b>${x.fund.consistency == null ? "–" : x.fund.consistency + "%"}</b></div></div>`
+        : `<div class="flag warn">No fund with a 3-year record in this category yet.</div>`}
+      <div class="small muted">${esc(x.why)}</div>
+      ${x.alternatives.length ? `<div class="small" style="margin-top:6px">Alternatives: ${x.alternatives.map(a => `<a href="#mf-${esc(a.code)}">${esc(a.name)}</a> (${a.score})`).join(" · ")}</div>` : ""}
+      ${x.fund ? `<div class="acts"><button class="btn ghost" data-fund="${esc(x.fund.code)}">Full report</button>
+        <button class="btn ghost" data-mfhold="${esc(x.fund.code)}">${held.has(x.fund.code) ? "Invested ✓ (edit)" : "I invested in this"}</button></div><div class="mini" hidden></div>` : ""}
+    </div>`).join("")}
+    <h3 style="margin-top:14px">How to invest and when to act</h3>
+    <ul class="plain small">${p.how.map(h => `<li>${esc(h)}</li>`).join("")}</ul>
+    <p class="small muted">${esc(p.tax)} This is a rules-based plan from past data, not advice; past returns don't promise future ones.</p>
+  </div>`;
+}
+function drawMfHold() {
+  const hs = MFME.holdings || [], r = MFME.rebalance;
+  const tot = hs.reduce((a, h) => a + (h.value || 0), 0), inv = hs.reduce((a, h) => a + (h.amount || 0), 0);
+  $("#mfHoldCard").innerHTML = `<h3>My funds</h3>
+    ${hs.length && tot ? `<p class="small">Worth <b>${inr(tot)}</b> (invested ${inr(inv)}, ${sign((tot / Math.max(inv, 1) - 1) * 100)}) — for funds with units entered.</p>` : ""}
+    ${r ? `<div class="flag ${Math.abs(r.drift) > 10 ? "warn" : ""}" style="${Math.abs(r.drift) > 10 ? "" : "background:#16241f;color:#bfe7d5"}">⚖ ${esc(r.text)}</div>` : ""}
+    ${hs.length ? hs.map(h => `<div class="pick hold">
+      <div class="top"><div><b>${esc(h.name)}</b> <span class="small muted">${esc(GROUP_SHORT(h.group || ""))}</span></div>
+        <span class="pill t-${h.tone}">${h.tone === "good" ? "Hold" : h.tone === "bad" ? "Switch?" : "Review"}</span></div>
+      <div class="nums"><div><span>Invested</span><b>${h.amount ? inr(h.amount) : "–"}</b></div><div><span>Worth now</span><b>${h.value ? inr(h.value) : "add units"}</b></div>
+        <div><span>Gain</span><b>${sign(h.gain_pct)}</b></div><div><span>SIP</span><b>${h.sip ? inr(h.sip) + "/m" : "–"}</b></div><div><span>Score</span><b>${h.score ?? "–"}</b></div></div>
+      <div class="small">${esc(h.advice)}</div>
+      <div class="acts"><button class="btn ghost" data-fund="${esc(h.code)}">Report</button><button class="btn ghost" data-mfhold="${esc(h.code)}">Edit</button>
+        <button class="btn ghost" data-mfunhold="${esc(h.code)}">Sold / remove</button></div><div class="mini" hidden></div></div>`).join("")
+    : `<p class="small muted">Tap “I invested in this” on a plan fund (or on any fund's report) to track it here. Enter units from your statement to see its value and get rebalancing alerts.</p>`}`;
+}
+function drawMfAlerts() {
+  $("#mfAlerts").innerHTML = (MFME.alerts || []).map(x => `<div class="sig" ${x.code ? `data-fund="${esc(x.code)}"` : ""}><b class="${x.kind === "dip" ? "pos" : "neg"}">${x.kind === "dip" ? "▼ " : "⚑ "}${esc(x.title)}</b>
+    <small>${esc(x.day)} · ${esc(x.text)}</small></div>`).join("") || `<p class="small muted">None yet for your funds (last 90 days).</p>`;
+}
+
+swReg();
+
+loadScreens();
+loadMe().then(syncStars);
+const onHash = () => {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h === "interact") { show("interact"); loadMe(); }
+  else if (h === "funds" || h === "funds-plan") { mfTab(h === "funds" ? "list" : "plan"); show("funds"); }
+  else if (h.startsWith("mf-")) { if (h.slice(3) !== MF.code || $("#v-funds").hidden) openFund(h.slice(3)); }
+  else if (h && (h !== curSym || $("#v-stock").hidden)) openStock(h);
+};
+if (location.hash.length > 1) onHash();
+window.addEventListener("hashchange", onHash);
+</script>
+</body>
+</html>

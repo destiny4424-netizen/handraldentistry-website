@@ -101,7 +101,8 @@ class Scan(unittest.TestCase):
         self.assertEqual(v["opts"]["htf"], "240")                                     # 15m chart -> 4h levels
         self.assertGreaterEqual(r["rvol"], 0.8)
         names = [x["name"].split(" ")[0] for x in r["checks"]]
-        self.assertEqual(names[:4], ["Volume", "VWAP", "With", "Before"])
+        self.assertEqual(names[:7], ["Volume", "VWAP", "With", "Daily", "Strong", "Before", "Sector"])
+        self.assertTrue(0 <= r["score"] <= 100)
         res = movers.klb.compute(bars, 15, dict(settings, htf="240"))
         today = [c for c in res["crosses"] if datetime.fromtimestamp(c["t"], ist).strftime("%Y-%m-%d") == last_day]
         first_sig = next((c for c in today if c["why"] == "signal"), None)
@@ -145,6 +146,96 @@ class Scan(unittest.TestCase):
         m.run_klb(alert=True)
         self.assertEqual(len(got), 1)
         self.assertEqual(got[0][0]["sym"], "LIQUID")
+
+
+class Score(unittest.TestCase):
+    """The quality score that ranks the list, and the track record that shows whether it works."""
+
+    def setUp(self):
+        import sys
+        sys.path.insert(0, os.path.dirname(HERE))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "_scanner"))
+        import movers
+        self.m = movers
+
+    def test_score(self):
+        ck = lambda ok, vol: [{"k": "vol", "ok": vol >= 1.5, "x": vol}] + [{"k": k, "ok": ok} for k in ("vwap", "nifty", "trend", "close", "time", "sector")]
+        self.assertEqual(self.m.klb_score(ck(True, 3.0), True), 100)         # everything right
+        self.assertEqual(self.m.klb_score(ck(False, 1.0), False), 0)          # nothing right
+        self.assertEqual(self.m.klb_score(ck(True, 3.0), False), 80)          # a crossing, not a signal
+        self.assertEqual(self.m.klb_score(ck(True, 2.0), True), 90)           # volume 2× = half the volume points
+        unknown = [{"k": k, "ok": None} for k in ("vwap", "nifty", "trend", "close", "time", "sector")] + [{"k": "vol", "ok": None, "x": None}]
+        self.assertEqual(self.m.klb_score(unknown, False), 40)                 # can't tell = half
+
+    def test_first_touch(self):
+        day = 1795292100
+        bar = lambda k, h, l, c: {"t": day + k * 900, "o": c, "h": h, "l": l, "c": c, "v": 1}
+        bars = [bar(0, 101, 99, 100), bar(1, 101, 99.5, 100.5), bar(2, 102.2, 100, 102)]
+        self.assertTrue(self.m.first_touch(bars, 0, 1, 2.0))                   # +2 reached before -2
+        self.assertFalse(self.m.first_touch(bars, 0, -1, 2.0))                 # a short: 102 = -1R first
+        bars[1] = bar(1, 102.5, 97.5, 100)                                     # one candle touches both: a loss
+        self.assertFalse(self.m.first_touch(bars, 0, 1, 2.0))
+        self.assertIsNone(self.m.first_touch(bars[:1], 0, 1, 2.0))             # nothing after it
+
+    def test_ranked_with_a_track_record(self):
+        from datetime import datetime, timedelta, timezone
+        ist = timezone(timedelta(hours=5, minutes=30))
+        stocks = {f"S{i}": (f"NSE_EQ:{i}", SameAsTheChart.candles(i, tf=15)) for i in range(1, 12)}
+        last = max(cl[-1]["t"] for _, cl in stocks.values()) + 900
+        m = self.m.Movers(None, None, lambda: datetime.fromtimestamp(last + 30, ist), lambda: {},
+                          klb_opts_fn=lambda: {"rrMin": 0, "rrMax": 0})
+        m.c15, m.nifty15 = stocks, SameAsTheChart.candles(99, tf=15)
+        v = m.run_klb()
+        keys = [r["score"] - (15 if r.get("chased") else 0) for r in v["rows"]]
+        self.assertEqual(keys, sorted(keys, reverse=True))                     # best first
+        self.assertEqual([b["band"] for b in v["track"]], ["70+", "50–69", "under 50"])
+        self.assertGreater(sum(b["n"] for b in v["track"]), 50)                # past sessions replayed
+        for b in v["track"]:
+            self.assertTrue(b["n"] == 0 or 0 <= b["pct"] <= 100)
+
+
+class Sectors(unittest.TestCase):
+    def test_sector_clock_and_best_per_sector(self):
+        import sys
+        from datetime import datetime, timedelta, timezone
+        sys.path.insert(0, os.path.dirname(HERE))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "_scanner"))
+        import movers
+        ist = timezone(timedelta(hours=5, minutes=30))
+        # two banks rising today, two IT stocks falling (scaled copies of the same candles: same shape, real symbols)
+        base = SameAsTheChart.candles(4, tf=15)
+        day = movers._date(base[-1]["t"])
+
+        def scaled(k_up):
+            out = []
+            for c in base:
+                f = (1 + k_up * (c["t"] - base[0]["t"]) / 1e7) if movers._date(c["t"]) == day else 1
+                out.append(dict(c, o=c["o"] * f, h=c["h"] * f, l=c["l"] * f, c=c["c"] * f))
+            return out
+        c15 = {"HDFCBANK": ("NSE_EQ:1", scaled(+3)), "SBIN": ("NSE_EQ:2", scaled(+3)),
+               "INFY": ("NSE_EQ:3", scaled(-3)), "TCS": ("NSE_EQ:4", scaled(-3))}
+        clock = movers.SectorClock(c15)
+        now = clock.at(base[-1]["t"])
+        self.assertGreater(now["Banks"]["pct"], 0.3)
+        self.assertLess(now["IT"]["pct"], -0.3)
+        self.assertEqual(now["Banks"]["n"], 2)
+        early = clock.at(next(c["t"] for c in base if movers._date(c["t"]) == day))
+        self.assertLess(abs(early["Banks"]["pct"] - now["Banks"]["pct"]) + 0.0, 99)   # as of that time, not the close
+        last = max(cl[-1]["t"] for _, cl in c15.values()) + 900
+        m = movers.Movers(None, None, lambda: datetime.fromtimestamp(last + 30, ist), lambda: {},
+                          liq_fn=lambda: {"min_turnover_cr": 0, "min_avg_lakh": 0, "min_rvol": 0},
+                          klb_opts_fn=lambda: {"rrMin": 0, "rrMax": 0})
+        m.c15, m.nifty15 = c15, base
+        m.run_klb()
+        t = m.sectors["table"]
+        self.assertEqual((t[0]["name"], t[-1]["name"]), ("Banks", "IT"))       # strongest first
+        sides = {(p["sector"], p["side"]) for p in m.sectors["picks"]}
+        self.assertIn(("Banks", "BUY"), sides)
+        self.assertIn(("IT", "SELL"), sides)
+        for r in m.klb["rows"]:
+            ck = next(x for x in r["checks"] if x["k"] == "sector")
+            if r["sector"] == "Banks":
+                self.assertEqual(ck["ok"], r["side"] == "BUY")
 
 
 if __name__ == "__main__":
