@@ -333,7 +333,7 @@
       </div>
       <div id="ipoBoard"></div>
       <div class="card" id="ipoAllotCard"></div>
-      <div class="card">
+      <div class="card" id="ipoCheckCard">
         <h3>Check any IPO</h3>
         <p class="small muted" style="margin-top:-6px">For an IPO not listed here (e.g. BSE-only), or to try other numbers.
           Fill what you know; subscription figures are "times" (e.g. 25 for 25x).</p>
@@ -1294,7 +1294,15 @@ async function loadIpos() {
     if (!rows.length) continue;
     html += `<div class="card"><h3>${IPO_STATUS[st]} <span class="small muted">(${rows.length})</span></h3>${rows.map(ipoCard).join("")}</div>`;
   }
-  $("#ipoBoard").innerHTML = html || `<div class="card empty">${j.status && j.status.error ? "Couldn't read NSE's IPO list yet: " + esc(j.status.error) + ". Use “Check any IPO” below meanwhile." : "No IPOs right now."}</div>`;
+  const blocked = !IPO.rows.length && j.status && j.status.error;
+  $("#ipoBoard").innerHTML = html || (blocked
+    ? `<div class="card"><h3>The IPO list isn't available on this server yet</h3><p class="small">NSE doesn't let servers read its IPO pages,
+        so the list can't load here for now. Meanwhile, check any IPO below: type its price band, subscription (from the exchange
+        or any IPO site, on the last day after about 3 pm) and, if you like, the grey-market premium and the company's numbers.
+        You get the same verdict and listing-day plan.</p><p class="small muted">Details: ${esc(j.status.error)}</p></div>`
+    : `<div class="card empty">No IPOs right now.</div>`);
+  const chk = $("#ipoCheckCard");                       // with no list, the hand checker comes first
+  if (blocked) $("#ipoBoard").after(chk); else $("#ipoAllotCard").after(chk);
   drawAllot();
 }
 function ipoCard(r) {
