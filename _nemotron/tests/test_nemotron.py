@@ -95,10 +95,40 @@ class Api(unittest.TestCase):
         old = set(fakenvidia.SERVED)
         fakenvidia.SERVED.clear()
         try:
-            with self.assertRaisesRegex(nemotron.NemotronError, "retired.*Tried: nvidia/nemotron-3-nano-30b-a3b"):
+            with self.assertRaisesRegex(nemotron.NemotronError, "retired.*nemotron-3-nano-30b-a3b isn.t available.*Get API Key"):
                 nemotron.review("good-key", "nvidia/nemotron-3-super-120b-a12b", "swing", picks(), self.url)
         finally:
             fakenvidia.SERVED.update(old)
+
+    def test_thinking_is_switched_off(self):
+        r, used = nemotron.review("good-key", "nvidia/thinker", "swing", picks(), self.url, fallback=False)
+        self.assertEqual(r["market"], "Longs lead.")
+        body = fakenvidia.SEEN[-1]["body"]
+        self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertTrue(body["messages"][0]["content"].endswith("/no_think"))
+
+    def test_model_that_refuses_the_switch(self):
+        r, used = nemotron.review("good-key", "nvidia/strict", "swing", picks(), self.url, fallback=False)
+        self.assertEqual((used, r["market"]), ("nvidia/strict", "Longs lead."))
+        self.assertNotIn("chat_template_kwargs", fakenvidia.SEEN[-1]["body"])
+
+    def test_prose_first_then_json_on_follow_up(self):
+        r, used = nemotron.review("good-key", "nvidia/chatty", "swing", picks(), self.url, fallback=False)
+        self.assertEqual(r["market"], "Longs lead.")
+        self.assertEqual(fakenvidia.SEEN[-1]["body"]["messages"][-2]["role"], "assistant")
+
+    def test_never_json_moves_to_the_next_model_and_quotes_the_answer(self):
+        r, used = nemotron.review("good-key", "nvidia/prose", "swing", picks(), self.url)
+        self.assertEqual(used, "nvidia/nemotron-3-nano-30b-a3b")
+        with self.assertRaisesRegex(nemotron.NemotronError, "nvidia/prose answered .These setups look reasonable"):
+            nemotron.review("good-key", "nvidia/prose", "swing", picks(), self.url, fallback=False)
+
+    def test_json_inside_other_text(self):
+        d = nemotron.parse('Here you go {not this} and {"market":"m","picks":[{"sym":"A","verdict":"TAKE"}]} '
+                           'hope that helps {"x":1}', ["A"])
+        self.assertEqual(d["picks"]["A"]["verdict"], "TAKE")
+        with self.assertRaises(nemotron.NemotronError):
+            nemotron.parse("<think>{\"picks\": []} still thinking", ["A"])   # thinking never closed
 
     def test_candidates(self):
         listed = ["nvidia/nemotron-3-nano-30b-a3b", "nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-embed-1b",
