@@ -233,6 +233,14 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
       await p.waitForSelector("#ipoDetail #ipoInputs");
       await p.screenshot({ path: `${shots}/ipo-detail-${vp.width}.png`, fullPage: true });
     }
+    // NSE blocked: a plain note and the hand checker first
+    await p.route("**/api/ipos?*", r => r.fulfill({ contentType: "application/json", body: JSON.stringify({ rows: [], status: { ipos: 0, at: 0, error: "HTTPError: HTTP Error 403: Forbidden" }, demo: false }) }));
+    await p.goto(base + "/#ipo");
+    await p.reload();
+    await p.waitForSelector("#ipoBoard h3");
+    assert((await p.textContent("#ipoBoard")).includes("isn't available on this server"), "blocked NSE shows a plain note");
+    assert(await p.evaluate(() => document.querySelector("#ipoBoard").nextElementSibling.id === "ipoCheckCard"), "hand checker comes first when there's no list");
+    await p.unroute("**/api/ipos?*");
     await p.goto(base + "/#ipo");
     await p.waitForSelector("#ipoAllotCard [data-ipounallot]");
     await p.click("#ipoAllotCard [data-ipounallot]");
