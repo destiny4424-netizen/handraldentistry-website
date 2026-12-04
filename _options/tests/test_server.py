@@ -100,7 +100,7 @@ class Local(unittest.TestCase):
         sig = self.s.get("/api/signals?index=BANKNIFTY")
         self.assertEqual((sig["live"], sig["trades"]), (False, []))
         info = self.s.get("/api/push")
-        self.assertEqual(info["indices"], ["NIFTY", "BANKNIFTY"])
+        self.assertEqual(info["indices"], ["NIFTY", "BANKNIFTY", "STOCKS"])   # stock paper trades alert too, by default
         self.assertEqual(self.s.req("/api/push/indices", {"indices": ["BANKNIFTY", "junk"]})["indices"], ["BANKNIFTY"])
         self.assertEqual(self.s.get("/api/push")["indices"], ["BANKNIFTY"])
 
