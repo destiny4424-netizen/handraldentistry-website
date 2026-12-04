@@ -1,0 +1,13 @@
+{
+  "name": "paper-trader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Webhook-driven paper trading ledger for TradingView alerts (no real orders, no exchange involved).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
