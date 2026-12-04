@@ -226,6 +226,27 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
     await p.click("#ipoCheckGo");
     await p.waitForSelector("#ipoCheckOut .pill");
     assert((await p.textContent("#ipoCheckOut")).includes("listing gains only"), "check any IPO by hand");
+    // paste NSE's table (as copied on a phone: one cell per line), then one IPO's subscription
+    const dd = n => { const d = new Date(Date.now() + n * 864e5); return String(d.getDate()).padStart(2, "0") + "-" + d.toLocaleString("en-GB", {month: "short"}) + "-" + d.getFullYear(); };
+    await p.fill("#ipoPasteText", ["COMPANY NAME", "SECURITY TYPE", "ISSUE START DATE", "ISSUE END DATE", "STATUS", "PRICE RANGE",
+      "Kestrel Pumps (India) Limited", "Equity", dd(0), dd(2), "Active", "Rs.240 to Rs.252", "Lotus Tapes Limited", "SME", dd(0), dd(2), "Active", "Rs.95 to Rs.100"].join("\n"));
+    await p.click("#ipoPasteGo");
+    await p.waitForSelector("#ipoPasteOut.pos");
+    assert(/Kestrel Pumps/.test(await p.textContent("#ipoPasteOut")), "pasted NSE table read: " + await p.textContent("#ipoPasteOut"));
+    await p.waitForSelector('#ipoBoard .ipo[data-ipo="KESTRELPUMPS"]');
+    assert((await p.textContent('#ipoBoard .ipo[data-ipo="LOTUSTAPES"]')).includes("SME"), "pasted SME IPO marked SME");
+    assert((await p.textContent('#ipoBoard .ipo[data-ipo="KESTRELPUMPS"]')).includes("₹240–252"), "pasted price band shown");
+    await p.click('#ipoBoard .ipo[data-ipo="KESTRELPUMPS"]');
+    await p.waitForSelector("#ipoSubsText");
+    await p.fill("#ipoSubsText", "Category\tShares offered\tShares bid for\tNo. of times\nQualified Institutional Buyers (QIBs)\t1,00,000\t60,00,000\t60.00\n" +
+      "Non Institutional Investors\t50,000\t15,00,000\t30.00\nRetail Individual Investors (RIIs)\t1,20,000\t12,00,000\t10.00\nTotal\t2,70,000\t87,00,000\t32.22");
+    await p.click("#ipoSubsGo");
+    await p.waitForFunction(() => document.querySelector("#ipoSubsText")?.value === "" && document.querySelector("#ipoDetail")?.textContent.includes("QIB 60x"));
+    assert(true, "pasted subscription read (QIB 60x)");
+    const bad = (await fetch(base + "/api/ipo/paste", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({device: "e2e-paste-device-1", text: "hello"})})).status;
+    assert(bad === 400, "a paste with no IPOs is refused");
+    await p.goto(base + "/#ipo");
+    await p.waitForSelector("#ipoBoard .ipo");
     await p.check("#ipoAlerts");
     if (shots) {
       await p.screenshot({ path: `${shots}/ipo-${vp.width}.png`, fullPage: true });
@@ -238,8 +259,8 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
     await p.goto(base + "/#ipo");
     await p.reload();
     await p.waitForSelector("#ipoBoard h3");
-    assert((await p.textContent("#ipoBoard")).includes("isn't available on this server"), "blocked NSE shows a plain note");
-    assert(await p.evaluate(() => document.querySelector("#ipoBoard").nextElementSibling.id === "ipoCheckCard"), "hand checker comes first when there's no list");
+    assert((await p.textContent("#ipoBoard")).includes("Fill the IPO list from NSE"), "blocked NSE shows a plain note");
+    assert(await p.evaluate(() => document.querySelector("#ipoBoard").nextElementSibling.id === "ipoPasteCard" && document.querySelector("#ipoPasteCard").nextElementSibling.id === "ipoCheckCard"), "paste box and hand checker come first when there's no list");
     await p.unroute("**/api/ipos?*");
     await p.goto(base + "/#ipo");
     await p.waitForSelector("#ipoAllotCard [data-ipounallot]");

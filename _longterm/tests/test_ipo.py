@@ -88,6 +88,73 @@ class Nse(unittest.TestCase):
         self.assertEqual(ipo.parse_subs(obj), {"qib": 45.0, "nii": 20.0, "retail": 7.5, "total": 21.3})
 
 
+PHONE = """Equity
+Monomark Engineering (India) Limited
+Equity
+02-Dec-2026
+04-Dec-2026
+Active
+Rs.180 to Rs.190
+1,89,47,368
+2.41
+Swara Baby Products Limited
+Equity
+02-Dec-2026
+04-Dec-2026
+Active
+-
+5,33,00,000
+Shree Balajee Tapes and Packaging Limited
+SME
+04-Dec-2026
+08-Dec-2026
+Forthcoming
+Rs.95 to Rs.100
+"""
+DESK = ("COMPANY NAME\tSECURITY TYPE\tSYMBOL\tISSUE START DATE\tISSUE END DATE\tSTATUS\tPRICE RANGE\tISSUE SIZE\t"
+        "NO. OF SHARES OFFERED\tNO. OF SHARES BID FOR\tNO. OF TIMES ISSUE IS SUBSCRIBED\n"
+        "Encube Ethicals Limited\tEquity\tENCUBE\t03-Dec-2026\t07-Dec-2026\tActive\tRs.270 to Rs.284\t3,17,00,000\t1,00,00,000\t45,00,000\t0.45\n"
+        "Integris Medtech Limited\tEquity\tINTEGRIS\t04-Dec-2026\t08-Dec-2026\tActive\tRs.100 to Rs.105\t1,30,00,000\t50,00,000\t\t\n")
+SUBS = ("Sr.No.\tCategory\tNo. of shares offered/reserved\tNo. of shares bid for\tNo. of times of total meant for the category\n"
+        "1\tQualified Institutional Buyers (QIBs)\t12,34,000\t5,55,30,000\t45.00\n"
+        "2\tNon Institutional Investors\t9,25,500\t1,85,10,000\t20.00\n"
+        "2(a)\tNon Institutional Investors (bids above Rs.10 lakh)\t6,17,000\t1,30,00,000\t21.07\n"
+        "3\tRetail Individual Investors (RIIs)\t21,59,500\t1,61,96,250\t7.50\n"
+        "\tTotal\t43,69,000\t9,03,36,250\t20.68\n"
+        "Price Range\tRs.180 to Rs.190\nLot Size\t78\nSymbol\tMONOMARK\n")
+
+
+class Pasted(unittest.TestCase):
+    def test_phone_table(self):
+        rows = ipo.parse_paste(PHONE)
+        self.assertEqual([r["name"] for r in rows], ["Monomark Engineering (India) Limited", "Swara Baby Products Limited",
+                                                     "Shree Balajee Tapes and Packaging Limited"])
+        m, s, b = rows
+        self.assertEqual((m["symbol"], m["price_lo"], m["price_hi"], m["subs"], m["close"], m["listing"]),
+                         ("MONOMARKENGINEERING", 180, 190, {"total": 2.41}, "2026-12-04", "2026-12-09"))
+        self.assertTrue(m["guess"])
+        self.assertEqual((s["price_hi"], s["subs"]), (None, {}))
+        self.assertTrue(b["sme"] and not m["sme"])
+
+    def test_desk_table_with_headers(self):
+        e, i = ipo.parse_paste(DESK)
+        self.assertEqual((e["symbol"], e["price_hi"], e["subs"]["total"], e["issue_size"]), ("ENCUBE", 284, 0.45, "3,17,00,000"))
+        self.assertNotIn("guess", e)
+        self.assertEqual((i["symbol"], i["price_lo"], i["subs"]), ("INTEGRIS", 100, {}))
+        self.assertEqual(ipo.parse_paste("nothing useful here 12"), [])
+
+    def test_subscription(self):
+        got = ipo.parse_detail(SUBS)
+        self.assertEqual(got["subs"], {"qib": 45.0, "nii": 20.0, "retail": 7.5, "total": 20.68})
+        self.assertEqual((got["price_lo"], got["price_hi"], got["lot"], got["symbol"]), (180, 190, 78, "MONOMARK"))
+        phone = SUBS.replace("\t", "\n")                                # one cell per line, serial numbers included
+        self.assertEqual(ipo.parse_detail(phone)["subs"], {"qib": 45.0, "nii": 20.0, "retail": 7.5, "total": 20.68})
+        self.assertEqual(ipo.parse_detail("QIB\n1,00,000\n45,00,000")["subs"], {"qib": 45.0})   # times from shares
+
+    def test_names(self):
+        self.assertEqual(ipo.norm_name("Monomark Engineering (India) Limited"), ipo.norm_name("MONOMARK ENGINEERING (INDIA) LTD"))
+
+
 class Endpoints(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -120,6 +187,26 @@ class Endpoints(unittest.TestCase):
         code, r = srv.post_me("/api/ipo/check", {"device": dev, "price_hi": 100, "qib": 40, "total": 30})
         self.assertEqual(r["key"], "apply_listing")
         self.assertIn("error", srv.post_me("/api/ipo/check", {"device": dev})[1])
+
+    def test_paste(self):
+        srv, dev = self.srv, "ipo-paster-0001"
+        code, r = srv.post_me("/api/ipo/paste", {"device": dev, "text": PHONE})
+        self.assertEqual((code, len(r["added"])), (200, 3))
+        code, r = srv.post_me("/api/ipo/paste", {"device": dev, "text": PHONE.replace("2.41", "5.5")})
+        self.assertEqual((len(r["added"]), len(r["updated"])), (0, 3))           # pasting again updates, never doubles
+        self.assertEqual(ipo.KNOWN["MONOMARKENGINEERING"]["subs"]["total"], 5.5)
+        self.assertEqual(srv.post_me("/api/ipo/paste", {"device": dev, "text": "hello"})[0], 400)
+        code, r = srv.post_me("/api/ipo/paste", {"device": dev, "symbol": "MONOMARKENGINEERING", "text": SUBS})
+        self.assertEqual(code, 200)
+        rec = ipo.KNOWN["MONOMARKENGINEERING"]
+        self.assertEqual((rec["subs"]["qib"], rec["lot"], rec["ticker"]), (45.0, 78, "MONOMARK"))
+        self.assertEqual(ipo.tick(rec), "MONOMARK")
+        self.assertEqual(srv.post_me("/api/ipo/paste", {"device": dev, "symbol": "MONOMARKENGINEERING", "text": "x"})[0], 400)
+        sb = ipo.KNOWN["SHREEBALAJEETAPESAND"]                            # its NSE symbol found by name once listed
+        srv.UNIVERSE["SBTPL"] = {"name": "SHREE BALAJEE TAPES AND PACKAGING LTD", "sid": "1"}
+        self.assertEqual(ipo.tick(sb), "SBTPL")
+        for k in ("MONOMARKENGINEERING", "SWARABABYPRODUCTS", "SHREEBALAJEETAPESAND"):
+            ipo.KNOWN.pop(k)
 
     def test_alerts(self):
         srv = self.srv
