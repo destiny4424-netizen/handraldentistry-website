@@ -118,6 +118,9 @@
   .ckgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 10px 18px; margin-top: 8px; }
   .ck { font-size: 13px; margin: 4px 0; color: var(--text); } .ck .mut { font-size: 12px; }
   .ck b.y { color: #5cc79f; } .ck b.n { color: #ee8a87; }
+  .evban { margin-bottom: 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(201,164,92,.45);
+           background: rgba(201,164,92,.08); font-size: 14px; }
+  .evban b { color: var(--gold-hi); } .evban .sub { margin: 4px 0 0; }
   .foot { color: var(--muted); font-size: 12px; margin-top: 24px; }
 </style>
 </head>
@@ -164,6 +167,7 @@
 </nav>
 <main>
   <div class="msg" id="msg"></div>
+  <div class="evban keep-ix" id="evBan" hidden></div>
 
   <!-- LIVE MAP -->
   <section class="page on" id="p-live">
@@ -523,9 +527,22 @@ function render() {
   $("expLabel").textContent = "· expiry " + expLabel(D.expiry) + " · " + (D.hours_left < 30 ? fmt(D.hours_left, 1) + " h left" : fmt(D.t_days, 1) + " days left");
   $("lotSize").textContent = D.lot + (D.demo || D.lot_known ? "" : " (not confirmed yet)");
   $("lK").step = D.step;
-  renderLive(); renderPlans(); seedLab(); renderLearn();
+  renderEvents(D.events); renderLive(); renderPlans(); seedLab(); renderLearn();
   if (!legs.length) preset("Iron condor");
   renderBuilder(); relabel(); setTimeout(pollQuotes, 50);
+}
+
+// ── Scheduled events (RBI, Budget, Fed) ───────────────────────────────────────────────────────
+function renderEvents(E) {
+  const box = $("evBan");
+  if (!E || (!E.today.length && !E.overnight && !E.upcoming.length)) { box.hidden = true; return; }
+  const today = E.today.map(e => `<b>Today: ${esc(e.name)} at ${esc(e.when)}.</b> ${esc(e.note)}`).join(" ");
+  const paused = E.paused.length ? ` New intraday entries are paused ${E.paused.map(([a, b]) => `${a}–${b}`).join(", ")} (exits and stops still work).` : "";
+  const night = E.overnight ? ` <b>No BTST/STBT tonight:</b> ${esc(E.overnight)}.` : "";
+  const next = E.upcoming.filter(e => e.label !== "Today");
+  box.innerHTML = (today || night ? `<div>${today}${paused}${night}</div>` : "")
+    + (next.length ? `<div class="sub">Coming up: ${next.map(e => `${esc(e.label)} · ${esc(e.name)} at ${esc(e.when)}`).join(" · ")}</div>` : "");
+  box.hidden = false;
 }
 
 // ── Live map ──────────────────────────────────────────────────────────────────────────────────

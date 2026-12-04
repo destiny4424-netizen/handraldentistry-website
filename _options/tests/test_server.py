@@ -66,6 +66,7 @@ class Local(unittest.TestCase):
         n = self.s.get("/api/lab?index=NIFTY")
         bn = self.s.get("/api/lab?index=BANKNIFTY")
         self.assertEqual((n["step"], n["cycle"], n["demo"]), (50, "WEEK", True))
+        self.assertEqual(sorted(n["events"]), ["overnight", "paused", "today", "upcoming"])
         self.assertEqual((bn["step"], bn["cycle"]), (100, "MONTH"))
         self.assertGreater(bn["t_days"], n["t_days"] - 7)
         self.assertTrue(bn["summary"][0].startswith("BANK NIFTY"))

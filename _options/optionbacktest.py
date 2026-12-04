@@ -31,6 +31,7 @@ import math
 import random
 from datetime import date, datetime, timedelta, timezone
 
+import events
 import optionlab as ol
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -279,8 +280,9 @@ def _strike_for(entry_x, kind, step=ol.STEP):
     return k
 
 
-def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP):
-    """Trades of the four wall setups on one day."""
+def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=()):
+    """Trades of the four wall setups on one day. blocked: [(first, last)] candle minutes with no new entry
+    (events.entry_block: RBI policy, Budget speech); exits and stops still run."""
     at = next((i for i, b in enumerate(bars) if b[0] >= LEVELS_AT), None)
     if at is None:
         return [], None
@@ -320,6 +322,8 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP):
                 else:
                     fire = prev >= L["entry"] > s
                 prev = s
+                if fire and any(lo <= m <= hi for lo, hi in blocked):
+                    fire = False                              # a scheduled announcement: no new entry now
                 if fire:
                     k = _strike_for(s, L["kind"], step)
                     px = _px(ch, k, L["kind"])
@@ -431,12 +435,13 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
         if progress:
             progress(i, len(all_days), f"Replaying {d:%d %b %Y}")
         exp = expiry_for(d, trading, cycle)
-        tb, lv = replay_buys(d, days[d], exp, lot, step=step)
+        blocked = events.entry_block(d)
+        tb, lv = replay_buys(d, days[d], exp, lot, step=step, blocked=blocked)
         if lv is None:
             skipped += 1
             continue
         buys["base"] += tb
-        buys["time"] += replay_buys(d, days[d], exp, lot, time_stop=True, step=step)[0]
+        buys["time"] += replay_buys(d, days[d], exp, lot, time_stop=True, step=step, blocked=blocked)[0]
         spreads += replay_spreads(days, d, exp, lv, lot, step=step)
         held += replay_spreads(days, d, exp, lv, lot, manage=False, step=step)
     rep = {"from": all_days[0].isoformat() if all_days else None, "to": all_days[-1].isoformat() if all_days else None,

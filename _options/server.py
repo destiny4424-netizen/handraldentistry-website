@@ -40,6 +40,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import btst
+import events
 import gex
 import livewatch
 import optionbacktest
@@ -325,6 +326,9 @@ def lab(name, expiry=None):
                                     name=name, step=spec["step"])
             if not out:
                 raise ValueError("The option chain was empty.")
+            out.update(events={"today": events.on(now.date()), "upcoming": events.upcoming(now.date()),
+                               "paused": [[btst.hhmm(a + 5), btst.hhmm(b + 5)] for a, b in events.entry_block(now.date())],   # candle closes
+                               "overnight": events.overnight_risk(now.date())})
             out.update(expiries=exps, demo=demo(), index=name, cycle=spec["cycle"], at=now.strftime("%d %b %H:%M:%S"),
                        lot_known=name in LOTS)
         except Exception as e:                                # noqa: BLE001 - show the last good result
@@ -499,7 +503,8 @@ def demo_btst(name):
         pc = [b[1] for b in days[trading[i - 1]]]
         rv = optionlab.realised_vol([closes[x] for x in trading[max(0, i - 21):i]] + [bars[-1][1]])
         edays = max((exp - d).days, btst.MIN_DAYS)            # live, a later expiry is bought when the nearest is too close
-        ev = btst.evaluate(bars, {"high": max(pc), "low": min(pc), "close": pc[-1]}, lv, edays, rv, d.weekday(), 1, spec["step"])
+        ev = btst.evaluate(bars, {"high": max(pc), "low": min(pc), "close": pc[-1]}, lv, edays, rv, d.weekday(), 1, spec["step"],
+                           events.overnight_risk(d))
         if ev and best is None:
             best = (d, ev)
         if ev and ev["signal"]:
@@ -516,7 +521,7 @@ def demo_btst(name):
 PUSH = webpush.Push(str(DATA), load_settings, save_settings, os.environ.get("OPT_PUBLIC_URL") or "https://localhost")
 if PUSH.available():
     PUSH.public_key()                                         # make the server's push key now, so no alert waits on it
-WATCH = {n: livewatch.Watcher(n, str(DATA / "live"), s["step"]) for n, s in INDICES.items()}
+WATCH = {n: livewatch.Watcher(n, str(DATA / "live"), s["step"], blocked=events.entry_block) for n, s in INDICES.items()}
 PAPER = paper.Paper(str(DATA / "paper.json"))
 ALERT_FILE = DATA / "alerts.json"
 ALERT_LOCK = threading.Lock()
@@ -700,7 +705,7 @@ def btst_step(name, day, minute):
                 exp = btst_expiry(name, day)
                 edays = (date.fromisoformat(exp) - day).days if exp else None
                 ev = btst.evaluate(bars, prev_day_hlc(name, day), lv, edays, optionlab.realised_vol(daily_closes(name)),
-                                   day.weekday(), None, spec["step"])
+                                   day.weekday(), None, spec["step"], events.overnight_risk(day))
                 if ev:
                     st["today"][name] = dict(ev, date=today, expiry=exp)
                     changed = True
