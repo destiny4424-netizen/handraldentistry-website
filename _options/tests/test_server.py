@@ -72,6 +72,20 @@ class Local(unittest.TestCase):
         self.assertTrue(bn["summary"][0].startswith("BANK NIFTY"))
         self.assertIn(bn["expiry"], bn["expiries"])
 
+    def test_videotest_job(self):
+        self.assertEqual(self.s.req("/api/videotest", {"sessions": 80}), {"ok": True})
+        for _ in range(100):
+            st = self.s.get("/api/videotest")
+            if not st["running"]:
+                break
+            time.sleep(0.1)
+        self.assertIsNone(st["error"])
+        rep = st["report"]
+        self.assertTrue(rep["demo"])
+        self.assertEqual(rep["sessions"], 80)
+        self.assertEqual(sorted(rep["rows"]), ["1:1.5", "1:2"])
+        self.assertEqual(rep["rows"]["1:2"][-1]["key"], "all")
+
     def test_backtest_job(self):
         self.assertEqual(self.s.req("/api/backtest", {"index": "BANKNIFTY", "sessions": 30}), {"ok": True})
         for _ in range(100):

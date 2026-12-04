@@ -268,6 +268,22 @@
       <div class="bar" id="btBar" style="margin-top:10px;display:none"><span style="width:0;background:var(--gold)"></span></div>
     </div>
     <div id="btOut"></div>
+    <div class="panel" style="margin-top:14px" id="vtPanel">
+      <h2>YouTube strategy test: NIFTY previous-day high / low breakout</h2>
+      <p class="sub">The NIFTY rules from Booming Bulls' video "My High Accuracy Gold Trading Strategy", tested on NIFTY's own 5-minute
+        candles from Dhan. Levels: yesterday's high and low. Three entries from the video, both directions: an <b>opening drive</b> (opens past
+        the level, a strong candle by 9:30), <b>touch, pull back, break</b> (never the first break directly), and a <b>retest</b> of the level
+        after the break. Stop 30 points, target 60 (1:2), also tried at 45 (1:1.5). At most two trades a day, entries until 14:30, out by 15:15.
+        If one candle reaches both stop and target, the stop is counted. Results per lot of NIFTY futures, after brokerage, STT, exchange
+        charges, GST, stamp duty and 1 point of slippage each way. It never places orders.</p>
+      <div class="row">
+        <label class="field" style="flex:0 1 160px">Trading sessions<input type="number" id="vtN" min="60" max="1200" step="20" value="500"></label>
+        <button id="vtRun">Run test</button>
+        <span class="mut" id="vtStatus" style="font-size:13px"></span>
+      </div>
+      <div class="bar" id="vtBar" style="margin-top:10px;display:none"><span style="width:0;background:var(--gold)"></span></div>
+      <div id="vtOut"></div>
+    </div>
   </section>
 
   <!-- PAPER ACCOUNT -->
@@ -1039,6 +1055,57 @@ relabel();
 $("refresh").onclick = load;
 $("btRun").onclick = btRun;
 btLoad();
+// ── YouTube strategy test ─────────────────────────────────────────────────────────────────────
+let VTR = null, vtPoll = null, vtTgt = "1:2";
+async function vtLoad() {
+  try {
+    const r = await fetch("/api/videotest", {credentials: "same-origin"}); if (!r.ok) return;
+    const d = await r.json(), bar = $("vtBar");
+    $("vtRun").disabled = d.running;
+    bar.style.display = d.running ? "flex" : "none";
+    bar.firstElementChild.style.width = (d.total ? d.done / d.total * 100 : 3) + "%";
+    $("vtStatus").textContent = d.running ? `${d.step || "Working"}…` : (d.error || "");
+    $("vtStatus").className = d.error && !d.running ? "neg" : "mut";
+    if (d.report && (!VTR || VTR.at !== d.report.at)) { VTR = d.report; vtRender(); }
+    clearTimeout(vtPoll); if (d.running) vtPoll = setTimeout(vtLoad, 1500);
+  } catch {}
+}
+async function vtRun() {
+  $("vtRun").disabled = true;
+  const r = await fetch("/api/videotest", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({sessions: +$("vtN").value || 500})});
+  if (!r.ok) { const d = await r.json().catch(() => ({})); $("vtStatus").textContent = d.error || "Couldn't start"; $("vtRun").disabled = false; return; }
+  vtLoad();
+}
+function vtRender() {
+  const R = VTR, rows = R.rows[vtTgt];
+  $("vtOut").innerHTML = `
+    <h2 style="margin-top:16px">Result ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
+    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. NIFTY lot ${R.lot}. Run ${esc(R.at)}.</p>
+    <ul class="summary">${R.verdict.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+    <div class="row" style="margin:10px 0">${Object.keys(R.rows).map(k => `<button class="ghost sm" data-vt="${k}">Target ${k}</button>`).join("")}
+      <span class="mut" style="font-size:12px">Showing: target ${vtTgt}</span></div>
+    <div class="tbl"><table><tr><th style="text-align:left">Entry</th><th>Trades</th><th>Win %</th><th>Targets</th><th>Stops</th><th>Points</th>
+      <th>Avg R</th><th>Profit factor</th><th>Net / lot</th><th>Per trade</th><th>Max drawdown</th><th>Losers in a row</th></tr>` +
+      rows.map(r => `<tr style="${r.key === "all" ? "font-weight:700" : ""}"><td style="text-align:left">${esc(r.name)}</td><td>${r.trades}</td>
+      <td>${r.win_rate ?? "–"}</td><td>${r.targets}</td><td>${r.stops}</td><td class="${cls(r.pts)}">${fmt(r.pts)}</td><td class="${cls(r.avg_r)}">${r.avg_r ?? "–"}</td>
+      <td>${r.pf ?? "–"}</td><td class="${cls(r.net)}">${rs(r.net)}</td><td class="${cls(r.per_trade)}">${rs(r.per_trade)}</td><td class="neg">${rs(r.max_dd)}</td>
+      <td>${r.losing_streak}</td></tr>`).join("") + `</table></div>
+    <div id="vtEq" style="margin-top:12px"></div>
+    <h2 style="margin-top:16px">By year (all three, target 1:2)</h2>
+    <div class="tbl"><table><tr><th style="text-align:left">Year</th><th>Trades</th><th>Win %</th><th>Net / lot</th></tr>` +
+      R.years.map(y => `<tr><td style="text-align:left">${y.year}</td><td>${y.trades}</td><td>${y.win_rate}</td><td class="${cls(y.net)}">${rs(y.net)}</td></tr>`).join("") + `</table></div>
+    <h2 style="margin-top:16px">Trades (all three, target 1:2, newest first)</h2>
+    <div class="tbl" style="max-height:460px"><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Entry</th><th style="text-align:left">Side</th>
+      <th>Level</th><th>In → out</th><th>NIFTY in → out</th><th style="text-align:left">Exit</th><th>Points</th><th>Net / lot</th></tr>` +
+      R.trades.slice().reverse().map(t => `<tr><td style="text-align:left">${t.date}</td><td style="text-align:left">${esc(t.setup)}</td><td style="text-align:left">${t.side}</td>
+      <td>${fmt(t.level)}</td><td>${t.in} → ${t.out}</td><td>${fmt(t.entry, 1)} → ${fmt(t.exit, 1)}</td><td style="text-align:left">${esc(t.why)}</td>
+      <td class="${cls(t.pts)}">${fmt(t.pts, 1)}</td><td class="${cls(t.net)}">${rs(t.net)}</td></tr>`).join("") + `</table></div>`;
+  btCurve($("vtEq"), rows);
+  document.querySelectorAll("[data-vt]").forEach(b => b.onclick = () => { vtTgt = b.dataset.vt; vtRender(); });
+}
+$("vtRun").onclick = vtRun;
+vtLoad();
 // ── Today's signals and trade alerts ──────────────────────────────────────────────────────────
 const isStandalone = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
