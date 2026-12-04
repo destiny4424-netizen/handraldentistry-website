@@ -61,7 +61,7 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
     await p.waitForSelector("#drop button[data-sym]");
     assert((await p.textContent("#drop")).includes("KAVERI"), "search finds KAVERI");
     await p.press("#q", "Enter");
-    await p.waitForSelector(".crit tr");
+    await p.waitForSelector("#stockBody .crit tr");
     const title = await p.textContent("#stockBody h2");
     assert(title.includes("Kaveri"), "stock page opens: " + title.trim());
     assert(await p.locator(".crit tbody tr:not(.grp)").count() >= 18, "every check listed");
@@ -72,7 +72,7 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
     // clicking a table row opens a stock
     await p.click('#nav button[data-v="screens"]');
     await p.click("#tbl tbody tr[data-sym] td:nth-child(2)");
-    await p.waitForSelector(".crit tr");
+    await p.waitForSelector("#stockBody .crit tr");
     assert(true, "row opens stock");
     // unknown symbol
     await p.goto(base + "/#NOSUCHCO");
@@ -188,15 +188,68 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
       await p.goto(base + "/");
       await p.waitForSelector("#tbl tbody tr[data-sym]");
     }
+    // ── IPOs ──
+    await p.click('#nav button[data-v="ipo"]');
+    await p.waitForSelector("#ipoBoard .ipo");
+    const heads = await p.$$eval("#ipoBoard h3", t => t.map(x => x.textContent));
+    assert(["Open now", "Closed", "Upcoming", "Recently listed"].every(h => heads.some(x => x.startsWith(h))), "IPOs grouped: " + heads.join(" | "));
+    const verdictOf = sym => p.textContent(`#ipoBoard .ipo[data-ipo="${sym}"] .top .pill:last-child`);
+    assert((await verdictOf("SARAVANA")).includes("long term"), "strong demand + strong business: apply, hold long term");
+    assert((await verdictOf("KOSHIFIN")).includes("Avoid"), "weak demand: avoid");
+    assert((await verdictOf("NIMBUS")).includes("Wait"), "upcoming: wait for the last day");
+    assert((await p.textContent('#ipoBoard .ipo[data-ipo="BRIGHTEN"]')).includes("Exit"), "listed below its listing-day low: exit");
+    await p.click('#ipoBoard .ipo[data-ipo="SARAVANA"]');
+    await p.waitForSelector("#ipoDetail #ipoInputs");
+    assert(/#ipo-SARAVANA/.test(p.url()), "IPO has its own link");
+    assert((await p.textContent("#ipoDetail")).includes("1 in 14"), "allotment chance from retail subscription");
+    // own numbers change the verdict: a weak business turns it into listing gains only
+    const inp = k => p.locator(`#ipoInputs input[data-k="${k}"]`);
+    await inp("roe").fill("6"); await inp("profit_growth").fill("2"); await inp("rev_growth").fill("4"); await inp("pe").fill("90"); await inp("ofs_pct").fill("100"); await inp("de").fill("2");
+    await p.click("#ipoSave");
+    await p.waitForFunction(() => document.querySelector("#ipoDetail .pill")?.parentElement && document.querySelector("#ipoDetail")?.textContent.includes("listing gains only"));
+    assert(true, "saved numbers re-check the IPO (listing gains only)");
+    await p.click("#ipoClear");
+    await p.waitForFunction(() => document.querySelector("#ipoDetail")?.textContent.includes("hold for the long term"));
+    // allotment of a listed IPO
+    await p.goto(base + "/#ipo-ORBITAL");
+    await p.waitForSelector("#ipoDetail .kv");
+    assert((await p.locator("#ipoDetail svg path").count()) >= 1, "price since listing drawn");
+    await p.click("#ipoDetail [data-ipoallot]");
+    await p.locator("#ipoDetail .hold .mini input").nth(1).fill("101");
+    await p.click("#ipoDetail .hold .mini button");
+    await p.waitForSelector("#ipoDetail .hold .mini .pos");
+    await p.click("#ipoDetail [data-ipoback]");
+    await p.waitForSelector("#ipoAllotCard .pick");
+    assert((await p.textContent("#ipoAllotCard")).includes("Orbital"), "allotment tracked with advice");
+    // manual check
+    for (const [k, v] of [["price_hi", "100"], ["qib", "40"], ["total", "30"], ["gmp", "25"]]) await p.fill(`#ipoCheckForm input[data-k="${k}"]`, v);
+    await p.click("#ipoCheckGo");
+    await p.waitForSelector("#ipoCheckOut .pill");
+    assert((await p.textContent("#ipoCheckOut")).includes("listing gains only"), "check any IPO by hand");
+    await p.check("#ipoAlerts");
+    if (shots) {
+      await p.screenshot({ path: `${shots}/ipo-${vp.width}.png`, fullPage: true });
+      await p.goto(base + "/#ipo-SARAVANA");
+      await p.waitForSelector("#ipoDetail #ipoInputs");
+      await p.screenshot({ path: `${shots}/ipo-detail-${vp.width}.png`, fullPage: true });
+    }
+    await p.goto(base + "/#ipo");
+    await p.waitForSelector("#ipoAllotCard [data-ipounallot]");
+    await p.click("#ipoAllotCard [data-ipounallot]");
+    await p.waitForFunction(() => !document.querySelector("#ipoAllotCard [data-ipounallot]"));
+    assert(await p.isChecked("#ipoAlerts"), "IPO alerts choice kept");
+    await p.uncheck("#ipoAlerts");
     for (const v of ["guide", "status"]) {
       await p.click(`#nav button[data-v="${v}"]`);
       assert(await p.locator("#v-" + v).isVisible(), v + " tab");
     }
+    const navOk = await p.evaluate(() => { const n = document.querySelector("#nav"); n.scrollLeft = 9999; const b = [...n.querySelectorAll("button")].pop().getBoundingClientRect(); return b.right <= window.innerWidth + 1 && b.height < 45; });
+    assert(navOk, `${vp.width}px: every tab reachable on one line`);
     const sw = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert(sw <= 0, `${vp.width}px: no sideways page scroll`);
     if (shots) {
       await p.goto(base + "/#AURORA");
-      await p.waitForSelector(".crit tr");
+      await p.waitForSelector("#stockBody .crit tr");
       await p.screenshot({ path: `${shots}/stock-${vp.width}.png`, fullPage: true });
       await p.click('#nav button[data-v="screens"]');
       await p.screenshot({ path: `${shots}/screens-${vp.width}.png` });

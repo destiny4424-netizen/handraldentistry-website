@@ -151,10 +151,22 @@
   .mkt b { font-size: 18px; }
   .alloc { display: flex; height: 12px; border-radius: 9px; overflow: hidden; margin: 8px 0; background: var(--line); }
   .alloc i { display: block; height: 100%; }
+  .ipo { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 10px 0; background: var(--card); cursor: pointer; }
+  .ipo:hover { border-color: var(--line2); }
+  .ipo .top { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+  .ipo .nums { display: flex; gap: 6px 16px; flex-wrap: wrap; margin: 8px 0 4px; font-size: 14px; }
+  .ipo .nums b { display: block; font-size: 15px; }
+  .ipo .nums span { color: var(--muted); font-size: 12px; }
+  .subs { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+  .ipogrid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .ipogrid label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .ipogrid input { background: var(--card); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 9px;
+                   font: inherit; font-size: 15px; width: 100%; }
   @media (max-width: 640px) {
     header { position: static; }
-    nav { gap: 2px; flex-wrap: nowrap; }
-    nav button { padding: 7px 8px; font-size: 13.5px; }
+    nav { gap: 2px; flex-wrap: nowrap; overflow-x: auto; flex-basis: 100%; scrollbar-width: none; }
+    nav::-webkit-scrollbar { display: none; }
+    nav button { padding: 7px 8px; font-size: 13.5px; white-space: nowrap; flex: none; }
     main { padding: 12px; }
     .brand small { display: none; }
     .hero h2 { font-size: 20px; }
@@ -172,7 +184,7 @@
 <body>
 <header>
   <div class="top">
-    <div class="brand">Long Term Picks<small>Indian stocks and mutual funds worth holding for years</small></div>
+    <div class="brand">Long Term Picks<small>Indian stocks, IPOs and mutual funds worth holding for years</small></div>
     <div class="search">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="q" type="search" placeholder="Search a stock or mutual fund" autocomplete="off" spellcheck="false" aria-label="Search a stock or mutual fund">
@@ -182,6 +194,7 @@
       <button data-v="screens" class="on">Screens</button>
       <button data-v="interact">Interact</button>
       <button data-v="funds">Funds</button>
+      <button data-v="ipo">IPO</button>
       <button data-v="stock">Stock</button>
       <button data-v="guide">How we pick</button>
       <button data-v="status">Data</button>
@@ -306,6 +319,47 @@
     <div id="mfReport" hidden></div>
   </section>
 
+  <!-- IPOs -->
+  <section id="v-ipo" hidden>
+    <div id="ipoList">
+      <div class="card">
+        <h2>IPOs: apply or not, and what to do after listing</h2>
+        <p class="small muted" style="margin-top:-4px">Each IPO gets two judgements: <b>listing demand</b> (QIB and total
+          subscription, and the grey-market premium if you enter it) and <b>business quality</b> (growth, ROE, debt, price vs
+          listed peers, how much is promoters selling). Together they say: apply and hold long term, apply and sell half on
+          listing, apply for listing gains only, skip or avoid. Open an IPO to add the numbers from its RHP.</p>
+        <label class="small" style="display:flex;gap:8px;margin-top:6px"><input type="checkbox" id="ipoAlerts"> Alert this phone when an IPO
+          opens and on its last day with the verdict (needs alerts on in <a href="#interact">Interact</a>)</label>
+      </div>
+      <div id="ipoBoard"></div>
+      <div class="card" id="ipoAllotCard"></div>
+      <div class="card">
+        <h3>Check any IPO</h3>
+        <p class="small muted" style="margin-top:-6px">For an IPO not listed here (e.g. BSE-only), or to try other numbers.
+          Fill what you know; subscription figures are "times" (e.g. 25 for 25x).</p>
+        <div class="ipogrid" id="ipoCheckForm">
+          <label>Upper price band (₹)<input data-k="price_hi" inputmode="decimal"></label>
+          <label>QIB subscription (x)<input data-k="qib" inputmode="decimal"></label>
+          <label>NII subscription (x)<input data-k="nii" inputmode="decimal"></label>
+          <label>Retail subscription (x)<input data-k="retail" inputmode="decimal"></label>
+          <label>Total subscription (x)<input data-k="total" inputmode="decimal"></label>
+          <label>GMP (₹)<input data-k="gmp" inputmode="decimal"></label>
+          <label>P/E at upper band<input data-k="pe" inputmode="decimal"></label>
+          <label>Peers' P/E<input data-k="peer_pe" inputmode="decimal"></label>
+          <label>Sales growth 3y (%)<input data-k="rev_growth" inputmode="decimal"></label>
+          <label>Profit growth 3y (%)<input data-k="profit_growth" inputmode="decimal"></label>
+          <label>ROE (%)<input data-k="roe" inputmode="decimal"></label>
+          <label>Debt / equity<input data-k="de" inputmode="decimal"></label>
+          <label>OFS share of issue (%)<input data-k="ofs_pct" inputmode="decimal"></label>
+        </div>
+        <label class="small" style="display:flex;gap:8px;margin:10px 0"><input type="checkbox" id="ipoCheckSme"> SME IPO</label>
+        <button class="btn" id="ipoCheckGo">Check</button>
+        <div id="ipoCheckOut" style="margin-top:12px"></div>
+      </div>
+    </div>
+    <div id="ipoDetail" hidden></div>
+  </section>
+
   <section id="v-stock" hidden>
     <div id="stockBody"><div class="empty">Search a stock above to see its full long-term analysis,<br>or click any row in Screens.</div></div>
   </section>
@@ -406,6 +460,29 @@
       </ul>
     </div>
 
+    <div class="card" id="ipoGuide">
+      <h2>How IPOs are judged</h2>
+      <p><b>Listing demand</b> says most about the first day. Institutions (QIBs) do their own research and bid mostly on the
+        last day, so their number matters most: strong is QIB and total both 20x or more (or a grey-market premium of 25%+),
+        good is both 5x+ (or GMP 10%+), weak is total under 2x or QIB under 1.5x. The grey-market premium is unofficial and
+        can change fast; enter it from any IPO site if you want it counted.</p>
+      <p><b>Business quality</b> says whether it's worth holding: sales growth 15%+ and profit growth 20%+ a year, ROE 15%+,
+        debt under half of equity, a P/E at or below listed peers, and most of the money going to the company rather than to
+        promoters and investors selling (OFS). Take these from the RHP (the IPO document) or the IPO's summary on any IPO site.</p>
+      <ul>
+        <li><span class="pill t-good">Apply — hold for the long term</span> strong or good demand and a strong business.</li>
+        <li><span class="pill t-good">Apply — sell half on listing</span> strong or good demand, a fair business: hold the rest with a stop at the listing-day low.</li>
+        <li><span class="pill t-ok">Apply for listing gains only</span> strong or good demand, weak or unknown business: sell on listing day.</li>
+        <li><span class="pill t-muted">Skip</span> moderate demand and an ordinary business. <span class="pill t-bad">Avoid</span> weak demand.</li>
+        <li><span class="pill t-warn">Wait</span> before the last day: decide after about 3 pm on the closing day, when the QIB numbers are in.</li>
+        <li><b>SME IPOs</b> (big lots, thin trading): listing gains only, and only on strong demand.</li>
+        <li><b>After listing</b>: exit on a close below the listing-day low or 10% under the issue price; book the profit on a
+          50%+ gain in a weak business; hold a strong business with the listing-day low, later the 200-day average, as the stop.</li>
+        <li><b>Allotment</b>: in the retail part each application gets at most one lot by lottery when oversubscribed, so apply
+          for 1 lot at the cut-off price; separate applications from family members' own PANs raise the odds.</li>
+      </ul>
+    </div>
+
     <div class="card" id="mfGuide">
       <h2>How mutual funds are picked</h2>
       <p>Only <b>Direct plans with the Growth option</b> (no distributor commission, nothing paid out, so returns compound).
@@ -486,9 +563,10 @@ function show(v) {
   if (v === "status") loadStatus();
   if (v === "interact" && typeof loadMe === "function" && ME) loadMe();
   if (v === "funds" && typeof loadFunds === "function") loadFunds();
+  if (v === "ipo" && typeof loadIpos === "function") loadIpos();
   window.scrollTo(0, 0);
 }
-$("#nav").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.v === "funds") { history.replaceState(null, "", location.pathname + "#funds"); mfTab(MF.tab === "report" ? "list" : MF.tab); } show(b.dataset.v); if (b.dataset.v === "stock") history.replaceState(null, "", location.pathname + (curSym ? "#" + curSym : "")); };
+$("#nav").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.v === "ipo") { history.replaceState(null, "", location.pathname + "#ipo"); ipoShowList(); } if (b.dataset.v === "funds") { history.replaceState(null, "", location.pathname + "#funds"); mfTab(MF.tab === "report" ? "list" : MF.tab); } show(b.dataset.v); if (b.dataset.v === "stock") history.replaceState(null, "", location.pathname + (curSym ? "#" + curSym : "")); };
 
 // ── Screens ─────────────────────────────────────────────────────────────
 async function loadScreens() {
@@ -787,6 +865,9 @@ async function loadStatus() {
     <p>Direct Growth funds in AMFI's list: <b>${fmt(s.mf.funds, 0)}</b> · NAV histories: <b>${fmt(s.mf.histories, 0)}</b> · scored: <b>${fmt(s.mf.scored, 0)}</b></p>
     <p class="small">NAVs up to ${esc(s.mf.nav_day || "–")}${s.mf.navall_at ? " · AMFI list read " + new Date(s.mf.navall_at * 1000).toLocaleString("en-IN") : ""}
       ${s.mf.hist_current ? ` · <span class="spin"></span>reading histories, ${fmt(s.mf.hist_todo, 0)} to go` : ""}</p>
+    <h3 style="margin-top:16px">IPOs</h3>
+    <p class="small">IPOs known (last year): <b>${fmt(s.ipo.ipos, 0)}</b>${s.ipo.at ? " · NSE read " + new Date(s.ipo.at * 1000).toLocaleString("en-IN") : ""}
+      ${s.ipo.error ? ` · <span class="neg">${esc(s.ipo.error)}</span>` : ""}</p>
     ${s.mf.navall_error ? `<p class="small neg">AMFI: ${esc(s.mf.navall_error)}</p>` : ""}${s.mf.hist_error ? `<p class="small neg">Histories: ${esc(s.mf.hist_error)}</p>` : ""}`;
   $("#keysCard").hidden = s.cloud;
 }
@@ -1193,6 +1274,144 @@ function drawMfAlerts() {
     <small>${esc(x.day)} · ${esc(x.text)}</small></div>`).join("") || `<p class="small muted">None yet for your funds (last 90 days).</p>`;
 }
 
+// ── IPOs ────────────────────────────────────────────────────────────────
+let IPO = {rows: [], sym: null, me: null};
+const IPO_STATUS = {open: "Open now", closed: "Closed — listing soon", upcoming: "Upcoming", listed: "Recently listed"};
+const LEVEL = {strong: ["Strong", "good"], good: ["Good", "ok"], moderate: ["Moderate", "muted"], weak: ["Weak", "bad"], fair: ["Fair", "ok"]};
+const lvl = (name, v) => v ? `<span class="pill t-${LEVEL[v][1]}">${name}: ${LEVEL[v][0]}</span>` : `<span class="pill t-muted">${name}: ?</span>`;
+const dmy = s => s ? new Date(s + "T00:00:00").toLocaleDateString("en-IN", {day: "numeric", month: "short"}) : "–";
+const subsChips = s => ["qib", "nii", "retail", "total"].filter(k => s && s[k] != null).map(k => `<span class="pill t-muted">${k === "qib" ? "QIB" : k === "nii" ? "NII" : k[0].toUpperCase() + k.slice(1)} ${fmt(s[k], 1)}x</span>`).join(" ");
+
+function ipoShowList() { $("#ipoList").hidden = false; $("#ipoDetail").hidden = true; IPO.sym = null; }
+async function loadIpos() {
+  const [j, me] = await Promise.all([api("/api/ipos?device=" + encodeURIComponent(DEVICE)), api("/api/me?device=" + encodeURIComponent(DEVICE))]);
+  IPO.rows = j.rows || []; IPO.me = me.ipo || {alerts: false, allotted: []};
+  $("#demoBadge").hidden = !j.demo;
+  $("#ipoAlerts").checked = !!IPO.me.alerts;
+  let html = "";
+  for (const st of ["open", "closed", "upcoming", "listed"]) {
+    const rows = IPO.rows.filter(r => r.status === st);
+    if (!rows.length) continue;
+    html += `<div class="card"><h3>${IPO_STATUS[st]} <span class="small muted">(${rows.length})</span></h3>${rows.map(ipoCard).join("")}</div>`;
+  }
+  $("#ipoBoard").innerHTML = html || `<div class="card empty">${j.status && j.status.error ? "Couldn't read NSE's IPO list yet: " + esc(j.status.error) + ". Use “Check any IPO” below meanwhile." : "No IPOs right now."}</div>`;
+  drawAllot();
+}
+function ipoCard(r) {
+  const a = r.after;
+  return `<div class="ipo" data-ipo="${esc(r.symbol)}">
+    <div class="top"><div><b style="font-size:16px">${esc(r.name)}</b> ${r.sme ? '<span class="pill t-warn">SME</span>' : ""}</div>
+      <span class="pill t-${r.tone}">${esc(r.verdict)}</span></div>
+    <div class="nums">
+      <div><span>${r.status === "upcoming" ? "Opens" : "Open"}</span><b>${dmy(r.open)} – ${dmy(r.close)}</b></div>
+      <div><span>Price band</span><b>${r.price_lo ? "₹" + fmt(r.price_lo, 0) + "–" + fmt(r.price_hi, 0) : "–"}</b></div>
+      <div><span>Lot / minimum</span><b>${r.lot ? r.lot + " sh · " + inr(r.min_invest) : "–"}</b></div>
+      <div><span>${r.status === "listed" ? "Listed" : "Listing (expected)"}</span><b>${dmy(r.listing)}</b></div>
+      ${a ? `<div><span>Listing gain</span><b>${sign(a.listing_gain)}</b></div><div><span>Now vs issue</span><b>${sign(a.gain)}</b></div>` : ""}
+    </div>
+    <div class="subs">${subsChips(r.subs)}${r.gmp_pct != null ? ` <span class="pill t-muted">GMP ${r.gmp_pct > 0 ? "+" : ""}${fmt(r.gmp_pct, 0)}%</span>` : ""}
+      ${lvl("Demand", r.demand)} ${lvl("Business", r.quality)}${r.own_inputs ? ' <span class="small muted">your numbers</span>' : ""}</div>
+    ${a ? `<div class="small" style="margin-top:4px"><span class="pill t-${a.tone}">${a.tone === "bad" ? "Exit" : a.tone === "good" ? "Hold" : a.tone === "warn" ? "Book / watch" : "Short-term hold"}</span> ${esc(a.advice)}</div>` : ""}
+  </div>`;
+}
+async function openIpo(sym) {
+  IPO.sym = sym; history.replaceState(null, "", "#ipo-" + encodeURIComponent(sym));
+  show("ipo"); $("#ipoList").hidden = true; $("#ipoDetail").hidden = false;
+  $("#ipoDetail").innerHTML = `<div class="empty"><span class="spin"></span>Loading…</div>`;
+  const [j, me] = await Promise.all([api("/api/ipo?symbol=" + encodeURIComponent(sym) + "&device=" + encodeURIComponent(DEVICE)), IPO.me ? null : api("/api/me?device=" + encodeURIComponent(DEVICE))]);
+  if (me) IPO.me = me.ipo;
+  if (IPO.sym !== sym) return;
+  if (j.error) { $("#ipoDetail").innerHTML = `<div class="card"><p class="neg">${esc(j.error)}</p><button class="btn ghost" data-ipoback>← IPOs</button></div>`; return; }
+  renderIpo(j);
+}
+function renderIpo(j) {
+  const g = j.judge, a = j.after;
+  const icon = ok => ok === 1 ? '<span class="pos">✓</span>' : ok === 0.5 ? '<span style="color:var(--warn)">◐</span>' : ok === 0 ? '<span class="neg">✗</span>' : '<span class="muted">–</span>';
+  const mine = (IPO.me?.allotted || []).find(x => x.symbol === j.symbol);
+  const step = Object.entries(j.fields).map(([k, [label, unit]]) => `<label>${esc(label)} (${unit})<input data-k="${k}" inputmode="decimal" value="${j.inputs[k] ?? ""}"></label>`).join("");
+  $("#ipoDetail").innerHTML = `
+    <div class="acts" style="margin:0 0 10px"><button class="btn ghost" data-ipoback>← IPOs</button></div>
+    <div class="card">
+      <h2>${esc(j.name)} ${j.sme ? '<span class="pill t-warn">SME</span>' : ""}</h2>
+      <div class="meta muted small">${esc(j.symbol)} · ${esc(IPO_STATUS[j.status])} · ${dmy(j.open)} – ${dmy(j.close)} · listing ${dmy(j.listing)}
+        · ₹${fmt(j.price_lo, 0)}–${fmt(j.price_hi, 0)}${j.lot ? ` · lot ${j.lot} shares (${inr(j.min_invest)})` : ""}</div>
+      <div style="margin-top:10px"><span class="pill t-${g.tone}" style="font-size:15px">${esc(g.verdict)}</span></div>
+      <div class="subs" style="margin-top:8px">${lvl("Listing demand", g.demand)} ${lvl("Business", g.quality)}${g.quality_pct != null ? ` <span class="small muted">${g.quality_pct}% of business points</span>` : ""}</div>
+      <p class="small">${g.demand_why.length ? "Demand: " + esc(g.demand_why.join(", ")) + "." : "No demand numbers yet."}${j.subs_at ? ` <span class="muted">Subscription read ${new Date(j.subs_at * 1000).toLocaleString("en-IN")}.</span>` : ""}</p>
+      ${g.plan.map(p => `<div class="note" style="margin-top:6px">${esc(p)}</div>`).join("")}
+      ${g.after_listing.length ? `<h3 style="margin-top:14px">If you get shares: what to do after listing</h3><ul class="plain small">${g.after_listing.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+      ${g.allotment ? `<p class="small muted">${esc(g.allotment)}</p>` : ""}
+      ${a ? `<div class="flag ${a.tone === "bad" ? "serious" : a.tone === "good" ? "" : "warn"}" style="${a.tone === "good" ? "background:#16241f;color:#bfe7d5" : ""}"><b>Now:</b> ${esc(a.advice)}</div>
+        <div class="kv" style="margin-top:8px">${[["Issue price", "₹" + fmt(a.issue_price, 2)], ["Listing open", "₹" + fmt(a.listing_open, 2) + " " + sign(a.listing_gain)],
+          ["Listing-day low", "₹" + fmt(a.listing_low, 2)], ["Last close", "₹" + fmt(a.last, 2) + " " + sign(a.gain)], ["High since listing", "₹" + fmt(a.high, 2)],
+          ["Days listed", a.days]].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
+        ${j.chart && j.chart.length > 1 ? multiLine(j.chart.map(p => new Date(p[0] * 1000).toISOString().slice(0, 10)), [{vals: j.chart.map(p => p[1]), color: "var(--gold-hi)", label: "Close since listing", w: 2}], "", {label: "Price since listing", ref: j.price_hi}) : ""}
+        <p class="small">${j.score != null ? `Scorecard as a stock: <b style="color:${scoreColor(j.score)}">${j.score}</b>. ` : ""}<a href="#${esc(j.symbol)}">Full stock report</a> (once its results are on Screener).</p>` : ""}
+      <div class="hold"><div class="acts"><button class="btn ghost" data-ipoallot="${esc(j.symbol)}" data-px="${j.price_hi ?? ""}">${mine ? "I got shares ✓ (edit)" : "I got shares (track it, get listing and exit alerts)"}</button></div><div class="mini" hidden></div></div>
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Business checks</h3><div class="tablewrap"><table class="crit"><tbody>
+        ${g.checks.map(c => `<tr><td class="ic">${icon(c.ok)}</td><td><b>${esc(c.name)}</b><div class="why">${esc(c.rule)}</div></td><td>${esc(c.text)}</td><td class="pt"></td></tr>`).join("")}
+      </tbody></table></div></div>
+      <div class="card"><h3>Your numbers for this IPO</h3>
+        <p class="small muted" style="margin-top:-6px">From the RHP (the IPO document) or the IPO's summary on any IPO site; GMP from any
+          grey-market tracker (unofficial). Saved for this phone and used for its alerts.${!j.own_inputs && Object.keys(j.inputs).length ? " Showing the demo's sample numbers." : ""}</p>
+        <div class="ipogrid" id="ipoInputs">${step}</div>
+        <div class="acts"><button class="btn" id="ipoSave">Save and re-check</button><button class="btn ghost" id="ipoClear">Clear</button><span class="small" id="ipoSaveMsg"></span></div>
+      </div>
+    </div>`;
+  const send = async vals => {
+    const r = await post("/api/ipo/inputs", {symbol: j.symbol, inputs: vals});
+    if (r.error) { $("#ipoSaveMsg").textContent = r.error; $("#ipoSaveMsg").className = "small neg"; return; }
+    openIpo(j.symbol);
+  };
+  $("#ipoSave").onclick = () => { const vals = {}; document.querySelectorAll("#ipoInputs input").forEach(i => { if (i.value.trim()) vals[i.dataset.k] = i.value.trim(); }); send(vals); };
+  $("#ipoClear").onclick = () => send({});
+}
+function drawAllot() {
+  const al = IPO.me?.allotted || [];
+  $("#ipoAllotCard").innerHTML = `<h3>My IPO shares</h3>${al.length ? al.map(x => `<div class="pick hold">
+    <div class="top"><div><b>${esc(x.name || x.symbol)}</b> <span class="small muted">${esc(x.status || "")}</span></div>
+      ${x.after ? `<span class="pill t-${x.after.tone}">${x.after.tone === "bad" ? "Exit" : x.after.tone === "good" ? "Hold" : "Watch"}</span>` : ""}</div>
+    <div class="nums"><div><span>Got at</span><b>₹${fmt(x.price, 2)}${x.qty ? " × " + x.qty : ""}</b></div>
+      ${x.after ? `<div><span>Now</span><b>₹${fmt(x.after.last, 2)}</b></div><div><span>Gain</span><b>${sign(x.after.gain)}</b></div><div><span>Stop (listing-day low)</span><b>₹${fmt(x.after.listing_low, 2)}</b></div>` : `<div><span>Listing</span><b>${dmy(x.listing)}</b></div>`}</div>
+    <div class="small">${x.after ? esc(x.after.advice) : esc((x.plan || []).join(" "))}</div>
+    <div class="acts"><button class="btn ghost" data-ipo="${esc(x.symbol)}">Details</button><button class="btn ghost" data-ipounallot="${esc(x.symbol)}">Sold / remove</button></div></div>`).join("")
+    : `<p class="small muted">Got shares in an IPO? Open it and tap “I got shares”: you'll get the listing-day plan and exit alerts (a close below the listing-day low or 10% under the issue price).</p>`}`;
+}
+$("#ipoAlerts").onchange = () => post("/api/ipo/alerts", {on: $("#ipoAlerts").checked});
+$("#ipoCheckGo").onclick = async () => {
+  const body = {sme: $("#ipoCheckSme").checked};
+  document.querySelectorAll("#ipoCheckForm input").forEach(i => { if (i.value.trim()) body[i.dataset.k] = i.value.trim(); });
+  const g = await post("/api/ipo/check", body);
+  if (g.error) { $("#ipoCheckOut").innerHTML = `<p class="neg small">${esc(g.error)}</p>`; return; }
+  $("#ipoCheckOut").innerHTML = `<span class="pill t-${g.tone}" style="font-size:15px">${esc(g.verdict)}</span>
+    <div class="subs" style="margin-top:8px">${lvl("Listing demand", g.demand)} ${lvl("Business", g.quality)}</div>
+    ${g.plan.map(p => `<div class="note" style="margin-top:6px">${esc(p)}</div>`).join("")}
+    ${g.after_listing.length ? `<ul class="plain small">${g.after_listing.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+    ${g.allotment ? `<p class="small muted">${esc(g.allotment)}</p>` : ""}`;
+};
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-ipoback]")) { ipoShowList(); history.replaceState(null, "", location.pathname + "#ipo"); loadIpos(); window.scrollTo(0, 0); return; }
+  const al = e.target.closest("[data-ipoallot]");
+  if (al) {
+    const box = al.closest(".hold").querySelector(".mini"), sym = al.dataset.ipoallot, x = (IPO.me?.allotted || []).find(y => y.symbol === sym);
+    box.hidden = false;
+    box.innerHTML = `<label>Price (₹)<input inputmode="decimal" value="${x ? x.price : al.dataset.px}"></label><label>Shares<input inputmode="numeric" value="${x ? x.qty : ""}"></label><button class="btn">Save</button><span class="small"></span>`;
+    box.querySelector("button").onclick = async () => {
+      const [price, qty] = [...box.querySelectorAll("input")].map(i => i.value.replace(/,/g, ""));
+      const r = await post("/api/ipo/allot", {symbol: sym, price, qty});
+      if (r.error) { box.querySelector("span").textContent = r.error; box.querySelector("span").className = "small neg"; return; }
+      box.innerHTML = `<span class="small pos">Saved. You'll get the listing-day plan and exit alerts on this phone.</span>`;
+      const me = await api("/api/me?device=" + encodeURIComponent(DEVICE)); IPO.me = me.ipo;
+    };
+    return;
+  }
+  const un = e.target.closest("[data-ipounallot]");
+  if (un) { post("/api/ipo/allot", {symbol: un.dataset.ipounallot, remove: true}).then(loadIpos); return; }
+  const c = e.target.closest("[data-ipo]"); if (c) openIpo(c.dataset.ipo);
+});
+
 swReg();
 
 loadScreens();
@@ -1200,6 +1419,8 @@ loadMe().then(syncStars);
 const onHash = () => {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h === "interact") { show("interact"); loadMe(); }
+  else if (h === "ipo") { ipoShowList(); show("ipo"); }
+  else if (h.startsWith("ipo-")) { if (h.slice(4) !== IPO.sym || $("#v-ipo").hidden) openIpo(h.slice(4)); }
   else if (h === "funds" || h === "funds-plan") { mfTab(h === "funds" ? "list" : "plan"); show("funds"); }
   else if (h.startsWith("mf-")) { if (h.slice(3) !== MF.code || $("#v-funds").hidden) openFund(h.slice(3)); }
   else if (h && (h !== curSym || $("#v-stock").hidden)) openStock(h);
