@@ -93,6 +93,44 @@ A sixth setup, in `btst.py`, shown on Trade plans ("Overnight") and replayed in 
 - **Backtest limit:** the expired-options data holds only the nearest expiry, so nights when it is under 5 days away can't
   be tested. They are counted and shown.
 
+## Intraday stocks (shares and stock options)
+`stocks.py`, on the **Stocks** tab.
+- **Candidates:** Meridian's intraday breakout picks. The Options Lab reads `trades-YYYY-MM-DD.json` in Meridian's data
+  folder (read-only; same system user), so there is one scanner and no extra Dhan load. Meridian already requires:
+  - a key level broken on a 15-minute close;
+  - 1.5× volume and a strong candle;
+  - the level holding, with VWAP and the 15-minute Supertrend agreeing.
+
+  It follows each pick through trigger, T1 (half booked, stop to cost), T2, the stop, momentum exits and 3:15.
+- **Checklist:** a pick is paper-traded only when it triggers and all 12 checks pass:
+  - **Market:** NIFTY's trend agrees (or is sideways with the stock at least 0.5% stronger or weaker than NIFTY), and
+    the stock is stronger than NIFTY for a buy, weaker for a sell.
+  - **Stock:** the right side of VWAP; volume at least 1.5× usual; Meridian score at least 60.
+  - **News and events:** no results within 3 days and no RBI, crude or rupee headwind; no big-event caution; no
+    headline against the trade.
+  - **The stock's option chain** (read once per pick, cached for 10 minutes): the biggest call wall (put wall for a
+    sell) isn't between entry and T1, and today's near-the-money OI change isn't leaning against it.
+  - **Risk:** reward to T1 at least 1.5× risk after costs; at most 3 open trades and 2 in one sector; no new trade after
+    2 losses in a day.
+- **Never chased:** a pick seen more than 15 minutes after its trigger, one already finished, or one already past T1
+  is skipped.
+- **Two paper books, ₹10,00,000 each, so shares and options can be compared:**
+  - **Shares (intraday MIS):**
+    - Entry at the live price when the trigger is seen, never better than Meridian's entry.
+    - Sized so the stop costs the risk % (1%) of equity, up to 5× leverage; shorts for sells.
+    - Exits at Meridian's prices: half at T1, the rest at its exit.
+    - Costs: brokerage, STT, exchange and SEBI charges, GST, stamp duty and 0.02% slippage each side
+      (`stocks.equity_costs`).
+  - **Stock options:** the option Meridian chose from the stock's chain, bought at the live price and sized by its risk
+    per lot. Half is sold at T1 (with 2+ lots), the rest when Meridian exits.
+- **Alerts:** an entry and an exit alert for each trade ("Stocks" in the 🔔 alert settings).
+- **Live prices:** from one market-feed request every 30 seconds in market hours, with security ids from Dhan's
+  instrument list.
+- **Add money:** every paper account can take more pretend money without losing its history. The index account was
+  topped up once by ₹5,00,000 to ₹10,00,000.
+- **No backtest:** these checks depend on news and option-chain history that isn't stored, so they can't be
+  backtested. Meridian's own backtest covers its breakout rules.
+
 ## Scheduled events (RBI, Budget, Fed)
 `events.py` reads the event dates from Meridian's `_scanner/events.py`: one calendar for both apps. It parses the date lists
 as text and falls back to its own copy. A new year's dates added there reach the Options Lab on its next restart.
@@ -126,7 +164,8 @@ Nothing is sent to Dhan.
 - `optionbacktest.py`: fetch, cache and replay of the expired-options candles.
 - `events.py`: RBI / Budget / Fed dates (from Meridian's calendar) and what they pause.
 - `btst.py`: the BTST / STBT overnight setup (checklist, sizing, morning exits, backtest).
-- `paper.py`: the paper trading account.
+- `stocks.py`: intraday stocks (Meridian's picks, the entry checklist, the shares and stock-option books).
+- `paper.py`: the paper trading accounts (index options, shares, stock options).
 - `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).
 - `webpush.py`: phone notifications (a copy of `_trade/webpush.py`; needs python3-cryptography, which the installer adds).
 - `gex.py`: dealer gamma (a copy of `_scanner/gex.py`'s analysis, so this app stands alone).

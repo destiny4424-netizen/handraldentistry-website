@@ -160,6 +160,7 @@
   <button class="tab on" data-p="live">Live map</button>
   <button class="tab" data-p="plans">Trade plans</button>
   <button class="tab" data-p="paper">Paper account</button>
+  <button class="tab" data-p="stocks">Stocks</button>
   <button class="tab" data-p="bt">Backtest</button>
   <button class="tab" data-p="lab">Price lab</button>
   <button class="tab" data-p="build">Strategy builder</button>
@@ -310,9 +311,32 @@
       <div class="row" style="margin-top:14px">
         <label class="field" style="flex:0 1 200px">Starting money (₹)<input type="number" id="ppCap" min="10000" step="10000"></label>
         <button class="ghost sm" id="ppReset">Reset account</button>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <label class="field" style="flex:0 1 200px">Add money (₹)<input type="number" id="ppAdd" min="1000" step="50000" value="500000"></label>
+        <button class="ghost sm" id="ppAddBtn">Add money</button>
         <span class="sub" id="ppMsg" style="margin:0"></span>
       </div>
-      <p class="sub" style="margin-top:10px">Reset clears every paper trade and starts again with the starting money.</p>
+      <p class="sub" style="margin-top:10px">Reset clears every paper trade and starts again with the starting money. Add money keeps every
+        trade and raises the starting money by the same amount, so the return stays honest.</p>
+    </div>
+  </section>
+
+  <!-- STOCKS -->
+  <section class="page" id="p-stocks">
+    <div class="panel">
+      <h2>Intraday stocks <span class="chip" id="skState"></span></h2>
+      <p class="sub">Candidates are Meridian's intraday breakout picks (key level broken on a 15-minute close, 1.5× volume, strong candle,
+        holding, VWAP and trend agreeing). A pick is paper-traded only when it triggers and every check passes: NIFTY agrees and the stock is
+        stronger (weaker) than NIFTY, right side of VWAP, volume, score, no results / event / headline against it, the stock's option chain
+        leaves room to T1 and its sellers aren't leaning against it, reward ≥ 1.5× risk after costs, and room in the book (3 open, 2 a sector,
+        stop after 2 losses). Each trade goes into two accounts, so you can compare: <b>shares</b> (intraday MIS) and the stock's <b>option</b>.
+        Exits follow Meridian: half at T1 with the stop to cost, then T2, the stop, a momentum exit or 3:15.</p>
+      <div id="skCands" class="sub">Loading…</div>
+    </div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="panel" id="skShares"></div>
+      <div class="panel" id="skOptions"></div>
     </div>
   </section>
 
@@ -837,12 +861,59 @@ async function paperPost(path, extra) {
   try {
     PP = await api(path, Object.assign({risk_pct: $("ppRisk").value, max_lots: $("ppMax").value,
       indices: [...document.querySelectorAll("[data-pix]:checked")].map(x => x.dataset.pix)}, extra || {}));
-    $("ppMsg").textContent = path.endsWith("reset") ? "Account reset ✓" : "Saved ✓"; $("ppMsg").className = "sub pos";
+    $("ppMsg").textContent = path.endsWith("reset") ? "Account reset ✓" : path.endsWith("deposit") ? "Added ✓" : "Saved ✓"; $("ppMsg").className = "sub pos";
     renderPaper();
   } catch (e) { $("ppMsg").textContent = e.message; $("ppMsg").className = "sub neg"; }
 }
 $("ppSave").onclick = () => paperPost("/api/paper/settings");
+$("ppAddBtn").onclick = () => { const a = +$("ppAdd").value; if (a && confirm(`Add ₹${fmt(a)} of paper money to the index account?`)) paperPost("/api/paper/deposit", {book: "index", amount: a}); };
 $("ppReset").onclick = () => { if (confirm(`Reset the paper account to ₹${fmt(+$("ppCap").value)}? Every paper trade is cleared.`)) paperPost("/api/paper/reset", {capital: $("ppCap").value}); };
+// ── Stocks tab ────────────────────────────────────────────────────────────────────────────────
+let SK = null;
+async function loadStocks() { try { SK = await api("/api/stocks"); renderStocks(); } catch (e) { $("skCands").textContent = e.message; } }
+function renderStocks() {
+  const d = SK, st = d.state || {};
+  $("skState").textContent = !d.live ? "demo: a made-up morning" : !d.market ? "market closed"
+    : d.meridian ? `following Meridian · last check ${st.last || "–"}` : "waiting for Meridian's first pick today";
+  const E = d.engine, chip = {taken: "bull", skipped: "bear", watching: "gold"};
+  const ck = c => `<div class="ck"><b class="${c.ok ? "y" : "n"}">${c.ok ? "✓" : "✗"}</b> ${esc(c.name)} <span class="mut">· ${esc(c.detail)}</span></div>`;
+  $("skCands").innerHTML = (st.error ? `<p class="neg">Last problem: ${esc(st.error)}</p>` : "") + (E.candidates.length ? E.candidates.map(c => `
+    <details class="plan" style="margin:8px 0" ${c.decision === "taken" ? "open" : ""}><summary style="cursor:pointer;list-style:none">
+      <b style="color:var(--text);font-size:15px">${esc(c.symbol)}</b> <span class="chip ${c.side === "bull" ? "bull" : "bear"}">${c.side === "bull" ? "BUY" : "SELL"}</span>
+      <span class="chip ${chip[c.decision] || ""}">${esc(c.decision)}</span> <span class="mut" style="font-size:12px">picked ${esc(c.picked)}${c.at ? ` · in ${esc(c.at)}` : ""}
+      · entry ${fmt(c.entry, 2)} · stop ${fmt(c.sl, 2)} · T1 ${fmt(c.t1, 2)} · T2 ${fmt(c.t2, 2)}${c.option ? ` · option ${esc(c.option)}` : ""}${c.result != null ? ` · <b class="${cls(c.result)}">${rs(c.result)}</b>` : ""}</span>
+      ${c.why ? `<div class="sub" style="margin:4px 0 0">${esc(c.why)}</div>` : ""}</summary>
+      ${c.checks ? `<div style="margin-top:8px">${c.checks.map(ck).join("")}</div>` : `<p class="sub">Checked when it triggers.</p>`}</details>`).join("")
+    : `<p class="sub" style="margin:0">${d.live ? "No Meridian intraday picks yet today. They come from its 9:30 scan onwards." : ""}</p>`)
+    + `<p class="sub" style="margin:8px 0 0">${E.losses} losing trade${E.losses === 1 ? "" : "s"} today (no new trades after ${E.settings.max_losses}).</p>`;
+  bookPanel("skShares", "Shares (intraday)", d.books.shares, "shares");
+  bookPanel("skOptions", "Stock options", d.books.options, "options");
+}
+function bookPanel(id, title, B, book) {
+  const k = (l, v, sub, c = "") => `<div class="kpi"><div class="l">${l}</div><div class="v ${c}">${v}</div><div class="s">${sub || ""}</div></div>`;
+  const qty = o => book === "shares" ? `${fmt(o.qty)} sh` : `${o.lots} lot${o.lots > 1 ? "s" : ""}`;
+  $(id).innerHTML = `<h2>${title}</h2>
+    <div class="kpis" style="margin:8px 0">${k("Equity", rs(B.equity), `started ${rs(B.capital)}`)}${k("Total P&L", rs(B.pnl), `${B.ret_pct >= 0 ? "+" : ""}${B.ret_pct}%`, cls(B.pnl))}
+      ${k("Today", rs(B.today_pnl), "", cls(B.today_pnl))}${k("Trades", B.trades, B.win_rate == null ? "none yet" : `${B.win_rate}% winners · costs ${rs(B.costs)}`)}</div>
+    ${B.open.length ? `<div class="tbl"><table><tr><th style="text-align:left">Open</th><th>Qty</th><th>In</th><th>Now</th><th>P&L</th></tr>` + B.open.map(o => `<tr>
+      <td style="text-align:left"><b>${esc(o.leg)}</b></td><td>${qty(o)}</td><td>${fmt(o.px_in, 2)}</td><td>${fmt(o.now, 2)}</td><td class="${cls(o.upnl)}">${rs(o.upnl)}</td></tr>`).join("") + `</table></div>` : `<p class="sub">No open positions.</p>`}
+    ${B.closed.length ? `<div class="tbl" style="max-height:300px;margin-top:8px"><table><tr><th style="text-align:left">Closed</th><th>Qty</th><th>In → out</th><th style="text-align:left">Exit</th><th>Costs</th><th>P&L</th></tr>` +
+      B.closed.slice(0, 50).map(c => `<tr><td style="text-align:left">${c.date.slice(5)} <b>${esc(c.leg)}</b></td><td>${qty(c)}</td><td>${fmt(c.px_in, 2)} → ${fmt(c.px_out, 2)}</td>
+      <td style="text-align:left">${esc(c.why)}</td><td>${rs(c.costs)}</td><td class="${cls(c.pnl)}">${rs(c.pnl)}</td></tr>`).join("") + `</table></div>` : ""}
+    ${B.skipped.length ? `<details style="margin-top:6px"><summary class="sub" style="display:list-item">Too big to take (${B.skipped.length})</summary>${B.skipped.map(x => `<div class="sub" style="margin:3px 0">${x.date} ${x.at} · ${esc(x.leg)}: ${esc(x.why)}</div>`).join("")}</details>` : ""}
+    ${SK.live ? `<div class="row" style="margin-top:10px"><label class="field" style="flex:0 1 120px">Risk %<input type="number" min="0.1" max="10" step="0.1" value="${B.risk_pct}" data-bk-risk="${book}"></label>
+      <button class="ghost sm" data-bk-save="${book}">Save</button>
+      <label class="field" style="flex:0 1 150px">Add money (₹)<input type="number" min="1000" step="50000" value="500000" data-bk-add="${book}"></label>
+      <button class="ghost sm" data-bk-addbtn="${book}">Add</button><span class="sub" data-bk-msg="${book}" style="margin:0"></span></div>` : ""}`;
+  const msg = t => { const m = document.querySelector(`[data-bk-msg="${book}"]`); if (m) m.textContent = t; };
+  const save = document.querySelector(`[data-bk-save="${book}"]`);
+  if (save) save.onclick = async () => { try { await api("/api/paper/settings", {book, risk_pct: document.querySelector(`[data-bk-risk="${book}"]`).value}); msg("Saved ✓"); loadStocks(); } catch (e) { msg(e.message); } };
+  const add = document.querySelector(`[data-bk-addbtn="${book}"]`);
+  if (add) add.onclick = async () => { const a = +document.querySelector(`[data-bk-add="${book}"]`).value;
+    if (!a || !confirm(`Add ₹${fmt(a)} of paper money to ${title}?`)) return;
+    try { await api("/api/paper/deposit", {book, amount: a}); msg("Added ✓"); loadStocks(); } catch (e) { msg(e.message); } };
+}
+setInterval(() => { if (!document.hidden && $("p-stocks").classList.contains("on")) loadStocks(); }, 30000);
 function btCurve(box, rows) {
   const cols = ["#2fa37d", "#d9534f", "#6b9bd1", "#a88bd6", "#c9a45c"], day = s => Date.parse(s + "T00:00:00Z") / 864e5;
   const series = rows.filter(r => r.curve.length).map((r, i) => ({name: r.name, color: r.key === "all" ? "#e7e2d6" : cols[i % cols.length],
@@ -1024,7 +1095,7 @@ function renderLearn() {
 }
 
 // ── Wiring ────────────────────────────────────────────────────────────────────────────────────
-function go(p) { if (p === "plans") setTimeout(pollQuotes, 50); document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
+function go(p) { if (p === "plans") setTimeout(pollQuotes, 50); if (p === "stocks") setTimeout(loadStocks, 50); document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
 $("tabs").addEventListener("click", e => { const b = e.target.closest(".tab"); if (b) go(b.dataset.p); });
 $("expiry").onchange = () => { store.set("expiry." + IX, $("expiry").value); seeded = false; legs = []; load(); };
 $("ixSwitch").addEventListener("click", e => {
@@ -1183,7 +1254,7 @@ async function renderAlerts() {
       `<button class="sm" id="pushOn" ${info.available ? "" : "disabled"}>Turn on alerts</button>`}
       ${info.phones.length ? `<button class="ghost sm" id="pushTest">Send a test</button>` : ""}</div>
     <p style="margin:12px 0 4px;color:var(--text)"><b>Alert me for</b></p>
-    ${Object.entries(IXN).map(([k, l]) => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0;color:var(--text)"><input type="checkbox" data-aix="${k}" ${info.indices.includes(k) ? "checked" : ""} style="width:18px;height:18px"> ${l}</label>`).join("")}
+    ${Object.entries(Object.assign({}, IXN, {STOCKS: "Stocks (paper trades)"})).map(([k, l]) => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0;color:var(--text)"><input type="checkbox" data-aix="${k}" ${info.indices.includes(k) ? "checked" : ""} style="width:18px;height:18px"> ${l}</label>`).join("")}
     ${info.log.length ? `<details style="margin-top:8px"><summary>Delivery log</summary>${info.log.map(l => `<div class="${l[1] ? "" : "neg"}" style="font-size:12px">${esc(l[0])} · ${esc(l[2])}</div>`).join("")}</details>` : ""}`;
   if ($("pushOn")) $("pushOn").onclick = () => enablePush().catch(e => { box.insertAdjacentHTML("afterbegin", `<p class="neg">${esc(e.message)}</p>`); });
   if ($("pushOff")) $("pushOff").onclick = async () => { const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription();

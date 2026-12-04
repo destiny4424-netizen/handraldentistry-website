@@ -46,6 +46,7 @@ import livewatch
 import optionbacktest
 import optionlab
 import paper
+import stocks
 import videotest
 import webpush
 
@@ -214,6 +215,8 @@ def expiries(name):
 
 LOTS = {}
 OPT_IDS = {}                                                  # (index, expiry, strike, "CE"/"PE") -> Dhan security id
+STK_IDS = {}                                                  # (stock, expiry, strike, "CE"/"PE") -> Dhan security id
+EQ_IDS = {}                                                   # stock symbol -> Dhan NSE equity security id
 
 
 def lot(name):
@@ -230,11 +233,25 @@ def load_lots():
             tmp = cache.with_suffix(".tmp")
             tmp.write_bytes(r.read())
             os.replace(tmp, cache)
-    today, best, ids = date.today().isoformat(), {}, {}
+    today, best, ids, stk, eq = date.today().isoformat(), {}, {}, {}, {}
     until = (date.today() + timedelta(days=75)).isoformat()
     with open(cache, newline="", encoding="utf-8", errors="replace") as f:
         for row in csv.DictReader(f):
-            if row.get("SEM_INSTRUMENT_NAME") != "OPTIDX" or row.get("SEM_EXM_EXCH_ID") != "NSE":
+            if row.get("SEM_EXM_EXCH_ID") != "NSE":
+                continue
+            inst = row.get("SEM_INSTRUMENT_NAME")
+            if inst == "OPTSTK":                                 # stock options (for the stock setup's option leg)
+                sym, exp, kind = (row.get("SEM_TRADING_SYMBOL") or "").split("-")[0], (row.get("SEM_EXPIRY_DATE") or "")[:10], row.get("SEM_OPTION_TYPE")
+                if today <= exp <= until and kind in ("CE", "PE"):
+                    try:
+                        stk[(sym, exp, float(row.get("SEM_STRIKE_PRICE") or 0), kind)] = str(row["SEM_SMST_SECURITY_ID"])
+                    except (ValueError, KeyError):
+                        pass
+                continue
+            if row.get("SEM_SEGMENT") == "E" and row.get("SEM_SERIES") == "EQ":
+                eq[(row.get("SEM_TRADING_SYMBOL") or "").strip()] = str(row.get("SEM_SMST_SECURITY_ID"))
+                continue
+            if inst != "OPTIDX":
                 continue
             name = (row.get("SEM_TRADING_SYMBOL") or "").split("-")[0]
             exp = (row.get("SEM_EXPIRY_DATE") or "")[:10]
@@ -253,6 +270,8 @@ def load_lots():
                     pass
     LOTS.update({n: l for n, (_, l) in best.items() if l})
     OPT_IDS.update(ids)
+    STK_IDS.update(stk)
+    EQ_IDS.update({k: v for k, v in eq.items() if k and v})
 
 
 def lots_loop():
@@ -514,6 +533,131 @@ def videotest_state():
     return {k: VT[k] for k in ("running", "step", "done", "total", "error", "report")}
 
 
+# ── Intraday stocks (Meridian's picks + the entry checklist) ──────────────────────────────────
+MERIDIAN_DIR = Path(os.environ.get("OPT_MERIDIAN_DIR") or next((str(p.parent) for p in SHARED if p.parent.exists()), str(SHARED[0].parent)))
+STOCK_STATE = {"last": None, "error": None, "rows": 0}
+_stk_chain = {}
+
+
+def stock_quote(items):
+    """Live prices for ("EQ", symbol) and ("OPT", symbol, expiry, strike, kind) items: one market-feed request."""
+    ids = {}
+    for it in items:
+        sid = EQ_IDS.get(it[1]) if it[0] == "EQ" else STK_IDS.get((it[1], it[2], float(it[3]), it[4]))
+        if sid:
+            ids[it] = ("NSE_EQ" if it[0] == "EQ" else "NSE_FNO", sid)
+    if not ids:
+        return {}
+    body = {}
+    for seg, sid in ids.values():
+        body.setdefault(seg, []).append(int(sid))
+    with _feed_lock:
+        wait = 1.05 - (time.time() - _last_feed[0])
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            d = dhan_post("/marketfeed/ltp", body, retries=2)
+        except DhanError as e:
+            print("Stock quotes:", e, flush=True)
+            return {}
+        finally:
+            _last_feed[0] = time.time()
+    data = (d or {}).get("data") or {}
+    out = {}
+    for it, (seg, sid) in ids.items():
+        q = (data.get(seg) or {}).get(str(sid)) or {}
+        if q.get("last_price"):
+            out[it] = float(q["last_price"])
+    return out
+
+
+def stock_chain(row):
+    """chain_view() of the stock's option chain (the expiry of Meridian's option, else the nearest), cached 10 minutes."""
+    sym = row["symbol"]
+    exp = (row.get("option") or {}).get("expiry") or min((k[1] for k in STK_IDS if k[0] == sym), default=None)
+    sid = EQ_IDS.get(sym)
+    if not exp or not sid:
+        return None
+    hit = _stk_chain.get((sym, exp))
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    view = None
+    for seg in ("NSE_EQ", "NSE_FNO"):
+        try:
+            d = chain_call("/optionchain", {"UnderlyingScrip": int(sid), "UnderlyingSeg": seg, "Expiry": exp})
+        except DhanError as e:
+            if e.fatal:
+                raise
+            continue
+        data = (d or {}).get("data") or {}
+        if data.get("oc"):
+            view = stocks.chain_view(data, float(data.get("last_price") or row.get("last") or row["entry"]))
+            break
+    _stk_chain[(sym, exp)] = (time.time(), view)
+    return view
+
+
+def stocks_loop():
+    """Every 30 seconds in market hours: Meridian's picks -> checklist -> both stock paper books -> alerts."""
+    while True:
+        time.sleep(30)
+        if demo() or not market_now():
+            continue
+        now = datetime.now(IST)
+        today = now.date().isoformat()
+        try:
+            rows = stocks.read_meridian(str(MERIDIAN_DIR), today)
+            STOCK_STATE.update(rows=len(rows))
+            for a in STOCK.step(rows, today, time.time(), stock_quote, stock_chain):
+                on = "STOCKS" in alert_indices()
+                if on:
+                    PUSH.send(a["title"], a["body"], tag=f"stock-{a['symbol']}-{a['title'][-20:]}", url="/?tab=stocks")
+                record_alert("STOCKS", {"kind": "stock", "title": a["title"], "body": a["body"]}, on and bool(PUSH.subs))
+                print("Stock alert:", a["title"], flush=True)
+            STOCK_STATE.update(last=now.strftime("%H:%M:%S"), error=None)
+        except Exception as e:                                # noqa: BLE001 - try again in 30 seconds
+            STOCK_STATE["error"] = f"{now:%H:%M} {e}"
+            print("Stocks:", e, flush=True)
+
+
+_DEMO_STOCKS = {}
+
+
+def demo_stocks():
+    """Demo: replay a made-up morning of Meridian picks through the checklist into throwaway books."""
+    if "v" in _DEMO_STOCKS:
+        return _DEMO_STOCKS["v"]
+    import tempfile
+    tmp = tempfile.mkdtemp()
+    today = datetime.now(IST).date().isoformat()
+    t0 = datetime.strptime(today, "%Y-%m-%d").replace(hour=9, tzinfo=IST)
+    eqb = paper.Paper(os.path.join(tmp, "eq.json"), now=lambda: t0, defaults={"capital": 1000000.0, "max_lots": 100000, "indices": []},
+                      fee_fn=stocks.equity_costs, margin=True, leverage=5.0, accept_all=True, unit="share")
+    sob = paper.Paper(os.path.join(tmp, "so.json"), now=lambda: t0, defaults={"capital": 1000000.0, "max_lots": 10, "indices": []},
+                      accept_all=True)
+    eng = stocks.Engine(None, eqb, sob)
+    rows = stocks.demo_rows(today, 0)
+    px = {"TATAMOTORS": 743.0, "HDFCBANK": 1713.0, "INFY": 1840.0}
+    q = lambda items: {it: (px[it[1]] if it[0] == "EQ" else (19.0 if it[1] == "TATAMOTORS" else 23.0)) for it in items}
+    for t in sorted({r["picked_at"] for r in rows} | {r[k] for r in rows for k in ("triggered_at", "t1_at") if r[k]}):
+        eng.step(stocks.as_of(rows, t + 60), today, t + 60, q, stocks.demo_chain)
+    for key, book in (("TATAMOTORS", eqb), ("TATAMOTORS", sob)):
+        for k in book.s["open"]:                               # show a little open profit
+            book.s["marks"][k] = book.s["open"][k]["px_in"] * 1.012
+    _DEMO_STOCKS["v"] = {"engine": eng.view(), "books": {"shares": eqb.report(), "options": sob.report()}}
+    return _DEMO_STOCKS["v"]
+
+
+def stocks_view():
+    if demo():
+        v = demo_stocks()
+        return dict(v, live=False, market=False, meridian=False, state=STOCK_STATE)
+    today = datetime.now(IST).date().isoformat()
+    return {"engine": STOCK.view(), "books": {"shares": PAPER_EQ.report(), "options": PAPER_SO.report()}, "live": True,
+            "market": market_now(), "meridian": os.path.exists(os.path.join(str(MERIDIAN_DIR), f"trades-{today}.json")),
+            "state": STOCK_STATE}
+
+
 # ── BTST view for the page ────────────────────────────────────────────────────────────────────
 _DEMO_BTST = {}
 
@@ -566,15 +710,27 @@ if PUSH.available():
     PUSH.public_key()                                         # make the server's push key now, so no alert waits on it
 WATCH = {n: livewatch.Watcher(n, str(DATA / "live"), s["step"], blocked=events.entry_block) for n, s in INDICES.items()}
 PAPER = paper.Paper(str(DATA / "paper.json"))
+PAPER_EQ = paper.Paper(str(DATA / "paper-shares.json"), defaults={"capital": 1000000.0, "max_lots": 100000, "indices": []},
+                       fee_fn=stocks.equity_costs, margin=True, leverage=5.0, accept_all=True, unit="share")
+PAPER_SO = paper.Paper(str(DATA / "paper-stock-options.json"), defaults={"capital": 1000000.0, "max_lots": 10, "indices": []},
+                       accept_all=True)
+BOOKS = {"index": PAPER, "shares": PAPER_EQ, "options": PAPER_SO}
+if not load_settings().get("index_topup_2026_12"):          # the owner asked for more paper money: +₹5,00,000 once
+    PAPER.deposit(500000, "Added ₹5,00,000 (more paper money)")
+    save_settings(index_topup_2026_12=True)
+STOCK = stocks.Engine(str(DATA / "stocks.json"), PAPER_EQ, PAPER_SO)
 ALERT_FILE = DATA / "alerts.json"
 ALERT_LOCK = threading.Lock()
 WATCH_STATE = {"last": None, "error": None}
 FIRST_CANDLE, LAST_CANDLE = 9 * 60 + 15, 15 * 60 + 25
 
 
+ALERT_KINDS = list(INDICES) + ["STOCKS"]
+
+
 def alert_indices():
     got = load_settings().get("alert_indices")
-    return [n for n in (got if isinstance(got, list) else list(INDICES)) if n in INDICES]
+    return [n for n in (got if isinstance(got, list) else ALERT_KINDS) if n in ALERT_KINDS]
 
 
 def alert_history():
@@ -885,6 +1041,8 @@ class Handler(BaseHTTPRequestHandler):
                             "at": datetime.now(IST).strftime("%H:%M:%S")})
         elif url.path == "/api/paper":
             self.send(200, dict(PAPER.report(), live=not demo(), market=market_now(), watch=watch_summary()))
+        elif url.path == "/api/stocks":
+            self.send(200, stocks_view())
         elif url.path == "/api/status":
             cid, _, src = keys()
             self.send(200, {"demo": demo(), "keys_from": src, "client_id": (cid[:2] + "…" + cid[-2:]) if cid else None,
@@ -936,9 +1094,19 @@ class Handler(BaseHTTPRequestHandler):
             PUSH.send("BANK NIFTY · test alert", "This is how a trade alert looks. Real ones come in market hours.", tag="test")
             return self.send(200, {"ok": True})
         if path == "/api/push/indices":
-            got = [n for n in (body.get("indices") or []) if n in INDICES]
+            got = [n for n in (body.get("indices") or []) if n in ALERT_KINDS]
             save_settings(alert_indices=got)
             return self.send(200, {"ok": True, "indices": got})
+        if path == "/api/paper/deposit":
+            book = BOOKS.get(str(body.get("book") or "index"))
+            try:
+                amt = float(body.get("amount"))
+            except (TypeError, ValueError):
+                return self.send(400, {"error": "Enter an amount in rupees."})
+            if not book or not 1000 <= amt <= 1e9:
+                return self.send(400, {"error": "Add between ₹1,000 and ₹100 crore."})
+            book.deposit(amt, f"Added ₹{amt:,.0f}")
+            return self.send(200, dict(book.report(), live=not demo(), market=market_now()))
         if path in ("/api/paper/reset", "/api/paper/settings"):
             try:
                 risk = float(body["risk_pct"]) if body.get("risk_pct") not in (None, "") else None
@@ -951,14 +1119,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "Risk per trade must be between 0.1% and 10%."})
             if mx is not None and not 1 <= mx <= 200:
                 return self.send(400, {"error": "Max lots must be between 1 and 200."})
+            book = BOOKS.get(str(body.get("book") or "index"))
+            if not book:
+                return self.send(400, {"error": "Unknown account."})
+            if book is not PAPER:
+                ixs = None                                        # the stock books take any symbol
+                if mx is not None and book is PAPER_EQ:
+                    mx = None                                     # shares are sized by risk and margin
             if path.endswith("reset"):
                 if cap is None or not 10000 <= cap <= 1e9:
                     return self.send(400, {"error": "Starting money must be between ₹10,000 and ₹100 crore."})
-                with PAPER.lock:
-                    PAPER.reset(cap, risk, mx, ixs)
+                with book.lock:
+                    book.reset(cap, risk, mx, ixs)
             else:
-                PAPER.settings(risk, mx, ixs)
-            return self.send(200, dict(PAPER.report(), live=not demo(), market=market_now()))
+                book.settings(risk, mx, ixs)
+            return self.send(200, dict(book.report(), live=not demo(), market=market_now()))
         if path == "/api/keys":
             if CLOUD:                                         # open to the web: nobody may swap the Dhan keys from it
                 return self.send(403, {"error": "On the server the Options Lab uses Meridian's Dhan keys. "
@@ -980,6 +1155,7 @@ def main():
     if not FORCE_DEMO:
         threading.Thread(target=lots_loop, daemon=True).start()
     threading.Thread(target=watch_loop, daemon=True).start()
+    threading.Thread(target=stocks_loop, daemon=True).start()
     try:
         srv = ThreadingHTTPServer((HOST, PORT), Handler)
     except OSError as e:
