@@ -34,6 +34,21 @@ Switch between them at the top of the page. It never places orders.
 
 Probabilities are model probabilities (lognormal), not predictions.
 
+## YouTube strategy test (`videotest.py`)
+At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' video "My High Accuracy Gold Trading Strategy"
+(the part from 33:30) on NIFTY's 5-minute index candles from Dhan (`/charts/intraday`, 85 days a request, kept in
+`history/NIFTY-index`). The video gives the rules only by example; these are the exact numbers used:
+- **Levels:** yesterday's high (PDH) and low (PDL). Buy above PDH, sell below PDL ("buy higher, sell lower").
+- **Opening drive:** the day opens past the level and one of the first three candles is strong (body ≥ 60% of the range,
+  range ≥ yesterday's average candle, a new high of the day). Enter on its close.
+- **Touch, pull back, break:** the day opens on the near side; a candle comes within 10 points of the level, price pulls
+  back 15 points from the high since then, and a candle closes past both the level and that high.
+- **Retest:** after a close past the level, a candle comes back to within 10 points of it and closes past it again.
+- **Exits:** stop 30 points, target 60 (1:2), also tested at 45 (1:1.5); a candle that reaches both counts as the stop.
+  At most two trades a day, one at a time, entries until 14:30, out by 15:15.
+- **Results** per NIFTY futures lot after costs (₹20 an order, 0.02% STT on the sell, exchange, SEBI, GST, stamp, and
+  1 point of slippage each way), by entry, by year, with the longest losing run. Option buying isn't modelled.
+
 ## Phone app and trade alerts
 - **Install it like the Trading Desk:** on iPhone, open the app's address in Safari, tap Share → **Add to Home Screen**.
   The gold bell-curve icon then sits beside the Handral Desk icon. The app opens full-screen from it.

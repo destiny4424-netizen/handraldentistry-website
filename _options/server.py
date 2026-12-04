@@ -46,6 +46,7 @@ import livewatch
 import optionbacktest
 import optionlab
 import paper
+import videotest
 import webpush
 
 HERE = Path(__file__).resolve().parent
@@ -471,6 +472,48 @@ def backtest_state(name):
     return {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
 
 
+# ── YouTube strategy test (videotest.py): NIFTY previous-day high/low breakouts on index candles ──────────
+VT = {"running": False, "step": "", "done": 0, "total": 0, "error": None, "report": None}
+VT_FILE = DATA / "videotest-NIFTY.json"
+
+
+def videotest_job(sessions):
+    def prog(i, n, step):
+        VT.update(done=i, total=n, step=step)
+    try:
+        if demo():
+            VT.update(step="Making demo candles")
+            days = videotest.demo_days(sessions + 1)
+        else:
+            def post(body):
+                time.sleep(0.3)
+                return dhan_post("/charts/intraday", body)
+            days = videotest.fetch(post, INDICES["NIFTY"]["sid"], sessions + 1, datetime.now(IST).date(),
+                                   DATA / "history" / "NIFTY-index", prog)
+            if len(days) < 30:
+                raise ValueError(f"Dhan returned only {len(days)} days of NIFTY candles.")
+        rep = videotest.run(days, lot("NIFTY"), sessions, prog)
+        rep.update(demo=demo(), at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
+        VT["report"] = rep
+        try:
+            VT_FILE.write_text(json.dumps(rep))
+        except OSError as e:
+            print("Video test save:", e, flush=True)
+    except Exception as e:                                    # noqa: BLE001
+        VT["error"] = f"Test stopped: {e}"
+    finally:
+        VT.update(running=False, step="")
+
+
+def videotest_state():
+    if VT["report"] is None and VT_FILE.exists():
+        try:
+            VT["report"] = json.loads(VT_FILE.read_text())
+        except (OSError, ValueError):
+            pass
+    return {k: VT[k] for k in ("running", "step", "done", "total", "error", "report")}
+
+
 # ── BTST view for the page ────────────────────────────────────────────────────────────────────
 _DEMO_BTST = {}
 
@@ -821,6 +864,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, lab(name, (q.get("expiry") or [None])[0]))
         elif url.path == "/api/backtest":
             self.send(200, backtest_state(name))
+        elif url.path == "/api/videotest":
+            self.send(200, videotest_state())
         elif url.path == "/api/signals":
             st = WATCH[name].state()
             st.update(live=not demo(), market=market_now(), alerts_on=name in alert_indices(),
@@ -861,11 +906,19 @@ class Handler(BaseHTTPRequestHandler):
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if any(s["running"] for s in BT.values()):
+                if VT["running"] or any(s["running"] for s in BT.values()):
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(20, min(int(body.get("sessions") or 200), 400))
                 BT[name].update(running=True, error=None, done=0, total=0, step="Starting")
             threading.Thread(target=backtest_job, args=(name, sessions), daemon=True).start()
+            return self.send(200, {"ok": True})
+        if path == "/api/videotest":
+            with _bt_lock:
+                if VT["running"] or any(s["running"] for s in BT.values()):
+                    return self.send(409, {"error": "A backtest is already running."})
+                sessions = max(60, min(int(body.get("sessions") or 500), 1200))
+                VT.update(running=True, error=None, done=0, total=0, step="Starting")
+            threading.Thread(target=videotest_job, args=(sessions,), daemon=True).start()
             return self.send(200, {"ok": True})
         if path == "/api/push/subscribe":
             err = PUSH.subscribe(body.get("subscription"), body.get("device") or "")

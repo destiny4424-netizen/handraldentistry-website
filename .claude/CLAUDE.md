@@ -23,7 +23,7 @@ The Clinic Photos app (`photos/`) keeps photos only on the phone; Ortho Assess (
   as `index-options` (port 3070, not published; see its README). Test with `python3 -m unittest discover tests` and,
   with `python3 server.py --demo` running, load it in headless Chromium.
 - `_longterm/` — Long Term Picks, long-term stock and mutual-fund picker (fundamentals from Screener.in, prices from Dhan,
-  fund NAVs from AMFI/mfapi.in; scorecard, red flags, screens, stock and fund search, plans and alerts); runs on the droplet as `long-term-picks` (port 3080, not published; see its README).
+  fund NAVs from AMFI/mfapi.in; scorecard, red flags, screens, stock and fund search, IPO apply/hold/exit advice from NSE data, plans and alerts); runs on the droplet as `long-term-picks` (port 3080, not published; see its README).
   Test with `python3 -m unittest discover tests` and, with `python3 server.py --demo` running, `node tests/e2e.js`
   (headless Chromium).
 - `_nemotron/` — Nemotron Scanner, F&O intraday and swing scans on Dhan data, with the top picks reviewed by NVIDIA Nemotron

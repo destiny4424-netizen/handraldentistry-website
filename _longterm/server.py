@@ -14,6 +14,9 @@ Where the data comes from:
     relative strength.
 Analysis: fundamentals.py (page reader and ratios), technicals.py (trend), scoring.py (scorecard, red flags,
 screens). Page: static/index.html.
+IPOs (the IPO tab): NSE's current and upcoming issues and their subscription (read from NSE, or pasted from NSE's
+website where NSE blocks the server), apply / hold / exit rules (ipoadvice.py),
+kept and served by ipo.py.
 Mutual funds (the Funds tab): every Direct plan, Growth option fund from AMFI's daily NAV file, with each fund's
 history from mfapi.in; scored within its category (funds.py), plans (fundplan.py), kept and served by mf.py.
 
@@ -47,6 +50,7 @@ from urllib.parse import parse_qs, urlparse
 
 import demo
 import fundamentals
+import ipo
 import mf
 import planner
 import scoring
@@ -370,7 +374,7 @@ def get_px(sym, fetch=True):
     if not sid:
         return hit
     rows = dhan_daily(sid)
-    rec = {"day": today_key(), "at": time.time(), "candles": [{"t": c["t"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c["v"]}
+    rec = {"day": today_key(), "at": time.time(), "candles": [{"t": c["t"], "o": c.get("o"), "h": c["h"], "l": c["l"], "c": c["c"], "v": c["v"]}
                                                               for c in rows]}
     write("px", sym, rec)
     ROWS.pop(sym, None)
@@ -673,7 +677,7 @@ def status():
             "px_running": STATE["px_running"], "px_progress": STATE.get("px_progress"), "px_error": STATE["px_error"],
             "px_day": STATE["px_day"], "universe_error": STATE["universe_error"],
             "fund_gap": round(SCR["gap"], 1), "screener_resume": round(max(0, SCR["crawl_until"] - time.time()) / 60),
-            "mf": mf.status()}
+            "mf": mf.status(), "ipo": ipo.status()}
 
 
 # ── Plans, holdings, signals and phone alerts ─────────────────────────────────────────────────
@@ -702,6 +706,7 @@ def _save_json(path, obj):
 
 DEVICES = _load_json(DEV_FILE, {})
 mf.init(DATA, DEMO)
+ipo.init(DATA, DEMO)
 SIGS = _load_json(SIG_FILE, {"day": None, "history": []})
 
 
@@ -778,7 +783,7 @@ def me(did):
                      "on": bool(dev.get("endpoint") and any(x["endpoint"] == dev["endpoint"] for x in PUSH.subs))},
             "horizons": {k: v["label"] for k, v in planner.HORIZONS.items()},
             "risks": {k: v["label"] for k, v in planner.RISKS.items()}, "sectors": sectors.SECTORS, "demo": DEMO,
-            "funds": mf.me(dev.get("mf") or {})}
+            "funds": mf.me(dev.get("mf") or {}), "ipo": ipo.me(dev.get("ipo") or {})}
 
 
 def my_syms(dev):
@@ -887,6 +892,38 @@ def notify_funds(new):
 mf.on_events = notify_funds
 
 
+def notify_ipos():
+    """IPO alerts: new IPOs opening and last-day verdicts (phones that asked), and each phone's allotments."""
+    for did, dev in list(DEVICES.items()):
+        ep, d = dev.get("endpoint"), dev.get("ipo") or {}
+        if not ep or not (d.get("alerts") or d.get("allotted")):
+            continue
+        sent = set(dev.get("sent") or [])
+        lines = [x for x in ipo.alert_lines(d) if x[0] not in sent]
+        if not lines:
+            continue
+        if len(lines) == 1:
+            PUSH.send(lines[0][1], lines[0][2], tag=lines[0][0], url="/#ipo", only=[ep])
+        else:
+            PUSH.send(f"{len(lines)} IPO alerts", "\n".join(t for _, t, _ in lines[:5]), tag="ipo-daily", url="/#ipo", only=[ep])
+        dev["sent"] = (list(sent) + [k for k, _, _ in lines])[-300:]
+    save_devices()
+
+
+ipo.on_check = notify_ipos
+ipo.px_fn = lambda sym, fetch=False: (get_px(sym, fetch=fetch) or {}).get("candles")
+ipo.score_fn = lambda sym: row(sym)
+
+
+def ticker_for(name):
+    """The NSE symbol of a company, by its name in Dhan's list (for IPOs pasted without their symbol)."""
+    key = ipo.norm_name(name)
+    return next((s for s, u in UNIVERSE.items() if ipo.norm_name(u["name"]) == key), None) if key else None
+
+
+ipo.ticker_fn = ticker_for
+
+
 def signals_loop():
     """Runs the day's signal check once the day's prices are in (live), or at once on the stored prices."""
     while True:
@@ -913,6 +950,52 @@ def post_me(path, body):
         dev["seen"] = time.time()
         save_devices()
         return 200, p
+    if path.startswith("/api/ipo/"):
+        d = dev.setdefault("ipo", {})
+        sym = str(body.get("symbol") or "").upper()
+        if path == "/api/ipo/check":
+            return 200, ipo.check(body)
+        if path == "/api/ipo/paste":
+            text = str(body.get("text") or "")[:300000]
+            if sym:
+                r = ipo.paste_into(sym, text)
+                return (400 if r.get("error") else 200), r
+            rows = ipo.parse_paste(text)
+            if not rows:
+                return 400, {"error": "Couldn't find any IPOs in that. Copy NSE's Current Issues or Upcoming Issues table: "
+                                      "each row needs the company name and the issue start and end dates."}
+            return 200, ipo.merge_pasted(rows)
+        if path == "/api/ipo/alerts":
+            d["alerts"] = bool(body.get("on"))
+        elif path == "/api/ipo/inputs":
+            if sym not in ipo.KNOWN:
+                return 400, {"error": "Unknown IPO."}
+            ins = d.setdefault("inputs", {})
+            vals = ipo.clean_inputs(body.get("inputs") or {})
+            if vals:
+                ins[sym] = vals
+            else:
+                ins.pop(sym, None)
+            if len(ins) > 100:
+                for k in list(ins)[:len(ins) - 100]:
+                    ins.pop(k)
+        elif path == "/api/ipo/allot":
+            al = [a for a in d.get("allotted") or [] if a["symbol"] != sym]
+            if not body.get("remove"):
+                if sym not in ipo.KNOWN:
+                    return 400, {"error": "Unknown IPO."}
+                try:
+                    price, qty = float(body.get("price") or ipo.KNOWN[sym]["price_hi"]), int(float(body.get("qty") or 0))
+                    assert 0 < price < 1e7 and 0 <= qty < 1e8
+                except (TypeError, ValueError, AssertionError):
+                    return 400, {"error": "Enter the price you got the shares at."}
+                al.append({"symbol": sym, "price": round(price, 2), "qty": qty})
+            d["allotted"] = al[-40:]
+        else:
+            return 404, {"error": "not found"}
+        dev["seen"] = time.time()
+        save_devices()
+        return 200, {"ok": True}
     if path == "/api/me/fund":
         mfd = dev.setdefault("mf", {})
         code = str(body.get("code") or "")
@@ -1029,6 +1112,13 @@ class Handler(BaseHTTPRequestHandler):
                 sid = (q.get("id") or ["best"])[0]
                 self.send(200, {"rows": mf.screen(sid), "screens": mf.funds.SCREENS, "groups": mf.groups(),
                                 "market": mf.market(), "status": mf.status(), "demo": DEMO})
+            elif url.path in ("/api/ipos", "/api/ipo"):
+                did = (q.get("device") or [""])[0]
+                ins = ((DEVICES.get(did) or {}).get("ipo") or {}).get("inputs") if DEVICE_RE.match(did) else None
+                if url.path == "/api/ipos":
+                    self.send(200, {"rows": ipo.board(ins), "status": ipo.status(), "demo": DEMO})
+                else:
+                    self.send(200, ipo.detail((q.get("symbol") or [""])[0], ins))
             elif url.path == "/api/fund":
                 self.send(200, mf.fund((q.get("code") or [""])[0]))
             elif url.path == "/api/stock":
@@ -1057,7 +1147,7 @@ class Handler(BaseHTTPRequestHandler):
             assert isinstance(body, dict)
         except (ValueError, AssertionError):
             return self.send(400, {"error": "Bad request"})
-        if path.startswith(("/api/plan", "/api/mfplan", "/api/me/", "/api/push/")):
+        if path.startswith(("/api/plan", "/api/mfplan", "/api/me/", "/api/push/", "/api/ipo/")):
             code, ans = post_me(path, body)
             return self.send(code, ans)
         if path == "/api/settings":
@@ -1078,7 +1168,7 @@ def main():
         STATE["universe_error"] = str(e)
         print("Stock list:", e, flush=True)
     if not DEMO:
-        for fn in (fund_loop, px_loop, universe_loop, mf.loop):
+        for fn in (fund_loop, px_loop, universe_loop, mf.loop, ipo.loop):
             threading.Thread(target=fn, daemon=True).start()
     if not DEMO and mf.INFO:
         threading.Thread(target=mf.rescore, daemon=True).start()   # score stored fund data at once
