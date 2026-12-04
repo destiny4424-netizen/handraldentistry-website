@@ -23,7 +23,8 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import dhan as dhanlib                                  # noqa: E402
+import dhan as dhanlib
+import dhanpace                                  # noqa: E402
 import kite as kitelib                                  # noqa: E402
 import kitestream                                       # noqa: E402
 import insights                                         # noqa: E402
@@ -42,7 +43,7 @@ import odds                                             # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "3 Dec 2026 · Odds check: 10,000 replays of the rest of the session, target or stop first"
+VERSION = "4 Dec 2026 · Dhan requests paced together with the scanner (no more rate limits)"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -69,6 +70,8 @@ PUBLIC_URL = os.environ.get("MT_PUBLIC_URL", "").rstrip("/")
 SCANNER_ON = not KITE or bool(os.environ.get("MT_SCANNER_URL"))
 
 DATA.mkdir(parents=True, exist_ok=True)
+if DEMO:                                               # the pretend Dhan mustn't slow the real apps down
+    dhanpace.DIR = str(DATA)
 SETTINGS_FILE = DATA / "settings.json"
 AUDIT = DATA / "orders-log.jsonl"
 LOCK = threading.RLock()
