@@ -597,8 +597,28 @@ def stock_chain(row):
     return view
 
 
+BOOK_LABEL = {"index": "Index options", "shares": "Shares", "options": "Stock options"}
+
+
+def risk_check():
+    """The daily loss rule in every book, on live prices: refresh the marks, close a book that is down 2% today."""
+    try:
+        positions_view()                                       # live prices -> the books' marks
+    except Exception as e:                                    # noqa: BLE001 - still check on the last marks
+        print("Risk check prices:", e, flush=True)
+    for key, book in BOOKS.items():
+        line = book.enforce_day_limit()
+        if line:
+            title = f"{BOOK_LABEL[key]} paper account: daily loss limit hit"
+            if "STOCKS" in alert_indices() or key == "index":
+                PUSH.send(title, line, tag=f"daylimit-{key}", url="/?tab=paper" if key == "index" else "/?tab=stocks")
+            record_alert("STOCKS" if key != "index" else "NIFTY", {"kind": "limit", "title": title, "body": line}, bool(PUSH.subs))
+            print(title, line, flush=True)
+
+
 def stocks_loop():
-    """Every 30 seconds in market hours: Meridian's picks -> checklist -> both stock paper books -> alerts."""
+    """Every 30 seconds in market hours: Meridian's picks -> checklist -> both stock paper books -> alerts;
+    then the daily loss rule in every book."""
     while True:
         time.sleep(30)
         if demo() or not market_now():
@@ -618,6 +638,7 @@ def stocks_loop():
         except Exception as e:                                # noqa: BLE001 - try again in 30 seconds
             STOCK_STATE["error"] = f"{now:%H:%M} {e}"
             print("Stocks:", e, flush=True)
+        risk_check()
 
 
 # ── Every open position, all books, live (the bar at the top of every tab) ───────────────────
@@ -850,6 +871,11 @@ def snapshot(name, day, minute):
     for a in alerts:
         emit(name, a)
     PAPER.mark(name, WATCH[name].trades)
+    line = PAPER.enforce_day_limit()                          # the 2% daily loss rule, on the fresh marks
+    if line:
+        PUSH.send("Index options paper account: daily loss limit hit", line, tag="daylimit-index", url="/?tab=paper")
+        record_alert(name, {"kind": "limit", "title": "Index options paper account: daily loss limit hit", "body": line},
+                     bool(PUSH.subs))
     try:
         btst_step(name, day, minute)                          # the overnight setup: checklist, entry at 15:20, exit next morning
     except Exception as e:                                    # noqa: BLE001 - never stop the intraday alerts
@@ -858,7 +884,12 @@ def snapshot(name, day, minute):
 
 
 def emit(name, a):
-    """One alert: the paper account takes it, the phones get it, the history keeps it."""
+    """One alert: the paper account takes it, the phones get it, the history keeps it.
+    Index trades carry their planned reward:risk in index points (target vs stop), for the paper account's 1:3 rule."""
+    t = a["trade"]
+    if a["kind"] == "entry" and "rr" not in t and t.get("target") is not None and t.get("nifty_in") is not None:
+        risk = abs(t["nifty_in"] - t["sl"])
+        t["rr"] = round(abs(t["target"] - t["nifty_in"]) / risk, 2) if risk else None
     line = PAPER.on_alert(name, a, lot(name))                # the pretend account takes the same trade
     if line:
         a = dict(a, body=f"{a['body']} {line}")
@@ -1196,13 +1227,21 @@ class Handler(BaseHTTPRequestHandler):
             book.deposit(amt, f"Added ₹{amt:,.0f}")
             return self.send(200, dict(book.report(), live=not demo(), market=market_now()))
         if path in ("/api/paper/reset", "/api/paper/settings"):
+            num = lambda k: float(body[k]) if body.get(k) not in (None, "") else None
             try:
-                risk = float(body["risk_pct"]) if body.get("risk_pct") not in (None, "") else None
+                risk = num("risk_pct")
                 mx = int(body["max_lots"]) if body.get("max_lots") not in (None, "") else None
-                cap = float(body["capital"]) if body.get("capital") not in (None, "") else None
+                cap = num("capital")
+                dep, dl, rr = num("deploy_pct"), num("day_loss_pct"), num("min_rr")
                 ixs = [n for n in body["indices"] if n in INDICES] if isinstance(body.get("indices"), list) else None
             except (TypeError, ValueError):
                 return self.send(400, {"error": "Numbers only, please."})
+            if dep is not None and not 10 <= dep <= 100:
+                return self.send(400, {"error": "Capital to use must be between 10% and 100%."})
+            if dl is not None and not 0.25 <= dl <= 10:
+                return self.send(400, {"error": "Max loss a day must be between 0.25% and 10%."})
+            if rr is not None and not 1 <= rr <= 10:
+                return self.send(400, {"error": "Reward:risk must be between 1 and 10."})
             if risk is not None and not 0.1 <= risk <= 10:
                 return self.send(400, {"error": "Risk per trade must be between 0.1% and 10%."})
             if mx is not None and not 1 <= mx <= 200:
@@ -1220,7 +1259,7 @@ class Handler(BaseHTTPRequestHandler):
                 with book.lock:
                     book.reset(cap, risk, mx, ixs)
             else:
-                book.settings(risk, mx, ixs)
+                book.settings(risk, mx, ixs, dep, dl, rr)
             return self.send(200, dict(book.report(), live=not demo(), market=market_now()))
         if path == "/api/keys":
             if CLOUD:                                         # open to the web: nobody may swap the Dhan keys from it

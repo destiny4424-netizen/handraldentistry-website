@@ -31,7 +31,7 @@ class Positions(unittest.TestCase):
         s.demo = lambda: False
         s.WATCH["NIFTY"].expiry = "2026-12-08"
         entry = {"date": "2026-12-07", "setup": "bounce", "in": "10:00", "m_in": 600, "leg": "BUY 26200 CE", "px_in": 120.0,
-                 "sl": 26150, "target": 26300, "risk_lot": 2000}
+                 "sl": 26150, "target": 26300, "risk_lot": 2000, "rr": 3.0}
         s.PAPER.on_alert("NIFTY", {"kind": "entry", "trade": entry}, 75)
         calls = []
 
@@ -41,7 +41,7 @@ class Positions(unittest.TestCase):
         s.quotes = quotes
         # a stock short in the shares book, taken by the engine
         t = {"date": "2026-12-07", "setup": "eq_short", "in": "11:20", "m_in": 675, "leg": "SELL INFY", "px_in": 1837.0,
-             "sl": 1849.0, "target": 1808.0, "risk_lot": 12.0, "side": -1}
+             "sl": 1849.0, "target": 1800.0, "risk_lot": 12.0, "side": -1, "rr": 3.08}
         s.PAPER_EQ.on_alert("INFY", {"kind": "entry", "trade": t}, 1)
         s.STOCK.s["seen"]["INFY|bear|1"] = {"symbol": "INFY", "decision": "taken", "eq": {"key": s.PAPER_EQ.key("INFY", t)}}
         s.stock_quote = lambda items: {("EQ", "INFY"): 1830.0}

@@ -1,8 +1,17 @@
 """Paper trading: a pretend account that takes every live trade alert with fake money.
 
 Entry alert -> buy that option at the alert's price; exit alert -> sell it at the exit price. Nothing goes to Dhan.
-    size     lots = (equity × risk %) ÷ (planned risk per lot), at most what the cash pays for and `max_lots`;
-             a trade whose one lot risks more than the budget is skipped (and listed as skipped)
+Risk rules (the owner's, the same in every book):
+    capital  at most `deploy_pct` (50%) of equity is ever tied up in open positions (premium paid, or the full value
+             of the shares: no leverage)
+    day loss the day's loss limit is `day_loss_pct` (2%) of the equity at the start of the day. When the day's P&L
+             (booked + open) reaches it, every open position is closed and nothing new is taken until tomorrow
+    size     lots = the daily loss still available ÷ the trade's loss per lot at its stop (the available loss is the
+             limit, less today's booked losses, less the stop-loss risk of trades already open), then capped by the
+             capital rule and `max_lots`
+    R:R      a trade is taken only if its target is at least `min_rr` (3) × its stop distance; a trade with no fixed
+             target (BTST exits on time) is skipped
+Skipped trades are listed with the reason.
     costs    the backtest's: ₹20 an order + GST, 0.1% STT on the sell, exchange charges, stamp, 1 point of slippage,
              worked out on the whole quantity, so brokerage is charged once per order however many lots
     equity   cash + open positions at their latest option price (each 5-minute check)
@@ -23,7 +32,9 @@ from datetime import date, datetime
 import optionbacktest as bt
 import optionlab as ol
 
-DEFAULTS = {"capital": 500000.0, "risk_pct": 1.0, "max_lots": 20, "indices": ["NIFTY", "BANKNIFTY"]}
+DEFAULTS = {"capital": 500000.0, "risk_pct": 1.0, "max_lots": 20, "indices": ["NIFTY", "BANKNIFTY"],
+            "deploy_pct": 50.0, "day_loss_pct": 2.0, "min_rr": 3.0}
+RULES = ("deploy_pct", "day_loss_pct", "min_rr")
 
 
 def fees(px_in, px_out, qty):
@@ -45,12 +56,17 @@ class Paper:
             self.s = None
         if not self.s:
             self.reset()
+        elif any(k not in self.s for k in RULES):              # an account from before the risk rules: add them
+            for k in RULES:
+                self.s.setdefault(k, self.defaults[k])
+            self._save()
 
     # ── account ──
     def reset(self, capital=None, risk_pct=None, max_lots=None, indices=None):
+        """Start again with `capital`. risk_pct is kept for old callers; sizing now follows the daily loss rule."""
         old = getattr(self, "s", None) or {}
         cfg = {k: old.get(k, v) for k, v in self.defaults.items()}
-        for k, v in (("capital", capital), ("risk_pct", risk_pct), ("max_lots", max_lots), ("indices", indices)):
+        for k, v in (("capital", capital), ("max_lots", max_lots), ("indices", indices)):
             if v is not None:
                 cfg[k] = v
         self.s = dict(cfg, cash=float(cfg["capital"]), started=self.now().strftime("%d %b %Y %H:%M"),
@@ -68,8 +84,11 @@ class Paper:
             self.s["curve"].append([self.now().strftime("%Y-%m-%d %H:%M"), round(self.equity(), 2)])
             self._save()
 
-    def settings(self, risk_pct=None, max_lots=None, indices=None):
+    def settings(self, risk_pct=None, max_lots=None, indices=None, deploy_pct=None, day_loss_pct=None, min_rr=None):
         with self.lock:
+            for k, v in (("deploy_pct", deploy_pct), ("day_loss_pct", day_loss_pct), ("min_rr", min_rr)):
+                if v is not None:
+                    self.s[k] = float(v)
             if risk_pct is not None:
                 self.s["risk_pct"] = float(risk_pct)
             if max_lots is not None:
@@ -84,6 +103,55 @@ class Paper:
         with open(tmp, "w") as f:
             json.dump(self.s, f)
         os.replace(tmp, self.path)
+
+    def _today(self):
+        return self.now().strftime("%Y-%m-%d")
+
+    def _day(self):
+        """Today's start equity and halt flag (made on the first use of a new day)."""
+        d = self.s.get("day") or {}
+        if d.get("date") != self._today():
+            d = {"date": self._today(), "start": round(self.equity(), 2), "halted": False}
+            self.s["day"] = d
+        return d
+
+    def _booked_today(self):
+        t = self._today()
+        return sum(c["pnl"] for c in self.s["closed"] if c.get("closed_on", c["date"]) == t)
+
+    def _committed(self):
+        return sum(p.get("risk_amt", 0) for p in self.s["open"].values())
+
+    def _deployed(self):
+        return sum(p["qty"] * p["px_in"] for p in self.s["open"].values())
+
+    def day_status(self):
+        d = self._day()
+        limit = d["start"] * self.s["day_loss_pct"] / 100
+        booked = self._booked_today()
+        open_pnl = sum(self._upnl(k, p) for k, p in self.s["open"].items())
+        left = max(0.0, limit - max(0.0, -booked) - self._committed())
+        cap = self.equity() * self.s["deploy_pct"] / 100
+        return {"limit": round(limit), "booked": round(booked), "open_pnl": round(open_pnl), "day_pnl": round(booked + open_pnl),
+                "committed": round(self._committed()), "left": round(left), "halted": d["halted"],
+                "deployed": round(self._deployed()), "cap": round(cap)}
+
+    def enforce_day_limit(self):
+        """Close everything if today's P&L (booked + open) has reached the daily loss limit. Returns a line or None."""
+        with self.lock:
+            d = self._day()
+            st = self.day_status()
+            if d["halted"] or not self.s["open"] or st["day_pnl"] > -st["limit"]:
+                return None
+            n = len(self.s["open"])
+            for k, p in list(self.s["open"].items()):
+                self._sell(p["index"], {"px_out": self.s["marks"].get(k, p["px_in"]), "out": self.now().strftime("%H:%M"),
+                                        "m_out": self.now().hour * 60 + self.now().minute - 5,
+                                        "why": f"daily loss limit ({self.s['day_loss_pct']:g}%) hit"}, k)
+            d["halted"] = True
+            self._save()
+            return (f"Daily loss limit hit: day P&L ₹{st['day_pnl']:,} against a limit of −₹{st['limit']:,}. "
+                    f"Closed {n} position{'s' if n > 1 else ''}; no new trades today.")
 
     def _upnl(self, k, p):
         return p.get("side", 1) * (self.s["marks"].get(k, p["px_in"]) - p["px_in"]) * p["qty"]
@@ -112,16 +180,28 @@ class Paper:
     def _buy(self, name, t, k, lot):
         if (not self.accept_all and name not in self.s["indices"]) or k in self.s["open"]:
             return None
+        one = "share" if self.unit == "share" else "lot"
+        day = self._day()
+        st = self.day_status()
+        rr, need = t.get("rr"), self.s["min_rr"]
         eq = self.equity()
-        budget = eq * self.s["risk_pct"] / 100
-        by_risk = math.floor(budget / t["risk_lot"]) if t["risk_lot"] > 0 else 0
-        room = eq * self.leverage - sum(p["qty"] * p["px_in"] for p in self.s["open"].values()) if self.margin else self.s["cash"]
-        by_cash = math.floor(room / (t["px_in"] * lot)) if t["px_in"] > 0 else 0
-        lots = min(by_risk, by_cash, int(self.s["max_lots"]))
-        if lots < 1:
-            one = "share" if self.unit == "share" else "lot"
-            why = (f"one {one} risks ₹{t['risk_lot']:,}, more than {self.s['risk_pct']}% of equity (₹{budget:,.0f})"
-                   if by_risk < 1 else f"not enough {'margin' if self.margin else 'cash'} for one {one}")
+        cap_room = eq * self.s["deploy_pct"] / 100 - self._deployed()
+        if not self.margin:
+            cap_room = min(cap_room, self.s["cash"])
+        by_risk = math.floor(st["left"] / t["risk_lot"]) if t["risk_lot"] > 0 else 0
+        by_cap = math.floor(cap_room / (t["px_in"] * lot)) if t["px_in"] > 0 and cap_room > 0 else 0
+        lots = min(by_risk, by_cap, int(self.s["max_lots"]))
+        why = None
+        if day["halted"]:
+            why = "the daily loss limit was hit earlier today: no new trades until tomorrow"
+        elif need and rr is None:
+            why = "it has no fixed target (it exits on time), so a 1:3 reward can't be planned"
+        elif need and rr < need * 0.99:
+            why = f"reward:risk 1:{rr:.2f}, needs 1:{need:g}"
+        elif lots < 1:
+            why = (f"no daily risk left (₹{st['left']:,} of the ₹{st['limit']:,} limit left; one {one} risks ₹{t['risk_lot']:,})"
+                   if by_risk < 1 else f"the {self.s['deploy_pct']:g}% capital limit is used (₹{st['deployed']:,} of ₹{st['cap']:,} tied up)")
+        if why:
             self.s["skipped"].insert(0, {"date": t["date"], "index": name, "leg": t["leg"], "setup": t["setup"],
                                          "at": self.now().strftime("%H:%M"), "why": why})
             del self.s["skipped"][30:]
@@ -133,7 +213,8 @@ class Paper:
             self.s["cash"] -= t["px_in"] * qty
         self.s["open"][k] = {"index": name, "date": t["date"], "setup": t["setup"], "leg": t["leg"], "lots": lots, "lot": lot,
                              "qty": qty, "px_in": t["px_in"], "in": t["in"], "m_in": t["m_in"], "sl": t["sl"],
-                             "target": t["target"], "risk_lot": t["risk_lot"], "side": side}
+                             "target": t["target"], "risk_lot": t["risk_lot"], "side": side,
+                             "risk_amt": round(lots * t["risk_lot"], 2), "rr": rr}
         self.s["marks"][k] = t["px_in"]
         self._save()
         if self.unit == "share":
@@ -155,7 +236,7 @@ class Paper:
             self.s["cash"] += t["px_out"] * p["qty"] - cost
         pnl = round(gross - cost)
         self.s["closed"].insert(0, dict(p, px_out=t["px_out"], out=t["out"], m_out=t["m_out"], why=t["why"],
-                                        gross=round(gross), costs=round(cost), pnl=pnl))
+                                        gross=round(gross), costs=round(cost), pnl=pnl, closed_on=self._today()))
         del self.s["closed"][500:]
         self.s["curve"].append([self.now().strftime("%Y-%m-%d %H:%M"), round(self.equity(), 2)])
         del self.s["curve"][:-1000]
@@ -196,8 +277,8 @@ class Paper:
             today = self.now().strftime("%Y-%m-%d")
             closed = s["closed"]
             wins = [c for c in closed if c["pnl"] > 0]
-            today_pnl = sum(c["pnl"] for c in closed if c["date"] == today) + sum(
-                self._upnl(k, p) for k, p in s["open"].items() if p["date"] == today)
+            today_pnl = sum(c["pnl"] for c in closed if c.get("closed_on", c["date"]) == today) + sum(
+                self._upnl(k, p) for k, p in s["open"].items())
             opens = [dict(p, key=k, now=s["marks"].get(k, p["px_in"]), upnl=round(self._upnl(k, p))) for k, p in s["open"].items()]
             by = {}
             for c in closed:
@@ -211,4 +292,5 @@ class Paper:
                     "skipped": s["skipped"][:15], "trades": len(closed), "wins": len(wins),
                     "win_rate": round(len(wins) / len(closed) * 100, 1) if closed else None,
                     "costs": round(sum(c["costs"] for c in closed)), "by_index": by, "curve": s["curve"][-400:],
-                    "deposits": s.get("deposits", []), "today": today}
+                    "deposits": s.get("deposits", []), "today": today, "day": self.day_status(),
+                    "deploy_pct": s["deploy_pct"], "day_loss_pct": s["day_loss_pct"], "min_rr": s["min_rr"]}
