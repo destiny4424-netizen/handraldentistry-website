@@ -553,3 +553,15 @@ insights maths.
 - `static/`: the app (HTML, CSS, JavaScript)
 - `deploy/`: droplet installer, updater, web address (Caddy) and systemd units; `install-zerodha.sh` and
   `deploy/zerodha/` (service, updater) for the stand-alone Zerodha desk
+
+## Web addresses: self-repair and phone alert (5 Dec 2026)
+
+Every app's 5-minute updater (`deploy/update.sh` in each app folder) now checks that Caddy's main file
+`/etc/caddy/Caddyfile` still imports every `/etc/caddy/*.caddy` file. If something rewrote the main file and
+dropped lines (as happened on 5 Dec when another site was added), it puts the missing `import` lines back,
+checks the result with `caddy validate`, and reloads Caddy; if the result isn't valid it restores the file
+and leaves it alone. A lock stops two updaters doing it at once. Tested in `tests/test_keep_imports.py`.
+
+The Dhan desk (`webwatch.py`) asks the web server on the droplet for each app's address every 5 minutes.
+After two misses in a row it sends one phone notification ("… is not opening") and another when it's back.
+It doesn't run in demo or on the Zerodha desk.
