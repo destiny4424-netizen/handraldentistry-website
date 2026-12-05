@@ -159,9 +159,9 @@ class LiveTwoDays(unittest.TestCase):
         self.assertTrue(st["today"]["NIFTY"]["final"])
         entry = next(h for h in s.alert_history() if "BTST" in h["title"])
         self.assertIn("BUY 26250 CE", entry["title"])
-        self.assertIn("Paper account: bought", entry["body"])
-        held = [p for p in s.PAPER.report()["open"] if p["setup"] == "btst"]
-        self.assertEqual(len(held), 1)
+        # BTST exits on time, not at a target, so the owner's 1:3 rule keeps it out of the paper account
+        self.assertIn("Paper account skipped it: it has no fixed target", entry["body"])
+        self.assertEqual([p for p in s.PAPER.report()["open"] if p["setup"] == "btst"], [])
 
         # Thursday opens 120 points higher: the first candle shows a profit -> sold on the 9:20 close
         sp = 26250 + 120
@@ -172,12 +172,9 @@ class LiveTwoDays(unittest.TestCase):
         t = st["history"][0]
         self.assertEqual((t["why"], t["out_date"], t["out"]), ("gap profit", THU.isoformat(), "09:15"))
         self.assertGreater(t["net"], 0)
-        closed = [c for c in s.PAPER.report()["closed"] if c["setup"] == "btst"]
-        self.assertEqual(len(closed), 1)
-        self.assertGreater(closed[0]["pnl"], 0)
-        self.assertNotIn("closed next day", closed[0]["why"])          # the stale-position rule left it alone
+        self.assertEqual([c for c in s.PAPER.report()["closed"] if c["setup"] == "btst"], [])
         ex = next(h for h in s.alert_history() if "gap profit" in h["title"])
-        self.assertIn("Paper account: sold", ex["body"])
+        self.assertNotIn("Paper account", ex["body"])                  # nothing to sell: it was never bought
 
     def test_view(self):
         v = self.s.btst_view("NIFTY")

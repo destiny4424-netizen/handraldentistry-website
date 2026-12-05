@@ -246,7 +246,7 @@
         time decay taken off. Size every trade so one stop-loss costs only your fixed risk.</p>
       <div class="row">
         <label class="field">Capital (₹)<input type="number" id="cap" min="0" step="10000" value="300000"></label>
-        <label class="field">Risk per trade (%)<input type="number" id="riskPct" min="0.1" max="5" step="0.1" value="1"></label>
+        <label class="field">Max loss a day (%)<input type="number" id="dayLossPct" min="0.25" max="10" step="0.25" value="2"></label>
         <div class="field">Lot size<b id="lotSize" style="color:var(--text);font-size:15px">–</b></div>
       </div>
     </div>
@@ -309,8 +309,9 @@
     <div class="panel">
       <h2>Paper trading account <span class="chip" id="ppState"></span></h2>
       <p class="sub">Pretend money that takes every live trade alert, for NIFTY and BANK NIFTY: it buys the option when an alert says enter
-        and sells when it says exit, at the real option prices of that 5-minute close. Size: your risk % of equity per trade, never more
-        than the cash. Brokerage, STT, exchange charges, GST, stamp duty and 1 point of slippage are taken off. Nothing is sent to Dhan.</p>
+        and sells when it says exit, at the real option prices of that 5-minute close. Your rules: at most 50% of the capital in use, a 2% maximum loss a day
+        (everything is closed when it's hit), size = the day's loss still available ÷ the loss per lot at the stop, and only trades
+        with reward at least 3× the risk. Brokerage, STT, exchange charges, GST, stamp duty and 1 point of slippage are taken off. Nothing is sent to Dhan.</p>
       <div id="ppWatch" class="sub" style="margin:0 0 4px"></div>
       <div class="kpis" id="ppKpis" style="margin-bottom:0"></div>
     </div>
@@ -320,7 +321,9 @@
     <div class="panel" style="margin-top:14px">
       <h2>Account settings</h2>
       <div class="row">
-        <label class="field">Risk per trade (%)<input type="number" id="ppRisk" min="0.1" max="10" step="0.1"></label>
+        <label class="field">Capital to use (%)<input type="number" id="ppDep" min="10" max="100" step="5"></label>
+        <label class="field">Max loss a day (%)<input type="number" id="ppDay" min="0.25" max="10" step="0.25"></label>
+        <label class="field">Min reward : risk (1 : x)<input type="number" id="ppRR" min="1" max="10" step="0.5"></label>
         <label class="field">Max lots a trade<input type="number" id="ppMax" min="1" max="200" step="1"></label>
         <div class="field">Trade<span id="ppIx" style="display:flex;gap:14px;color:var(--text);font-size:14px;padding-top:6px"></span></div>
         <button class="ghost sm" id="ppSave">Save</button>
@@ -722,11 +725,14 @@ function chainTable() {
 }
 
 // ── Plans ─────────────────────────────────────────────────────────────────────────────────────
-function budget() { return (+$("cap").value || 0) * (+$("riskPct").value || 0) / 100; }
+const ixRR = p => Math.abs(p.nifty.target - p.nifty.entry) / (Math.abs(p.nifty.entry - p.nifty.sl) || 1);   // as the paper account judges it
+function budget() { return (+$("cap").value || 0) * (+$("dayLossPct").value || 0) / 100; }
 function renderPlans() {
   const b = budget(), buys = D.plans.filter(p => p.type === "buy"), sp = D.plans.filter(p => p.type === "spread");
   $("buyPlans").innerHTML = buys.map(p => {
-    const lots = Math.floor(b / p.risk_lot), edgeOk = p.p_win >= p.p_need;
+    // the owner's rules: size = the day's loss allowance ÷ the loss per lot at the stop, within 50% of the capital
+    const half = (+$("cap").value || 0) / 2, perLot = p.premium.entry * (D ? D.lot : 1);
+    const lots = Math.min(Math.floor(b / p.risk_lot), perLot ? Math.floor(half / perLot) : 0), edgeOk = p.p_win >= p.p_need;
     return `<div class="plan ${p.status}"><h3>${esc(p.name)} <span class="chip ${p.kind === "CE" ? "bull" : "bear"}">${p.leg}</span>
         <span class="chip ${p.status === "near" ? "gold" : p.status === "unlikely" ? "bear" : ""}">${p.status === "near" ? "NIFTY is near: watch now" : p.status === "unlikely" ? `Unlikely today: ${fmt(p.distance)} pts away` : `Waiting: ${fmt(p.distance)} pts away`}</span>
         ${p.weak ? '<span class="chip bear">Reward under 1.5× risk: skip</span>' : ""}</h3>
@@ -740,7 +746,8 @@ function renderPlans() {
         <div class="stat"><div class="l">Risk / lot</div><div class="v neg">${rs(p.risk_lot)}</div></div>
         <div class="stat"><div class="l">Reward / lot</div><div class="v pos">${rs(p.reward_lot)}</div></div>
         <div class="stat"><div class="l">Reward : risk</div><div class="v">1 : ${fmt(p.rr, 1)}</div></div>
-        <div class="stat"><div class="l">Lots for your risk</div><div class="v">${lots > 0 ? lots : "0 (risk too small)"}</div></div>
+        <div class="stat"><div class="l">Lots (loss/day ÷ stop, 50% cap)</div><div class="v">${lots > 0 ? lots : "0 (too big)"}</div></div>
+        <div class="stat"><div class="l">1 : 3 rule (index points)</div><div class="v ${ixRR(p) >= 2.97 ? "pos" : "neg"}">1 : ${fmt(ixRR(p), 1)} ${ixRR(p) >= 2.97 ? "✓" : "✗ paper skips it"}</div></div>
         <div class="stat"><div class="l">Win-rate needed</div><div class="v">${p.p_need}%</div></div>
         <div class="stat"><div class="l">No-edge win-rate</div><div class="v ${edgeOk ? "pos" : "neg"}">${p.p_win}%</div></div>
         <div class="stat"><div class="l">Delta · θ per hour</div><div class="v">${fmt(p.delta, 2)} · ${fmt(p.theta_hour, 1)}</div></div>
@@ -877,7 +884,7 @@ function renderPaper() {
     k("Today", rs(P.today_pnl), "closed + open", cls(P.today_pnl)),
     k("Cash", rs(P.cash), `${P.open.length} open position${P.open.length === 1 ? "" : "s"}`),
     k("Trades", P.trades, P.win_rate == null ? "none yet" : `${P.win_rate}% winners`),
-    k("Costs paid", rs(P.costs), `risk ${P.risk_pct}% a trade · max ${P.max_lots} lots`)].join("");
+    k("Costs paid", rs(P.costs), `max ${P.max_lots} lots a trade`)].join("") + riskLine(P);
   const day = s => Date.parse(s.replace(" ", "T") + ":00Z") / 864e5;
   if (P.curve.length > 1) lineChart($("ppCurve"), [{name: "Equity", color: "#c9a45c", pts: P.curve.map(([t, v]) => [day(t), v])}],
     {h: 240, yIncl: [P.capital], yfmt: y => "₹" + fmt(y / 1000, 0) + "k", xfmt: x => new Date(x * 864e5).toLocaleDateString("en-IN", {day: "2-digit", month: "short"}), label: "Paper equity"});
@@ -897,13 +904,13 @@ function renderPaper() {
   $("ppSkipped").innerHTML = P.skipped.length ? `<details style="margin-top:10px"><summary class="sub" style="display:list-item">Skipped alerts (${P.skipped.length})</summary>` +
     P.skipped.map(x => `<div class="sub" style="margin:4px 0">${x.date} ${x.at} · ${IXN[x.index]} ${esc(x.leg)}: ${esc(x.why)}</div>`).join("") + `</details>` : "";
   if (document.activeElement.closest && !document.activeElement.closest("#p-paper .row")) {
-    $("ppRisk").value = P.risk_pct; $("ppMax").value = P.max_lots; if (!$("ppCap").value) $("ppCap").value = P.capital;
+    $("ppDep").value = P.deploy_pct; $("ppDay").value = P.day_loss_pct; $("ppRR").value = P.min_rr; $("ppMax").value = P.max_lots; if (!$("ppCap").value) $("ppCap").value = P.capital;
     $("ppIx").innerHTML = Object.entries(IXN).map(([n, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-pix="${n}" ${P.indices.includes(n) ? "checked" : ""} style="width:17px;height:17px">${l}</label>`).join("");
   }
 }
 async function paperPost(path, extra) {
   try {
-    PP = await api(path, Object.assign({risk_pct: $("ppRisk").value, max_lots: $("ppMax").value,
+    PP = await api(path, Object.assign({deploy_pct: $("ppDep").value, day_loss_pct: $("ppDay").value, min_rr: $("ppRR").value, max_lots: $("ppMax").value,
       indices: [...document.querySelectorAll("[data-pix]:checked")].map(x => x.dataset.pix)}, extra || {}));
     $("ppMsg").textContent = path.endsWith("reset") ? "Account reset ✓" : path.endsWith("deposit") ? "Added ✓" : "Saved ✓"; $("ppMsg").className = "sub pos";
     renderPaper();
@@ -912,6 +919,20 @@ async function paperPost(path, extra) {
 $("ppSave").onclick = () => paperPost("/api/paper/settings");
 $("ppAddBtn").onclick = () => { const a = +$("ppAdd").value; if (a && confirm(`Add ₹${fmt(a)} of paper money to the index account?`)) paperPost("/api/paper/deposit", {book: "index", amount: a}); };
 $("ppReset").onclick = () => { if (confirm(`Reset the paper account to ₹${fmt(+$("ppCap").value)}? Every paper trade is cleared.`)) paperPost("/api/paper/reset", {capital: $("ppCap").value}); };
+// The owner's money rules, as they stand today, for one paper account.
+function riskLine(B) {
+  const d = B.day; if (!d) return "";
+  const used = Math.max(0, -d.day_pnl), pct = d.limit ? Math.min(100, used / d.limit * 100) : 0, cap = d.cap ? Math.min(100, d.deployed / d.cap * 100) : 0;
+  return `<div class="stat" style="margin:10px 0 0;${d.halted ? "border:1px solid rgba(217,83,79,.6)" : ""}">
+    <div class="l">Today's risk · rules: ${B.deploy_pct}% of capital, ${B.day_loss_pct}% max loss a day, size = loss left ÷ stop, 1 : ${B.min_rr} or better</div>
+    ${d.halted ? `<div class="v neg">Daily loss limit hit: everything closed, no new trades today</div>` : ""}
+    <div style="font-size:13px;margin-top:4px">Loss limit ${rs(d.limit)} · day P&L <b class="${cls(d.day_pnl)}">${rs(d.day_pnl)}</b> · at risk in open trades ${rs(d.committed)} ·
+      <b>${rs(d.left)}</b> left for new trades</div>
+    <div class="bar" style="margin-top:6px"><span style="width:${pct}%;background:var(--bear)"></span></div>
+    <div style="font-size:13px;margin-top:6px">Capital in use ${rs(d.deployed)} of ${rs(d.cap)} allowed</div>
+    <div class="bar" style="margin-top:6px"><span style="width:${cap}%;background:var(--gold)"></span></div></div>`;
+}
+
 // ── Stocks tab ────────────────────────────────────────────────────────────────────────────────
 let SK = null;
 async function loadStocks() { try { SK = await api("/api/stocks"); renderStocks(); } catch (e) { $("skCands").textContent = e.message; } }
@@ -945,13 +966,17 @@ function bookPanel(id, title, B, book) {
       B.closed.slice(0, 50).map(c => `<tr><td style="text-align:left">${c.date.slice(5)} <b>${esc(c.leg)}</b></td><td>${qty(c)}</td><td>${fmt(c.px_in, 2)} → ${fmt(c.px_out, 2)}</td>
       <td style="text-align:left">${esc(c.why)}</td><td>${rs(c.costs)}</td><td class="${cls(c.pnl)}">${rs(c.pnl)}</td></tr>`).join("") + `</table></div>` : ""}
     ${B.skipped.length ? `<details style="margin-top:6px"><summary class="sub" style="display:list-item">Too big to take (${B.skipped.length})</summary>${B.skipped.map(x => `<div class="sub" style="margin:3px 0">${x.date} ${x.at} · ${esc(x.leg)}: ${esc(x.why)}</div>`).join("")}</details>` : ""}
-    ${SK.live ? `<div class="row" style="margin-top:10px"><label class="field" style="flex:0 1 120px">Risk %<input type="number" min="0.1" max="10" step="0.1" value="${B.risk_pct}" data-bk-risk="${book}"></label>
+    ${riskLine(B)}
+    ${SK.live ? `<div class="row" style="margin-top:10px"><label class="field" style="flex:0 1 110px">Capital %<input type="number" min="10" max="100" step="5" value="${B.deploy_pct}" data-bk-dep="${book}"></label>
+      <label class="field" style="flex:0 1 110px">Loss/day %<input type="number" min="0.25" max="10" step="0.25" value="${B.day_loss_pct}" data-bk-day="${book}"></label>
+      <label class="field" style="flex:0 1 110px">Min 1 : x<input type="number" min="1" max="10" step="0.5" value="${B.min_rr}" data-bk-rr="${book}"></label>
       <button class="ghost sm" data-bk-save="${book}">Save</button>
       <label class="field" style="flex:0 1 150px">Add money (₹)<input type="number" min="1000" step="50000" value="500000" data-bk-add="${book}"></label>
       <button class="ghost sm" data-bk-addbtn="${book}">Add</button><span class="sub" data-bk-msg="${book}" style="margin:0"></span></div>` : ""}`;
   const msg = t => { const m = document.querySelector(`[data-bk-msg="${book}"]`); if (m) m.textContent = t; };
   const save = document.querySelector(`[data-bk-save="${book}"]`);
-  if (save) save.onclick = async () => { try { await api("/api/paper/settings", {book, risk_pct: document.querySelector(`[data-bk-risk="${book}"]`).value}); msg("Saved ✓"); loadStocks(); } catch (e) { msg(e.message); } };
+  const val = a => document.querySelector(`[data-bk-${a}="${book}"]`).value;
+  if (save) save.onclick = async () => { try { await api("/api/paper/settings", {book, deploy_pct: val("dep"), day_loss_pct: val("day"), min_rr: val("rr")}); msg("Saved ✓"); loadStocks(); } catch (e) { msg(e.message); } };
   const add = document.querySelector(`[data-bk-addbtn="${book}"]`);
   if (add) add.onclick = async () => { const a = +document.querySelector(`[data-bk-add="${book}"]`).value;
     if (!a || !confirm(`Add ₹${fmt(a)} of paper money to ${title}?`)) return;
@@ -1327,7 +1352,7 @@ swReg();
 relabel();
 ["lS", "lK", "lT", "lV", "lC"].forEach(id => $(id).addEventListener("input", labRender));
 ["wS", "wH", "wV", "wL"].forEach(id => $(id).addEventListener("input", whatIf));
-["cap", "riskPct"].forEach(id => { $(id).value = store.get(id, $(id).value); $(id).addEventListener("input", () => { store.set(id, $(id).value); if (D) renderPlans(); }); });
+["cap", "dayLossPct"].forEach(id => { $(id).value = store.get(id, $(id).value); $(id).addEventListener("input", () => { store.set(id, $(id).value); if (D) renderPlans(); }); });
 $("addLeg").onclick = () => { if (!D) return; const k = D.vol.atm; legs.push({side: -1, k, kind: "CE", lots: 1, px: chainPx(k, "CE")}); renderBuilder(); };
 go(store.get("tab", "live"));
 load(); loadSignals(); loadPaper(); loadBtst(); loadPositions();

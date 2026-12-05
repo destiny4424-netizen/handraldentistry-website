@@ -14,12 +14,14 @@ A pick is traded only when it triggers and EVERY check passes:
   news      no results within 3 days, no RBI/crude/rupee headwind flag, no big-event caution, no headline against it
   chain     the stock's option chain: the biggest call wall (put wall for a sell) is not between entry and T1, and
             today's near-the-money OI change isn't leaning against the trade (puts written ≥ calls written for a buy)
-  risk      reward to T1 ≥ 1.5 × risk after costs; ≤ 3 open trades, ≤ 2 in one sector, no new trade after 2 losses today
+  risk      reward to T2 ≥ 3 × risk (the owner's 1:3); ≤ 3 open trades, ≤ 2 in one sector, no new trade after 2 losses
+            today. The paper books then apply the owner's money rules: 50% of capital, 2% daily loss, size = the daily
+            loss left ÷ the stop (see paper.py)
 Then both paper books take it:
-  shares    MIS: entry at the live price when the trigger is seen (never better than Meridian's entry), sized so the
-            stop costs `risk %` of equity, up to 5× leverage; exits at Meridian's prices (half at T1, the rest at its exit)
-  options   the option Meridian picked from the stock's chain, bought at the live price, sized by its risk per lot;
-            half sold at the live price when T1 is hit (if 2+ lots), the rest when Meridian exits
+  shares    MIS: entry at the live price when the trigger is seen (never better than Meridian's entry); the full
+            position is held to Meridian's exit (T2, the stop - moved to cost at T1 -, a momentum exit or 3:15)
+  options   the option Meridian picked from the stock's chain, bought at the live price, sold in full at the live
+            price when Meridian exits
 """
 import json
 import math
@@ -28,7 +30,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
-SETTINGS = {"min_score": 60, "min_rr": 1.5, "min_rvol": 1.5, "max_open": 3, "max_sector": 2, "max_losses": 2,
+SETTINGS = {"min_score": 60, "min_rr": 3.0, "min_rvol": 1.5, "max_open": 3, "max_sector": 2, "max_losses": 2,
             "late_min": 15}
 TRIGGERED = ("Triggered", "T1 hit")
 
@@ -117,9 +119,12 @@ def checks(row, chain, book, cfg=None):
     else:
         out.append(_chk("Room to T1 (option chain)", False, "the stock's option chain couldn't be read"))
         out.append(_chk("Option sellers not against it", False, "the stock's option chain couldn't be read"))
-    per = equity_costs(entry, t1, 1000) / 1000 if bull else equity_costs(t1, entry, 1000) / 1000
-    rr = (abs(t1 - entry) - per) / risk
-    out.append(_chk(f"Reward ≥ {cfg['min_rr']}× risk after costs", rr >= cfg["min_rr"], f"1 : {rr:.2f} to T1"))
+    t2 = row["t2"]
+    plan_rr = abs(t2 - entry) / risk                       # the owner's 1:3 rule, on the plan's prices (Meridian's T2)
+    per = equity_costs(entry, t2, 1000) / 1000 if bull else equity_costs(t2, entry, 1000) / 1000
+    net_rr = (abs(t2 - entry) - per) / risk
+    out.append(_chk(f"Reward ≥ {cfg['min_rr']:g}× risk (to T2)", plan_rr >= cfg["min_rr"] * 0.99,
+                    f"1 : {plan_rr:.2f} to T2 {t2:,.2f} (1 : {net_rr:.2f} after costs)"))
     sec = row.get("sector") or card.get("sector")
     room = (book["open"] < cfg["max_open"] and book["sectors"].get(sec, 0) < cfg["max_sector"]
             and book["losses"] < cfg["max_losses"])
@@ -217,7 +222,7 @@ class Engine:
                 o["t1_px"] = quote([("OPT", row["symbol"], o["expiry"], o["strike"], o["kind"])]).get(
                     ("OPT", row["symbol"], o["expiry"], o["strike"], o["kind"]))
             out.append({"title": f"{row['symbol']} · T1 {row['t1']:,.2f} hit", "symbol": row["symbol"],
-                        "body": "Half booked, stop moved to cost (Meridian's rule); the rest runs to T2 or its exit."})
+                        "body": "Stop moved to cost; the full position is held for T2 (the 1:3 target) or Meridian's exit."})
         if row.get("exit_at") and row.get("exit") is not None:
             out += self._exit(k, v, row, quote)
         return out
@@ -235,27 +240,34 @@ class Engine:
         at = hhmm_ts(row["triggered_at"])
         lines = []
         risk_sh = abs(eq_px - row["sl"])
+        rr = round(abs(row["t2"] - eq_px) / risk_sh, 2) if risk_sh else None   # at the real fill, to T2
         if risk_sh > 0:
             t = {"date": today, "setup": "eq_long" if bull else "eq_short", "in": at, "m_in": _m(row["triggered_at"]) - 5,
                  "leg": f"{'BUY' if bull else 'SELL'} {sym}", "px_in": round(eq_px, 2), "sl": row["sl"], "target": row["t2"],
-                 "risk_lot": round(risk_sh, 2), "side": 1 if bull else -1}
+                 "risk_lot": round(risk_sh, 2), "side": 1 if bull else -1, "rr": rr}
             line = self.eq.on_alert(sym, {"kind": "entry", "trade": t}, 1)
             if line:
                 lines.append("Shares: " + line.replace("Paper account: ", ""))
+            if self.eq.key(sym, t) in self.eq.s["open"]:      # bought (a refusal also returns a line)
                 v["eq"] = {"key": self.eq.key(sym, t), "px_in": t["px_in"], "trade": t}
         opx = px.get(items[1]) if len(items) > 1 else None
         if opx and o.get("risk_lot") and o.get("lot"):
             scale = opx / o["entry"] if o.get("entry") else 1.0
             t = {"date": today, "setup": "so_call" if o["kind"] == "CE" else "so_put", "in": at, "m_in": _m(row["triggered_at"]) - 5,
                  "leg": f"BUY {sym} {o.get('label') or (str(o['strike']) + ' ' + o['kind'])}", "px_in": round(opx, 2),
-                 "sl": row["sl"], "target": row["t2"], "risk_lot": round(o["risk_lot"] * scale)}
+                 "sl": row["sl"], "target": row["t2"], "risk_lot": round(o["risk_lot"] * scale), "rr": rr}
             line = self.opt.on_alert(sym, {"kind": "entry", "trade": t}, o["lot"])
             if line:
                 lines.append("Option: " + line.replace("Paper account: ", ""))
+            if self.opt.key(sym, t) in self.opt.s["open"]:
                 v["opt"] = {"key": self.opt.key(sym, t), "px_in": t["px_in"], "trade": t, "expiry": o["expiry"],
                             "strike": o["strike"], "kind": o["kind"]}
         elif o.get("strike"):
             lines.append("Option: no live price, not taken.")
+        if not v.get("eq") and not v.get("opt"):              # the accounts' money rules said no (capital, daily loss, 1:3)
+            v.update(decision="skipped", why="every check passed, but the paper accounts didn't take it: "
+                     + " ".join(x.replace("Paper account skipped it: ", "") for x in lines))
+            return []
         v.update(decision="taken", why="every check passed", at=at, eq_px=round(eq_px, 2))
         return [{"title": f"{sym} · {'BUY' if bull else 'SELL'} @ ₹{eq_px:,.2f} · stock setup", "symbol": sym,
                  "body": f"Meridian breakout, all {len(v['checks'])} checks passed. Stop {row['sl']:,.2f}, T1 {row['t1']:,.2f}, "
@@ -264,9 +276,8 @@ class Engine:
     def _exit(self, k, v, row, quote):
         v["closed"] = True
         sym, lines, pnl_total = row["symbol"], [], 0
-        half = row.get("t1_at") is not None
         if v.get("eq"):
-            px = (row["t1"] + row["exit"]) / 2 if half else row["exit"]     # half at T1, the rest at the exit
+            px = row["exit"]                                  # the full position at Meridian's exit (no half at T1: 1:3)
             t = dict(v["eq"]["trade"], px_out=round(px, 2), out=hhmm_ts(row["exit_at"]), m_out=_m(row["exit_at"]),
                      why=row.get("status") or "exit")
             line = self.eq.on_alert(sym, {"kind": "exit", "trade": t}, 1)
@@ -277,8 +288,7 @@ class Engine:
         if o:
             item = ("OPT", sym, o["expiry"], o["strike"], o["kind"])
             now_px = quote([item]).get(item) or self.opt.s["marks"].get(o["key"]) or o["px_in"]
-            lots = (self.opt.s["open"].get(o["key"]) or {}).get("lots", 1)
-            px = (o["t1_px"] + now_px) / 2 if (half and o.get("t1_px") and lots >= 2) else now_px
+            px = now_px
             t = dict(o["trade"], px_out=round(px, 2), out=hhmm_ts(row["exit_at"]), m_out=_m(row["exit_at"]),
                      why=row.get("status") or "exit")
             line = self.opt.on_alert(sym, {"kind": "exit", "trade": t}, 1)
@@ -342,7 +352,7 @@ def demo_rows(today, now_ts):
     card = lambda **kw: dict({"market": "with", "rs": 0.8, "vwap_ok": True, "vwap": 0, "rvol": 2.1, "flags": [], "news": []}, **kw)
     return [
         {"symbol": "TATAMOTORS", "side": "bull", "picked_at": at(9, 45), "score": 72, "sector": "Auto", "entry": 742.5,
-         "sl": 736.0, "t1": 754.0, "t2": 762.0, "status": "T1 hit · stop moved to cost", "triggered_at": at(9, 55),
+         "sl": 736.0, "t1": 754.0, "t2": 764.5, "status": "T1 hit · stop moved to cost", "triggered_at": at(9, 55),
          "t1_at": at(10, 40), "exit_at": None, "exit": None,
          "option": {"kind": "CE", "strike": 740, "expiry": "2026-12-29", "lot": 550, "entry": 18.4, "risk_lot": 2200,
                     "label": "29 DEC 740 CE"}, "card": card(vwap=739.1)},
@@ -352,7 +362,7 @@ def demo_rows(today, now_ts):
                                                    "entry": 22.0, "risk_lot": 2900, "label": "29 DEC 1710 CE"},
          "card": card(vwap=1706.0, rs=0.4)},
         {"symbol": "INFY", "side": "bear", "picked_at": at(11, 15), "score": 64, "sector": "IT", "entry": 1838.0,
-         "sl": 1849.0, "t1": 1820.0, "t2": 1808.0, "status": "Waiting for trigger", "triggered_at": None, "t1_at": None,
+         "sl": 1849.0, "t1": 1820.0, "t2": 1800.0, "status": "Waiting for trigger", "triggered_at": None, "t1_at": None,
          "exit_at": None, "exit": None, "option": {"kind": "PE", "strike": 1840, "expiry": "2026-12-29", "lot": 400,
                                                    "entry": 25.0, "risk_lot": 2400, "label": "29 DEC 1840 PE"},
          "card": card(market="with", rs=-0.6, vwap=1843.0, rvol=1.7)},

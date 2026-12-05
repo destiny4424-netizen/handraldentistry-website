@@ -93,6 +93,28 @@ A sixth setup, in `btst.py`, shown on Trade plans ("Overnight") and replayed in 
 - **Backtest limit:** the expired-options data holds only the nearest expiry, so nights when it is under 5 days away can't
   be tested. They are counted and shown.
 
+## Risk rules (every paper account)
+The owner's rules, in `paper.py`, for the index options, shares and stock options accounts alike. Each can be changed
+per account (Paper account and Stocks tabs).
+- **Capital:** at most 50% of the account's equity is tied up in open positions: the premium paid for options, the full
+  value for shares. There is no intraday leverage.
+- **Daily loss:** the day's limit is 2% of the equity at the start of the day. When the day's P&L (booked + open, at
+  live prices, checked every 30 seconds in market hours and after every 5-minute candle) reaches it:
+  - every open position in that account is closed;
+  - nothing new is taken until the next day;
+  - an alert says so.
+- **Size:** quantity = the daily loss still available ÷ the trade's loss per lot (per share) at its stop, then capped by
+  the capital rule. Available = the limit, less today's booked losses, less the stop-loss risk of trades already open.
+  So a single stop-out can use the whole day's limit, and a second trade only gets what is left.
+- **Reward : risk:** only trades whose target is at least 3× the stop distance are taken.
+  - **Index plans:** judged in index points (target vs stop). The plan cards show "1 : x ✓" or "✗ paper skips it".
+  - **Stocks:** to Meridian's T2, with the full position held to T2. The stop moves to cost at T1; nothing is booked
+    there.
+  - **BTST/STBT:** exits on time, not at a target, so it can't be a planned 1:3 trade. Its alerts still come, but the
+    paper accounts skip it.
+- **Skipped trades** are listed with the reason. "Today's risk" on each account shows the loss limit, the day's P&L, the
+  risk in open trades, what's left, and the capital in use.
+
 ## Open positions, always in view
 Every open position in every paper book appears in one panel at the top of every tab: index options, BTST overnight,
 shares and stock options. A pill in the header ("● 3 open · +₹12,450") stays in view too.
@@ -120,19 +142,19 @@ shares and stock options. A pill in the header ("● 3 open · +₹12,450") stay
     headline against the trade.
   - **The stock's option chain** (read once per pick, cached for 10 minutes): the biggest call wall (put wall for a
     sell) isn't between entry and T1, and today's near-the-money OI change isn't leaning against it.
-  - **Risk:** reward to T1 at least 1.5× risk after costs; at most 3 open trades and 2 in one sector; no new trade after
-    2 losses in a day.
+  - **Risk:** reward to T2 at least 3× risk; at most 3 open trades and 2 in one sector; no new trade after 2 losses in a
+    day. The money rules below then decide whether, and how much, each account buys.
 - **Never chased:** a pick seen more than 15 minutes after its trigger, one already finished, or one already past T1
   is skipped.
 - **Two paper books, ₹10,00,000 each, so shares and options can be compared:**
   - **Shares (intraday MIS):**
     - Entry at the live price when the trigger is seen, never better than Meridian's entry.
-    - Sized so the stop costs the risk % (1%) of equity, up to 5× leverage; shorts for sells.
-    - Exits at Meridian's prices: half at T1, the rest at its exit.
+    - Sized and limited by the risk rules below (no leverage); shorts for sells.
+    - The full position is held to Meridian's exit (T2, the stop - moved to cost at T1 -, a momentum exit or 3:15).
     - Costs: brokerage, STT, exchange and SEBI charges, GST, stamp duty and 0.02% slippage each side
       (`stocks.equity_costs`).
-  - **Stock options:** the option Meridian chose from the stock's chain, bought at the live price and sized by its risk
-    per lot. Half is sold at T1 (with 2+ lots), the rest when Meridian exits.
+  - **Stock options:** the option Meridian chose from the stock's chain, bought at the live price, sized by the risk
+    rules, and sold in full at the live price when Meridian exits.
 - **Alerts:** an entry and an exit alert for each trade ("Stocks" in the 🔔 alert settings).
 - **Live prices:** from one market-feed request every 30 seconds in market hours, with security ids from Dhan's
   instrument list.

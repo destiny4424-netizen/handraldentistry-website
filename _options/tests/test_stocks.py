@@ -22,7 +22,7 @@ def at(h, m):
     return datetime(2026, 12, 7, h, m, tzinfo=stocks.IST).timestamp()
 
 
-def row(symbol="TATAMOTORS", side="bull", entry=742.5, sl=736.0, t1=754.0, t2=762.0, picked=(9, 45), **kw):
+def row(symbol="TATAMOTORS", side="bull", entry=742.5, sl=736.0, t1=754.0, t2=764.5, picked=(9, 45), **kw):
     r = {"symbol": symbol, "side": side, "picked_at": at(*picked), "score": 72, "sector": kw.pop("sector", "Auto"),
          "entry": entry, "sl": sl, "t1": t1, "t2": t2, "status": "Waiting for trigger", "triggered_at": None,
          "t1_at": None, "exit_at": None, "exit": None,
@@ -91,7 +91,7 @@ class Checklist(unittest.TestCase):
         self.assertIn("Room to T1 (option chain)", self.names_failed(row(), dict(ROOM, call_wall=750.0)))
         self.assertIn("Option sellers not against it", self.names_failed(row(), dict(ROOM, dce=5e5, dpe=1e5)))
         self.assertIn("Room to T1 (option chain)", self.names_failed(row(), None))            # chain unreadable: not taken
-        self.assertIn("Reward ≥ 1.5× risk after costs", self.names_failed(row(t1=750.0)))
+        self.assertIn("Reward ≥ 3× risk (to T2)", self.names_failed(row(t2=760.0)))           # 1 : 2.7
         self.assertIn("Room in the book", self.names_failed(row(), book={"open": 3, "sectors": {}, "losses": 0}))
         self.assertIn("Room in the book", self.names_failed(row(), book={"open": 1, "sectors": {"Auto": 2}, "losses": 0}))
         self.assertIn("Room in the book", self.names_failed(row(), book={"open": 0, "sectors": {}, "losses": 2}))
@@ -120,24 +120,25 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(len(a), 1)
         self.assertIn("all 12 checks passed", a[0]["body"])
         pos = self.eq.report()["open"][0]
-        self.assertEqual((pos["px_in"], pos["qty"]), (743.0, int(1e6 * 0.01 // 7.0)))      # risk ₹7 a share -> 1% of equity
+        # size = daily loss ₹20,000 ÷ ₹7 stop = 2,857 shares, but only 50% of ₹10 lakh may be used: ₹5,00,000 ÷ 743
+        self.assertEqual((pos["px_in"], pos["qty"]), (743.0, int(500000 // 743.0)))
         opt = self.so.report()["open"][0]
-        self.assertEqual(opt["lots"], 4)
+        self.assertEqual(opt["lots"], int(20000 // round(2200 * 19.0 / 18.0)))          # ₹20,000 ÷ risk per lot
         r.update(status="T1 hit · stop moved to cost", t1_at=at(10, 40))
         self.px = {("EQ", "TATAMOTORS"): 754.5, "OPT": 25.0}
         self.assertIn("T1", self.step([r], at(10, 41))[0]["title"])
-        r.update(status="T2 hit", exit_at=at(11, 30), exit=762.0)
-        self.px = {("EQ", "TATAMOTORS"): 762.0, "OPT": 30.0}
+        r.update(status="T2 hit", exit_at=at(11, 30), exit=764.5)
+        self.px = {("EQ", "TATAMOTORS"): 764.5, "OPT": 30.0}
         self.step([r], at(11, 31))
         c = self.eq.report()["closed"][0]
-        self.assertEqual(c["px_out"], 758.0)                               # half at T1 754, half at T2 762
-        self.assertEqual(c["pnl"], round((758.0 - 743.0) * c["qty"] - stocks.equity_costs(743.0, 758.0, c["qty"])))
+        self.assertEqual(c["px_out"], 764.5)                               # the full position at T2 (no half at T1: 1:3)
+        self.assertEqual(c["pnl"], round((764.5 - 743.0) * c["qty"] - stocks.equity_costs(743.0, 764.5, c["qty"])))
         o = self.so.report()["closed"][0]
-        self.assertEqual(o["px_out"], 27.5)                                # half at 25 (T1), half at 30
+        self.assertEqual(o["px_out"], 30.0)
         self.assertEqual(self.e.view()["losses"], 0)
 
     def test_short_loses_and_counts_a_loss(self):
-        r = row(symbol="INFY", side="bear", entry=1838.0, sl=1849.0, t1=1820.0, t2=1808.0, sector="IT",
+        r = row(symbol="INFY", side="bear", entry=1838.0, sl=1849.0, t1=1820.0, t2=1800.0, sector="IT",
                 status="Triggered", triggered_at=at(11, 20))
         self.px = {("EQ", "INFY"): 1837.0, "OPT": 25.0}
         self.e.step([r], DAY, at(11, 21), self.quote, lambda x: {"call_wall": 1900.0, "put_wall": 1790.0, "dce": 3e5, "dpe": 1e5, "pcr": 0.7})
@@ -162,24 +163,36 @@ class Lifecycle(unittest.TestCase):
         self.assertIn("already past T1", why["C"])
         self.assertEqual(self.eq.report()["open"], [])
 
-    def test_book_limit(self):
-        rows = [row(symbol=f"S{i}", sector=f"Sec{i}", picked=(9, 40 + i), status="Triggered", triggered_at=at(10, i)) for i in range(4)]
-        self.px = {("EQ", f"S{i}"): 743.0 for i in range(4)}
+    def test_money_rules_limit_open_trades(self):
+        rows = [row(symbol=f"S{i}", sector=f"Sec{i}", picked=(9, 40 + i), status="Triggered", triggered_at=at(10, i)) for i in range(3)]
+        self.px = {("EQ", f"S{i}"): 743.0 for i in range(3)}
         self.px["OPT"] = 19.0
-        self.step(rows, at(10, 5))
-        taken = [c for c in self.e.view()["candidates"] if c["decision"] == "taken"]
-        self.assertEqual(len(taken), 3)
-        self.assertIn("Room in the book", next(c for c in self.e.view()["candidates"] if c["decision"] == "skipped")["why"])
+        alerts = self.step(rows, at(10, 5))
+        dec = [c["decision"] for c in sorted(self.e.view()["candidates"], key=lambda c: c["symbol"])]
+        # the first trade uses the 50% capital (shares) and most of the 2% daily loss (options): the next ones can't fit
+        self.assertEqual(dec, ["taken", "skipped", "skipped"])
+        self.assertEqual(len(alerts), 1)                                   # no alert for what wasn't taken
+        why = next(c for c in self.e.view()["candidates"] if c["symbol"] == "S1")["why"]
+        self.assertIn("paper accounts didn't take it", why)
+        self.assertIn("capital limit", why)
+
+    def test_book_rule_still_applies(self):
+        self.e.cfg["max_open"] = 1
+        rows = [row(symbol="A", status="Triggered", triggered_at=at(10, 0)),
+                row(symbol="B", sector="IT", picked=(9, 50), status="Triggered", triggered_at=at(10, 1))]
+        self.px = {("EQ", "A"): 743.0, ("EQ", "B"): 743.0, "OPT": 1.0}
+        self.step(rows, at(10, 2))
+        self.assertIn("Room in the book", next(c for c in self.e.view()["candidates"] if c["symbol"] == "B")["why"])
 
 
 class Books(unittest.TestCase):
     def test_margin_short_leverage_and_deposit(self):
         eq, so = books(tempfile.mkdtemp())
         t = {"date": DAY, "setup": "eq_short", "in": "10:00", "m_in": 595, "leg": "SELL X", "px_in": 100.0, "sl": 101.0,
-             "target": 97.0, "risk_lot": 0.01, "side": -1}                         # tiny risk: leverage is the limit
+             "target": 97.0, "risk_lot": 0.01, "side": -1, "rr": 3.0}              # tiny risk: the capital rule is the limit
         eq.on_alert("X", {"kind": "entry", "trade": t}, 1)
         p = eq.report()["open"][0]
-        self.assertLessEqual(p["qty"] * 100.0, 5e6)                                   # at most 5× equity
+        self.assertLessEqual(p["qty"] * 100.0, 5e5)                                   # at most 50% of equity: no leverage
         self.assertEqual(eq.report()["cash"], 1e6)                                     # margin: nothing paid at entry
         eq.on_alert("X", {"kind": "exit", "trade": dict(t, px_out=99.0, out="10:30", m_out=625, why="T1")}, 1)
         self.assertGreater(eq.report()["closed"][0]["pnl"], 0)                         # short made money on a fall
