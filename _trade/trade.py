@@ -42,10 +42,11 @@ import screener                                         # noqa: E402
 import news as stocknews                                # noqa: E402
 import odds                                             # noqa: E402
 import best                                             # noqa: E402
+import webwatch                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "4 Dec 2026 · Best setups: every scan and check, one plain list with stock and option levels"
+VERSION = "5 Dec 2026 · Web addresses: self-repair in every updater, phone alert if one stops opening"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1334,6 +1335,18 @@ def best_loop():
         time.sleep(60 if t.weekday() < 5 and (9, 15) <= (t.hour, t.minute) < (15, 30) else 600)
 
 
+def web_watch_loop():
+    """Phone alert when one of the apps' web addresses stops opening (Dhan desk on the droplet only)."""
+    w = webwatch.Watch(lambda title, body, tag: PUSH.send(title, body, tag=tag) if PUSH else None)
+    time.sleep(90)
+    while True:
+        try:
+            w.check()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(300)
+
+
 # ---- rules mode -----------------------------------------------------------------------------
 RULES = None
 
@@ -2185,6 +2198,8 @@ def main():
     threading.Thread(target=STREAM.run, daemon=True).start()
     if SCANNER_ON:
         threading.Thread(target=best_loop, daemon=True).start()
+    if not KITE and not DEMO and os.path.isdir("/etc/caddy"):
+        threading.Thread(target=web_watch_loop, daemon=True).start()
     for fn in (keep_token, feed, sync_loop, instruments_loop, bot_loop, rules_loop, alerts_loop, share_token_loop):
         threading.Thread(target=fn, daemon=True).start()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
