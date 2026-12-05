@@ -57,6 +57,19 @@ same droplet), compactly:
 - **When the scanner stops scanning:** if its last scan failed, it's still scanning, or (in market hours) it hasn't
   scanned for 25 minutes, a box at the top shows the scanner's own message and the problems from its health report
   (Dhan token, last scan, stocks that couldn't be fetched), with **Scan now**. Picks from an earlier day are labelled.
+- **★ Best (Screener, opens first; `best.py`, `GET /api/best`):** one short list of the best intraday and swing
+  trades from every scan (Meridian's intraday and swing picks, HTF-KLB signals, Retest ✓ confirmations), with every
+  check applied behind the scenes and only the plain result on screen (owner: "just stock name, live price, entry,
+  stop-loss and targets both in equity and stock option", large type, no news or events shown). Each card: stock,
+  BUY/SELL, live price; Stock entry / SL / T1 / T2; the option (Meridian's plan, else a near-the-money call/put
+  priced from the live chain) with its entry / SL / T1 / T2, lot and live price; Buy/Sell stock and Buy option
+  buttons that open the ticket with SL and target filled. Dropped: F&O ban (NSE's daily list), results inside the
+  trade, scans disagreeing on the side, price through the stop or 0.6R past the entry, fewer than 2 of 3 timeframes
+  (daily, 1 h, 15 m) agreeing, an odds check (2,000 replays) averaging a loss. Scored: scans agreeing, all
+  timeframes agreeing, sector with/against, leading its sector, CPR side and width, gap holding or against, news
+  tone, event flags, against NIFTY, a losing HTF-KLB score band, the odds result, an option wall before T1. Shown:
+  score 60+, at most 8 intraday (9:15–15:15 only) and 6 swing, refreshed every minute in market hours. News and
+  event lines are gone from all Screener lists and the stock check (still weighed in Best).
 - **Odds check (order ticket, `odds.py`, `GET /api/odds`):** before a trade, the rest of the session replayed 10,000
   times from the stock's own 15-minute candles of the last ~20 sessions: each remaining candle drawn at random from
   the same time of day (±1 slot; the 09:15 gap candle never mixed), scaled to today's swings (0.5×–2×), checked
@@ -540,3 +553,15 @@ insights maths.
 - `static/`: the app (HTML, CSS, JavaScript)
 - `deploy/`: droplet installer, updater, web address (Caddy) and systemd units; `install-zerodha.sh` and
   `deploy/zerodha/` (service, updater) for the stand-alone Zerodha desk
+
+## Web addresses: self-repair and phone alert (5 Dec 2026)
+
+Every app's 5-minute updater (`deploy/update.sh` in each app folder) now checks that Caddy's main file
+`/etc/caddy/Caddyfile` still imports every `/etc/caddy/*.caddy` file. If something rewrote the main file and
+dropped lines (as happened on 5 Dec when another site was added), it puts the missing `import` lines back,
+checks the result with `caddy validate`, and reloads Caddy; if the result isn't valid it restores the file
+and leaves it alone. A lock stops two updaters doing it at once. Tested in `tests/test_keep_imports.py`.
+
+The Dhan desk (`webwatch.py`) asks the web server on the droplet for each app's address every 5 minutes.
+After two misses in a row it sends one phone notification ("… is not opening") and another when it's back.
+It doesn't run in demo or on the Zerodha desk.

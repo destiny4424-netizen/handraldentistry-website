@@ -244,6 +244,7 @@ function visibleKeys() {
   if (S.sheetKey && S.mini?.key === S.sheetKey) (S.mini.shown || []).forEach(k => keys.add(k));   // option chain prices, live
   if (S.ticket?.key) keys.add(S.ticket.key);
   if (S.tab === 'quick' && S.qk?.key) keys.add(S.qk.key);
+  if (S.tab === 'screener' && S.scSeg === 'best') (S.bestList || []).forEach(x => { if (x.key) keys.add(x.key); if (x.opt?.key) keys.add(x.opt.key); });
   return [...keys];
 }
 let quoteBusy = false;
@@ -1713,7 +1714,7 @@ function renderAuto(a) {
 S.qk = null;
 let qkUlsLoaded = false;
 // ---- screener: the Meridian scanner's intraday and swing picks --------------------------------------------
-S.scSeg = (() => { try { return localStorage.getItem('mt-scSeg') || (pref('scSwing', false) ? 'swing' : 'intraday'); } catch (e) { return 'intraday'; } })();
+S.scSeg = (() => { try { return localStorage.getItem('mt-scSeg2') || 'best'; } catch (e) { return 'best'; } })();
 let scUlsLoaded = false;
 async function loadScreener() {
   if (!scUlsLoaded) {
@@ -1750,7 +1751,6 @@ function scRows(rows, empty) {
       <div class="sc-top">${scoreBadge(x.score)}<b>${esc(x.sym)}</b> <span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side}</span>${x.nifty === 'against' ? '<span class="pill warn">against NIFTY</span>' : ''}${scStatus(x)}</div>
       ${scLevels(x)}
       ${x.opt ? `<div class="sc-opt">Option <b>${esc(x.opt.label)}</b> · entry ${px(x.opt.entry)} · SL <span class="down">${px(x.opt.sl)}</span> · T1 <span class="up">${px(x.opt.t1)}</span>${x.opt.lot ? ` · lot ${x.opt.lot}` : ''}</div>` : ''}
-      ${newsLine(x.sym, x.news, x.flags)}
       <div class="sc-btns"><button class="ghost sm" data-scs="${i}">Trade stock</button>${x.opt && x.opt.key ? `<button class="ghost sm" data-sco="${i}">Buy ${esc(x.opt.label)}</button>` : ''}<span class="muted small">tap for chart &amp; options</span></div>
     </div>`).join('')}</div>`;
 }
@@ -1831,7 +1831,7 @@ function renderKlbScan(el) {
         ${r.signal ? res(r) : '<span class="sc-st">crossed</span>'}</div>
       ${r.signal ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>TP <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>`
         : `<div class="sc-lv"><span>Closed <b>${px(r.close)}</b> ${r.side === 'BUY' ? 'above the green' : 'below the red'} line <b class="${r.side === 'BUY' ? 'up' : 'down'}">${px(r.level)}</b></span></div>
-           <div class="muted small">Not a signal: ${esc(r.why || '')}</div>`}${chk(r)}${newsLine(r.sym)}</div>`).join('')}</div>`
+           <div class="muted small">Not a signal: ${esc(r.why || '')}</div>`}${chk(r)}</div>`).join('')}</div>`
       : `<div class="muted small sc-empty">${only ? 'No HTF-KLB signals today yet.' : all.length ? `No crossing scores 50+ yet (${all.length} lower ones: tap Show all).` : 'No stock has crossed its green or red line today yet.'}</div>`}
     <div class="muted small sc-day">Good-volume stocks only (₹${(v.liq || {}).min_turnover_cr || 200} cr and ${(v.liq || {}).min_avg_lakh || 5} lakh shares a day on average, today at ${(v.liq || {}).min_rvol || 0.8}× the usual pace or more), each stock once a day.
       A crossing = a 15-minute candle closing beyond the previous 4-hour candle's high (green) or low (red).
@@ -1883,21 +1883,47 @@ function renderRetest(el) {
       <div class="sc-lv"><span>${esc(r.name)} <b class="${r.side === 'BUY' ? 'up' : 'down'}">${px(r.level)}</b></span><span>broke ${esc(r.broke)}</span>${r.rvol ? `<span>${r.rvol}× vol</span>` : ''}</div>
       ${r.status === 'confirmed' ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>Target <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>
         <div class="sc-btns"><button class="ghost sm" data-rtt="${rows.indexOf(r)}">Trade</button><span class="muted small">tap for chart &amp; options</span></div>` : ''}
-      ${newsLine(r.sym)}</div>`).join('')}</div>`;
+      </div>`).join('')}</div>`;
     n += g.length;
   }
   if (!n) html += `<div class="muted small sc-empty">No breakouts of key levels or golden crosses today yet.</div>`;
   html += `<div class="muted small sc-day">A breakout counts only when a 15-minute candle CLOSES beyond the level, price then comes back to the level within 2 hours and no candle closes back through it, and then a candle closes beyond that retest candle's high (low for sells). That's the ✅ — and the alert. Closing back through the level is a fake-out; no retest within 2 hours is not chased. Stop just past the retest; target the next level (1.5–3R) or 2R.</div>`;
   el.innerHTML = html;
 }
+// ---- Best: every scan and every check behind it; on screen only the stock, its live price and the levels ----
+async function loadBest() {
+  try { S.best = await api('/api/best'); } catch (e) { S.best = {error: e.message}; }
+  if (S.tab === 'screener' && S.scSeg === 'best') { renderScreener(); pollQuotes(); }
+}
+function bxLevels(name, x, key) {
+  return `<div class="bx-lv"><div class="bx-k">${name}${key ? ` <b class="bx-ltp" data-q="${esc(key)}">${px(S.quotes[key]?.ltp)}</b>` : ''}</div>
+    <div class="bx-n"><span>Entry<b>${px(x.entry)}</b></span><span>SL<b class="down">${px(x.sl)}</b></span><span>T1<b class="up">${px(x.t1)}</b></span><span>T2<b class="up">${px(x.t2 || x.t1)}</b></span></div></div>`;
+}
+function bxCards(rows, off, empty) {
+  if (!rows.length) return `<div class="muted bx-empty">${empty}</div>`;
+  return rows.map((x, j) => { const i = off + j; return `<div class="bx" data-bxi="${i}">
+    <div class="bx-top"><b class="bx-sym">${esc(x.sym)}</b><span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side}</span>
+      <b class="bx-px" ${x.key ? `data-q="${esc(x.key)}"` : ''}>${px(S.quotes[x.key]?.ltp)}</b></div>
+    ${bxLevels('Stock', x)}
+    ${x.opt ? bxLevels(esc(x.opt.label) + (x.opt.lot ? ` <span class="muted">· lot ${x.opt.lot}</span>` : ''), x.opt, x.opt.key) : '<div class="muted bx-noopt">Option: no liquid strike right now</div>'}
+    ${x.key || (x.opt && x.opt.key) ? `<div class="bx-btns">${x.key ? `<button class="${x.side === 'BUY' ? 'b-buy' : 'b-sell'}" data-bxs="${i}">${x.side === 'BUY' ? 'Buy' : 'Sell'} stock</button>` : ''}
+      ${x.opt && x.opt.key ? `<button class="b-buy" data-bxo="${i}">Buy ${esc(x.opt.label.split(' ').slice(-2).join(' '))}</button>` : ''}</div>` : ''}
+  </div>`; }).join('');
+}
+function renderBest(el) {
+  const v = S.best;
+  if (!v) { el.innerHTML = '<div class="muted">Finding the best setups…</div>'; return; }
+  if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
+  const a = v.intraday || [], b = v.swing || [];
+  S.bestList = [...a, ...b];
+  el.innerHTML = `<div class="bx-head">Intraday</div>${bxCards(a, 0, v.market === false ? 'Intraday setups show from 9:30 to 3:15 on market days.' : 'No intraday setup passes every check right now.')}
+    <div class="bx-head">Swing</div>${bxCards(b, a.length, 'No swing setup passes every check today.')}
+    ${v.at ? `<div class="muted small bx-at">Checked ${esc(v.at)} · tap a stock for its chart</div>` : ''}`;
+}
 function renderScreener() {
   const v = S.sc, seg = S.scSeg, el = $('#scBody');
-  setTimeout(() => {                                        // news for the stocks on screen, once
-    const syms = seg === 'klb' ? (S.klbList || []).map(x => x.sym) : seg === 'retest' ? (S.rtList || []).map(x => x.sym) : (S.scList || []).map(x => x.sym);
-    const missing = syms.filter(s => !(s in S.news));
-    if (missing.length) loadNews(missing, () => { if (S.tab === 'screener') renderScreener(); });
-  }, 0);
   $$('#scSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === seg));
+  if (seg === 'best') { if (!S.best) loadBest(); return renderBest(el); }
   if (seg === 'klb') { if (!S.klbScan) loadKlbScan(); return renderKlbScan(el); }
   if (seg === 'retest') { if (!S.retest) loadRetest(); return renderRetest(el); }
   if (!v) return;
@@ -1962,7 +1988,7 @@ function renderLookup(r) {
       <button class="lk-close" aria-label="Close">✕</button></div>
     <div class="section-title">Intraday</div>${intra}
     <div class="section-title">Swing</div>${sw}
-    <div class="section-title">News &amp; events</div><div id="lkNews">${newsBlock(r.sym)}</div>
+
     <div class="muted small" style="margin-top:6px">By the Meridian scanner's rules. Entry is a trigger: wait for price to cross it.</div></div>`;
 }
 async function runLookup() {
@@ -1974,7 +2000,6 @@ async function runLookup() {
   try { r = await api('/api/lookup?sym=' + encodeURIComponent(sym)); } catch (e) { r = {error: e.message}; }
   btn.disabled = false; btn.textContent = 'Check';
   renderLookup(r);
-  if (r && r.ok) loadNews([r.sym], () => { if ($('#lkNews')) $('#lkNews').innerHTML = newsBlock(r.sym); });
 }
 $('#scLook').onsubmit = e => { e.preventDefault(); $('#scSym').blur(); runLookup(); };
 $('#scSym').addEventListener('change', () => { if ($('#scUls').querySelector(`option[value="${CSS.escape($('#scSym').value.trim().toUpperCase())}"]`)) runLookup(); });
@@ -1988,8 +2013,8 @@ $('#scOut').onclick = e => {
 };
 $('#scSeg').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
-  S.scSeg = b.dataset.v; try { localStorage.setItem('mt-scSeg', S.scSeg); } catch (er) { /* private mode */ }
-  renderScreener(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest();
+  S.scSeg = b.dataset.v; try { localStorage.setItem('mt-scSeg2', S.scSeg); } catch (er) { /* private mode */ }
+  renderScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest();
 };
 $('#scBody').onclick = async e => {
   if (e.target.closest('#scScanNow')) {
@@ -1999,6 +2024,17 @@ $('#scBody').onclick = async e => {
   }
   if (e.target.closest('#scRunBt')) {
     try { await api('/api/screener/backtest', {}); toast('Backtest started on the scanner. It takes a few minutes.', 'ok', 6000); } catch (er) { toast(er.message, 'bad'); }
+    return;
+  }
+  const bxs = e.target.closest('[data-bxs]'), bxo = e.target.closest('[data-bxo]'), bxc = e.target.closest('[data-bxi]');
+  if (bxs || bxo || bxc) {                                  // Best: trade the stock or its option, or open the chart
+    const x = (S.bestList || [])[+(bxs || bxo || bxc).dataset[bxs ? 'bxs' : bxo ? 'bxo' : 'bxi']]; if (!x) return;
+    const t2 = x.t2 && x.t2 !== x.t1 ? ` / ₹${px(x.t2)}` : '';
+    if (bxs) return openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.t1),
+      note: `${x.sym}: ${x.side === 'BUY' ? 'buy' : 'sell'} ~₹${px(x.entry)} · SL ₹${px(x.sl)} · targets ₹${px(x.t1)}${t2}.`});
+    if (bxo && x.opt) return openTicket(x.opt.key, 'BUY', {sl: String(x.opt.sl), target: String(x.opt.t1),
+      note: `${x.opt.label}: buy ~₹${px(x.opt.entry)} · SL ₹${px(x.opt.sl)} · targets ₹${px(x.opt.t1)} / ₹${px(x.opt.t2)} (when ${x.sym} is at ₹${px(x.entry)}).`});
+    if (x.key) return openInstrument(x.key, '15');
     return;
   }
   const sxp = e.target.closest('[data-sxi]');
@@ -2029,7 +2065,7 @@ $('#scBody').onclick = async e => {
   openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.t1),
     note: `Screener: ${x.side === 'BUY' ? 'buy above' : 'sell below'} ₹${px(x.entry)} · SL ₹${px(x.sl)} · exit ${t}. Stop-loss and target 1 are filled in.`});
 };
-setInterval(() => { if (!document.hidden && S.tab === 'screener') { loadScreener(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); } }, 20000);
+setInterval(() => { if (!document.hidden && S.tab === 'screener') { loadScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); } }, 20000);
 
 async function loadQuick() {
   if (!qkUlsLoaded) {

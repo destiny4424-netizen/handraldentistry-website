@@ -514,6 +514,18 @@ function check(ok, what) {
 
   // Screener: the Meridian scanner's picks (trade.py --demo runs the real scanner in its demo mode)
   await page.click('#tabs button[data-tab="screener"]');
+  // ★ Best opens first: every scan and check behind it; on screen only stock, live price, stock and option levels
+  const bestOk = await page.waitForFunction(() => /Intraday/.test((document.querySelector('#scBody .bx-head') || {}).textContent || '')
+    && document.querySelectorAll('#scBody .bx-head').length === 2, null, {timeout: 90000, polling: 1000}).then(() => true, () => false);
+  await page.waitForSelector('#scBody .bx', {timeout: 60000}).catch(() => {});
+  const bx = await page.$$eval('#scBody .bx', cs => cs.map(c => c.textContent.replace(/\s+/g, ' ')));
+  check(bestOk && await page.$eval('#scSeg button.on', b => b.dataset.v) === 'best' && bx.length > 0 &&
+    bx.every(t => /Stock\s*Entry\s*[\d,.]+\s*SL\s*[\d,.]+\s*T1\s*[\d,.]+\s*T2\s*[\d,.]+/.test(t) && !/news|result|📅/i.test(t)),
+    `screener: ★ Best first, plain cards with stock entry / SL / T1 / T2 (${bx.length} setups)`);
+  check(bx.some(t => / (CE|PE)\b.*Entry\s*[\d,.]+\s*SL\s*[\d,.]+\s*T1\s*[\d,.]+/.test(t)), 'screener: Best cards show the option with its entry / SL / targets');
+  check(await page.$eval('.bx .bx-sym', e => parseFloat(getComputedStyle(e).fontSize)) >= 20, 'screener: Best in large type');
+  await shot('28a-screener-best');
+  await page.click('#scSeg button[data-v="intraday"]');
   const scOk = await page.waitForFunction(() => document.querySelector('#scBody .sc-row') && document.querySelector('.sc-stats'),
     null, {timeout: 90000, polling: 1000}).then(() => true, () => false);
   check(scOk, 'screener: intraday picks and the performance / backtest table');
@@ -527,9 +539,8 @@ function check(ok, what) {
     await shot('29-screener-swing');
     await page.click('#scSeg button[data-v="intraday"]');
     const pick = await page.evaluate(() => { S.sc.intraday.rows[0].key = 'NSE_EQ:3045'; renderScreener(); return S.sc.intraday.rows[0]; });
-    const newsOk = await page.waitForFunction(() => /\(demo\).*order|📅/.test((document.querySelector('.sc-row .sc-news') || {}).textContent || ''),
-      null, {timeout: 15000}).then(() => true, () => false);
-    check(newsOk, 'screener: a pick shows its upcoming event and latest headline / deal');
+    await page.waitForTimeout(1500);
+    check(!(await page.$('.sc-row .sc-news')), 'screener: no news or event lines on the lists');
     check(!pick.opt || (await page.textContent('.sc-row')).includes(pick.opt.label), "screener: a pick shows the scanner's option plan");
     await page.click('.sc-row .sc-top b');
     await page.waitForSelector('#miniChain .mini-chain', {timeout: 20000});

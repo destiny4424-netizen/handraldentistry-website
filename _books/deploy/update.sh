@@ -36,6 +36,7 @@ main() {
   ensure_packages
   ensure_node_patched
   update_code
+  keep_imports
   watchdog
 }
 
@@ -139,6 +140,33 @@ need() {
 }
 
 log() { echo "$*"; }
+
+# Every app's web address must stay in Caddy's main file. On 5 Dec 2026 a hand-made site replaced
+# /etc/caddy/Caddyfile and cut 8 apps' addresses off for hours. Each run puts back any missing
+# "import /etc/caddy/<app>.caddy" line, for every app, not only this one (any updater repairs all).
+# One at a time (lock), and nothing is reloaded unless Caddy says the result is valid.
+keep_imports() {
+  local dir=${CADDY_DIR:-/etc/caddy}
+  local main_cf="$dir/Caddyfile"
+  [ -f "$main_cf" ] && command -v caddy >/dev/null 2>&1 || return 0
+  (
+    flock -w 30 9 || exit 0
+    added=""
+    for f in "$dir"/*.caddy; do
+      [ -f "$f" ] || continue
+      grep -qF "import $f" "$main_cf" || added="$added $f"
+    done
+    [ -n "$added" ] || exit 0
+    cp "$main_cf" "$main_cf.before-repair"
+    for f in $added; do printf '\nimport %s\n' "$f" >> "$main_cf"; done
+    if caddy validate --config "$main_cf" --adapter caddyfile >/dev/null 2>&1; then
+      systemctl reload caddy && log "Web addresses put back in Caddy:$added"
+    else
+      cp "$main_cf.before-repair" "$main_cf"
+      log "Web addresses missing from Caddy ($added) but adding them is not valid; left it as it was."
+    fi
+  ) 9>"${CADDY_LOCK:-/run/lock/handral-caddy.lock}"
+}
 
 healthy() {
   local i
