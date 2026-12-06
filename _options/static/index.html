@@ -96,6 +96,24 @@
   .bar span { display: block; height: 100%; }
   .legrow { display: grid; grid-template-columns: 90px 70px minmax(0, 1fr) 70px 70px 36px; gap: 6px; align-items: center; margin: 6px 0; }
   .legrow select, .legrow input { padding: 6px 6px; font-size: 13px; width: 100%; }
+  .fp { max-height: 72vh; overflow: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: 12px; }
+  .fp table { width: auto; font-size: 11.5px; }
+  .fp th, .fp td { padding: 2px 6px; border-bottom: 1px solid rgba(255,255,255,.03); text-align: center; }
+  .fp th { z-index: 2; } .fp td.px, .fp th.px { position: sticky; left: 0; background: var(--panel); z-index: 1; text-align: right; color: var(--muted); border-right: 1px solid var(--line); }
+  .fp th.px { z-index: 3; }
+  .fp td.c { min-width: 78px; border-left: 3px solid transparent; color: #cfc9bc; }
+  .fp td.c.up { border-left-color: rgba(47,163,125,.75); } .fp td.c.dn { border-left-color: rgba(217,83,79,.75); }
+  .fp td.c.poc { outline: 1px solid var(--gold); outline-offset: -1px; }
+  .fp td.c.last { box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); }
+  .fp b.bi { color: #6fe0b5; } .fp b.si { color: #ff9a96; }
+  .fp tr.ft td { position: sticky; background: var(--card); font-weight: 600; border-bottom: 0; }
+  .fp tr.ft td.px { z-index: 2; }
+  .fp tr.now td.px { color: var(--gold-hi); font-weight: 700; }
+  .ladder { display: grid; grid-template-columns: 1fr auto auto auto 1fr; gap: 3px 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; align-items: center; }
+  .ladder .q { height: 14px; border-radius: 3px; } .ladder .qb { background: rgba(47,163,125,.55); justify-self: end; } .ladder .qa { background: rgba(217,83,79,.55); }
+  .prof { display: grid; grid-template-columns: auto 1fr auto; gap: 1px 8px; font-size: 11.5px; font-variant-numeric: tabular-nums; max-height: 420px; overflow-y: auto; }
+  .prof .pb { display: flex; height: 11px; align-self: center; } .prof .pb span { display: block; height: 100%; }
+  .prof .va { color: var(--text); } .prof .pc { color: var(--gold-hi); font-weight: 700; }
   @media (max-width: 560px) {
     .legrow { grid-template-columns: 1fr 1fr 1fr; }
     .kpi .v { font-size: 18px; }
@@ -177,6 +195,7 @@
   <button class="tab" data-p="plans">Trade plans</button>
   <button class="tab" data-p="paper">Paper account</button>
   <button class="tab" data-p="stocks">Stocks</button>
+  <button class="tab" data-p="flow">Order flow</button>
   <button class="tab" data-p="bt">Backtest</button>
   <button class="tab" data-p="lab">Price lab</button>
   <button class="tab" data-p="build">Strategy builder</button>
@@ -339,6 +358,43 @@
       </div>
       <p class="sub" style="margin-top:10px">Reset clears every paper trade and starts again with the starting money. Add money keeps every
         trade and raises the starting money by the same amount, so the return stays honest.</p>
+    </div>
+  </section>
+
+  <!-- ORDER FLOW -->
+  <section class="page" id="p-flow">
+    <div class="panel">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <div><h2 id="ofTitle">Order flow · footprint</h2><p class="sub" style="margin:0" id="ofFeed">Loading…</p></div>
+        <div class="row" style="align-items:center">
+          <div class="seg" id="ofTf"><button data-tf="1">1m</button><button data-tf="3">3m</button><button data-tf="5" class="on">5m</button><button data-tf="15">15m</button></div>
+          <select id="ofRow" aria-label="Row size"><option value="0">Rows: auto</option><option value="1">1 pt</option><option value="2">2 pts</option>
+            <option value="5">5 pts</option><option value="10">10 pts</option><option value="20">20 pts</option><option value="50">50 pts</option></select>
+          <select id="ofLast" aria-label="Candles shown"><option value="24">Last 24</option><option value="48">Last 48</option><option value="0">Whole day</option></select>
+        </div>
+      </div>
+    </div>
+    <div class="kpis" id="ofKpis"></div>
+    <div class="panel"><h2>What the flow says</h2><ul class="summary" id="ofRead"><li class="mut">Loading…</li></ul></div>
+    <div class="panel" style="margin-top:14px">
+      <h2>Footprint</h2>
+      <p class="sub">Each cell is <b>sellers × buyers</b> in lots at that price: sellers hit the bid, buyers lifted the offer. Green or red shading = which side
+        won that cell. <b class="pos">Bold green</b> buyer number = buy imbalance (≥3× the sellers one row lower), <b class="neg">bold red</b> = sell imbalance.
+        Gold outline = the candle's point of control (most volume). The left edge shows the candle body (green up, red down).</p>
+      <div class="fp" id="ofGrid"></div>
+      <div class="legend"><span>Footer rows: Δ delta (buy − sell) · CVD cumulative delta · Vol · Bid% share of top-5 book quantity on the bid</span></div>
+    </div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="panel"><h2>Order book now</h2><p class="sub" id="ofBookSub">Top 5 bids and offers of the future.</p><div id="ofBook"></div></div>
+      <div class="panel"><h2>Day's volume profile</h2><p class="sub">Volume at each price today (green buyers, red sellers). Gold = point of control; bright prices = the 70% value area.</p><div class="prof" id="ofProf"></div></div>
+    </div>
+    <div class="panel" style="margin-top:14px">
+      <h2>How this is worked out (and its limits)</h2>
+      <p class="sub" style="margin:0">Dhan's feed sends the futures' last price, total volume and 5-level book about once a second, not every trade. The volume
+        that traded since the last packet is put at the last price, and called a buy if it traded at or above the previous best offer, a sell at or below the
+        previous best bid (in between: nearer side, else the tick rule). It is a close approximation of a true footprint, not exact: in a busy second
+        several prices trade and get lumped at one. It is live only (Dhan keeps no history of it), so it is for reading the market, not yet a tested
+        trade rule. The server opens one extra Dhan feed connection for it from 9:00 to 15:35 (Dhan allows 5 per account).</p>
     </div>
   </section>
 
@@ -531,7 +587,7 @@ function lineChart(box, series, o = {}) {
   box.innerHTML = ""; const W = 640, H = o.h || 260, L = 54, Rr = 24, T = 12, B = 34;
   const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": o.label || "chart"}, box);
   const xs = series.flatMap(s => s.pts.map(p => p[0])), ys = series.flatMap(s => s.pts.map(p => p[1])).concat(o.yIncl || []);
-  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); if (y0 === y1) { y0 -= 1; y1 += 1; }
+  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); if (y0 === y1) { y0 -= 1; y1 += 1; } if (x0 === x1) { x0 -= 1; x1 += 1; }
   const pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
   const X = x => L + (o.xRev ? (x1 - x) : (x - x0)) / (x1 - x0) * (W - L - Rr), Y = y => T + (y1 - y) / (y1 - y0) * (H - T - B);
   for (const t of niceTicks(y0, y1, 5)) { el("line", {x1: L, x2: W - Rr, y1: Y(t), y2: Y(t), stroke: "#252b35"}, svg); txt(svg, L - 6, Y(t) + 4, (o.yfmt || fmt)(t), {"text-anchor": "end"}); }
@@ -1163,8 +1219,90 @@ function renderLearn() {
   $("lrn2").innerHTML = v.rv20 == null ? "" : `This week: IV ${v.atm_iv}% vs realised ${v.rv20}%. At realised volatility the ATM straddle would be worth about ${fmt(v.fair_straddle, 1)} instead of ${fmt(v.straddle, 1)}. ${esc(v.verdict || "")}`;
 }
 
+// ── Order flow (footprint of the near-month future) ───────────────────────────────────────────
+let OF = null, ofTf = +store.get("ofTf", 5), ofBusy = false;
+$("ofRow").value = store.get("ofRow", "0"); $("ofLast").value = store.get("ofLast", "24");
+document.querySelectorAll("#ofTf button").forEach(b => b.classList.toggle("on", +b.dataset.tf === ofTf));
+$("ofTf").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; ofTf = +b.dataset.tf; store.set("ofTf", ofTf);
+  document.querySelectorAll("#ofTf button").forEach(x => x.classList.toggle("on", x === b)); OF = null; loadFlow(); });
+["ofRow", "ofLast"].forEach(id => $(id).onchange = () => { store.set(id, $(id).value); OF = null; loadFlow(); });
+async function loadFlow() {
+  if (ofBusy) return; ofBusy = true; const ix = IX;
+  try {
+    const d = await api(`/api/orderflow?index=${ix}&tf=${ofTf}&row=${$("ofRow").value}&last=${$("ofLast").value}`);
+    if (ix === IX) { const first = !OF; OF = d; renderFlow(first); }
+  } catch (e) { $("ofFeed").textContent = e.message; } finally { ofBusy = false; }
+}
+function renderFlow(first) {
+  const d = OF, cs = d.candles, last = cs[cs.length - 1];
+  $("ofTitle").textContent = `${IX === "NIFTY" ? "NIFTY" : "BANK NIFTY"} futures · order flow`;
+  $("ofFeed").innerHTML = `${d.live ? "" : '<span class="chip demo">demo</span> '}${esc(d.feed)}${d.future ? ` · near-month future, expiry ${esc(d.future.expiry)}` : ""}${d.day ? ` · ${esc(d.day)}` : ""}`;
+  const b = d.book, sgn = x => (x > 0 ? "+" : "") + fmt(x);
+  $("ofKpis").innerHTML = [
+    ["Day delta", `<span class="${cls(d.delta)}">${sgn(d.delta)}</span>`, `buyers ${fmt(d.buy)} · sellers ${fmt(d.sell)} lots`],
+    ["Last candle", last ? `<span class="${cls(last.delta)}">${sgn(last.delta)}</span>` : "–", last ? `${last.at} · ${fmt(last.vol)} lots · POC ${fmt(last.poc)}` : "waiting for 9:15"],
+    ["Price", last ? fmt(last.c, 1) : "–", last ? `day ${fmt(Math.min(...cs.map(c => c.l)), 1)} – ${fmt(Math.max(...cs.map(c => c.h)), 1)}` : ""],
+    ["Book pressure", b && b.top_pct != null ? `<span class="${b.top_pct >= 55 ? "pos" : b.top_pct <= 45 ? "neg" : ""}">${b.top_pct}% bid</span>` : "–",
+      b ? `whole book ${b.all_pct ?? "–"}% bid · ${esc(b.at)}` : "no book yet"],
+  ].map(([l, v, s]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+  $("ofRead").innerHTML = d.reading.map(t => `<li>${esc(t)}</li>`).join("");
+  // the grid: one column per candle, one row per price, shared price axis
+  const g = $("ofGrid");
+  if (!cs.length) { g.innerHTML = '<p class="sub" style="padding:12px;margin:0">The footprint fills from the live feed after 9:15.</p>'; }
+  else {
+    const row = d.row, hi = Math.max(...cs.map(c => c.rows.length ? c.rows[0].p : c.h)), lo = Math.min(...cs.map(c => c.rows.length ? c.rows[c.rows.length - 1].p : c.l));
+    const maxv = Math.max(1, ...cs.flatMap(c => c.rows.map(r => r.buy + r.sell)));
+    const at = cs.map(c => Object.fromEntries(c.rows.map(r => [r.p.toFixed(2), r])));
+    const nowP = last.rows.length ? last.rows.reduce((a, r) => Math.abs(r.p - last.c) < Math.abs(a - last.c) && r.p <= last.c ? r.p : a, last.rows[last.rows.length - 1].p) : null;
+    let h = `<table><tr><th class="px">Price</th>${cs.map(c => `<th${c.div ? ` title="${esc(c.div)}"` : ""}>${c.at}${c.div ? " ⚠" : ""}</th>`).join("")}</tr>`;
+    for (let p = hi; p >= lo - 1e-6; p = +(p - row).toFixed(2)) {
+      h += `<tr${p === nowP ? ' class="now"' : ""}><td class="px">${fmt(p, row < 1 ? 1 : 0)}</td>`;
+      cs.forEach((c, i) => {
+        const r = at[i][p.toFixed(2)];
+        if (!r) { h += "<td></td>"; return; }
+        const tot = r.buy + r.sell, dlt = r.buy - r.sell, a = tot ? (0.08 + 0.5 * tot / maxv) * Math.min(1, Math.abs(dlt) / tot * 1.6) : 0;
+        const bg = dlt > 0 ? `rgba(47,163,125,${a.toFixed(2)})` : dlt < 0 ? `rgba(217,83,79,${a.toFixed(2)})` : "transparent";
+        const lowB = Math.min(c.o, c.c), hiB = Math.max(c.o, c.c), body = p + row > lowB && p <= hiB ? (c.c >= c.o ? " up" : " dn") : "";
+        const sell = r.si ? `<b class="si">${fmt(r.sell)}</b>` : fmt(r.sell), buy = r.bi ? `<b class="bi">${fmt(r.buy)}</b>` : fmt(r.buy);
+        h += `<td class="c${body}${c.poc === r.p ? " poc" : ""}${i === cs.length - 1 && p === nowP ? " last" : ""}" style="background:${bg}">${sell} × ${buy}</td>`;
+      });
+      h += "</tr>";
+    }
+    const foot = [["Δ", c => `<span class="${cls(c.delta)}">${sgn(c.delta)}</span>`], ["CVD", c => `<span class="${cls(c.cvd)}">${sgn(c.cvd)}</span>`],
+                  ["Vol", c => fmt(c.vol)], ["Bid%", c => c.bidpct == null ? "–" : `<span class="${c.bidpct >= 55 ? "pos" : c.bidpct <= 45 ? "neg" : ""}">${c.bidpct}</span>`]];
+    foot.forEach(([l, f]) => { h += `<tr class="ft"><td class="px">${l}</td>${cs.map(c => `<td>${f(c)}</td>`).join("")}</tr>`; });
+    const keepX = !first && g.scrollLeft + g.clientWidth < g.scrollWidth - 4 ? g.scrollLeft : null, keepY = !first ? g.scrollTop : null;
+    g.innerHTML = h + "</table>";
+    let off = 0;                                               // footer rows stick to the bottom, stacked
+    [...g.querySelectorAll("tr.ft")].reverse().forEach(tr => { tr.querySelectorAll("td").forEach(td => td.style.bottom = off + "px"); off += tr.offsetHeight; });
+    g.scrollLeft = keepX ?? g.scrollWidth;                     // newest candles on the right, in view
+    if (keepY != null) g.scrollTop = keepY;
+    else { const tr = g.querySelector("tr.now"); if (tr) g.scrollTop = Math.max(0, tr.offsetTop - g.clientHeight / 2); }
+  }
+  // book ladder
+  if (b) {
+    const mx = Math.max(1, ...b.bids.map(x => x[1]), ...b.asks.map(x => x[1]));
+    $("ofBookSub").textContent = `Top 5 bids and offers at ${b.at}. Top 5: ${fmt(b.top_bid)} lots bid vs ${fmt(b.top_ask)} offered · whole book ${fmt(b.tbq)} vs ${fmt(b.tsq)}.`;
+    $("ofBook").innerHTML = `<div class="ladder"><span class="mut" style="text-align:right">bids</span><span class="mut">lots (orders)</span><span class="mut" style="text-align:center">bid · offer</span><span class="mut">lots (orders)</span><span class="mut">offers</span>` +
+      b.bids.map((x, i) => { const y = b.asks[i] || [null, 0, 0]; return `<div class="q qb" style="width:${(100 * x[1] / mx).toFixed(0)}%" title="${fmt(x[1])} lots"></div>
+        <span class="pos">${fmt(x[1])} <span class="mut">(${x[2]})</span></span><span style="text-align:center">${fmt(x[0], 2)} · <b>${fmt(y[0], 2)}</b></span>
+        <span class="neg">${fmt(y[1])} <span class="mut">(${y[2]})</span></span><div class="q qa" style="width:${(100 * y[1] / mx).toFixed(0)}%" title="${fmt(y[1])} lots"></div>`; }).join("") + "</div>" +
+      `<div class="bar" style="margin-top:12px;height:10px"><span style="width:${b.top_pct ?? 50}%;background:var(--bull)"></span><span style="flex:1;background:var(--bear)"></span></div>
+       <p class="sub" style="margin:6px 0 0">${b.top_pct ?? "–"}% of the top-5 quantity is on the bid. Resting orders can be pulled at any moment, so read this with the delta, not alone.</p>`;
+  } else { $("ofBookSub").textContent = "No order book yet (it comes with the live feed)."; $("ofBook").innerHTML = ""; }
+  // profile
+  const pr = d.profile;
+  if (pr.rows.length) {
+    const mx = Math.max(1, ...pr.rows.map(r => r.buy + r.sell));
+    $("ofProf").innerHTML = pr.rows.map(r => `<span class="${r.p === pr.poc ? "pc" : r.p >= pr.val && r.p <= pr.vah ? "va" : "mut"}">${fmt(r.p)}</span>
+      <div class="pb"><span style="width:${(100 * r.buy / mx).toFixed(1)}%;background:rgba(47,163,125,.7)"></span><span style="width:${(100 * r.sell / mx).toFixed(1)}%;background:rgba(217,83,79,.7)"></span></div>
+      <span class="mut">${fmt(r.buy + r.sell)}</span>`).join("");
+  } else $("ofProf").innerHTML = '<p class="sub" style="margin:0">No volume yet.</p>';
+}
+setInterval(() => { if (!document.hidden && $("p-flow").classList.contains("on") && OF && OF.live) loadFlow(); }, 5000);
+
 // ── Wiring ────────────────────────────────────────────────────────────────────────────────────
-function go(p) { if (p === "plans") setTimeout(pollQuotes, 50); if (p === "stocks") setTimeout(loadStocks, 50); document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
+function go(p) { if (p === "flow") setTimeout(loadFlow, 50); if (p === "plans") setTimeout(pollQuotes, 50); if (p === "stocks") setTimeout(loadStocks, 50); document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
 $("tabs").addEventListener("click", e => { const b = e.target.closest(".tab"); if (b) go(b.dataset.p); });
 $("expiry").onchange = () => { store.set("expiry." + IX, $("expiry").value); seeded = false; legs = []; load(); };
 $("ixSwitch").addEventListener("click", e => {
@@ -1172,7 +1310,7 @@ $("ixSwitch").addEventListener("click", e => {
   IX = b.dataset.ix; store.set("index", IX); D = null; BT = null; seeded = false; legs = []; chainTable.done = false;
   $("expiry").innerHTML = ""; $("btOut").innerHTML = ""; $("summary").innerHTML = '<li class="mut">Loading…</li>';
   ["kpis", "oiChart", "painChart", "flowSplit", "flowTbl", "chainTbl", "buyPlans", "spreadPlans", "gexBox"].forEach(id => $(id).innerHTML = "");
-  relabel(); load(); btLoad(); loadSignals(); loadBtst();
+  relabel(); load(); btLoad(); loadSignals(); loadBtst(); OF = null; $("ofGrid").innerHTML = ""; if ($("p-flow").classList.contains("on")) loadFlow();
 });
 async function status() {
   try { const r = await fetch("/api/status", {credentials: "same-origin"}); if (!r.ok) return; const d = await r.json();

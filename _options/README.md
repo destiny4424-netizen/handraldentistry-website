@@ -174,6 +174,32 @@ as text and falls back to its own copy. A new year's dates added there reach the
 - **Banner:** today's event, the paused minutes, whether BTST is off tonight, and what's coming in the next 10 days.
 - **Backtest:** past event days are replayed with the same rules.
 
+## Order flow (footprint of the futures)
+
+The **Order flow** tab shows the NIFTY and BANK NIFTY near-month futures as footprint candles (1, 3, 5 or 15 minutes):
+at each price row, lots sold at the bid × lots bought at the offer, shaded by which side won. It also shows:
+- delta (buy − sell) and cumulative delta (CVD);
+- each candle's point of control (gold outline);
+- diagonal imbalances: one side ≥ 3× the other, at least 2 lots (bold), and stacks of three or more;
+- a warning (⚠) on a new day high made on selling, or a new low made on buying;
+- the live 5-level order book with bid/offer pressure;
+- the day's volume profile with its 70% value area;
+- a few plain sentences on what the flow says.
+
+**How it is worked out.** Dhan's feed does not send every trade. About once a second it sends the last price, the
+day's volume and the 5-level book. The volume traded since the last packet is placed at the last price. It counts as a
+buy if it traded at or above the previous best offer, and as a sell at or below the previous best bid. In between, it
+goes to the nearer side; failing that, the tick rule decides. This is a close approximation of a true footprint, not
+an exact one. It is also **live only**: Dhan keeps no history of it, so it cannot be backtested. It is for reading
+the market, not a trade rule yet.
+
+**The feed.** The server opens one extra connection to Dhan's live feed (Dhan allows 5 per account; Meridian and the
+desk use some of them). It is open only from 9:00 to 15:35 on weekdays, subscribed in full mode to the two futures.
+The futures ids come from Dhan's instrument list (`FUTIDX`, nearest expiry). Today's footprint is saved every 30 s
+under `OPT_DATA_DIR/orderflow/`, so a restart in the day carries on; the last ten days are kept. To switch the feed
+off, set `OPT_ORDERFLOW=0`. With no keys, or `--demo`, a made-up session is shown instead. Code: `orderflow.py`;
+the feed is `stream.py` and `wsclient.py`, copied from `_trade`.
+
 ## Paper trading account
 The **Paper account** tab is a pretend account that takes every live trade alert, for NIFTY and BANK NIFTY, with fake money.
 Nothing is sent to Dhan.
@@ -200,6 +226,7 @@ Nothing is sent to Dhan.
 - `paper.py`: the paper trading accounts (index options, shares, stock options).
 - `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).
 - `webpush.py`: phone notifications (a copy of `_trade/webpush.py`; needs python3-cryptography, which the installer adds).
+- `orderflow.py`: order flow / footprint (classification, candles, imbalances, profile, demo day); `stream.py`, `wsclient.py`: Dhan's live feed (copies from `_trade`).
 - `gex.py`: dealer gamma (a copy of `_scanner/gex.py`'s analysis, so this app stands alone).
 - `static/index.html`: the page; `static/manifest.webmanifest`, `static/sw.js`, `static/icon.*`: the home-screen app.
 - `deploy/`: droplet install, updater, web address.
