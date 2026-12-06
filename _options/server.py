@@ -20,6 +20,7 @@ Environment:
                             owner's choice); Dhan keys can't be changed from the web there (Meridian's are used)
   OPT_DEMO=1                demo data even with keys
   OPT_PUBLIC_URL            the app's https address (identifies this server to the phone push services)
+  OPT_ORDERFLOW=0           don't open the live feed for the Order flow tab (one Dhan feed connection, 9:00-15:35)
 Only Python's standard library is used, plus python3-cryptography for phone notifications (optional).
 
 Trade alerts: in market hours the server snapshots both chains just after each 5-minute candle closes and runs the
@@ -45,8 +46,10 @@ import gex
 import livewatch
 import optionbacktest
 import optionlab
+import orderflow
 import paper
 import stocks
+import stream
 import videotest
 import webpush
 
@@ -217,6 +220,7 @@ LOTS = {}
 OPT_IDS = {}                                                  # (index, expiry, strike, "CE"/"PE") -> Dhan security id
 STK_IDS = {}                                                  # (stock, expiry, strike, "CE"/"PE") -> Dhan security id
 EQ_IDS = {}                                                   # stock symbol -> Dhan NSE equity security id
+FUT_IDS = {}                                                  # index -> (near-month future security id, expiry)
 
 
 def lot(name):
@@ -233,7 +237,7 @@ def load_lots():
             tmp = cache.with_suffix(".tmp")
             tmp.write_bytes(r.read())
             os.replace(tmp, cache)
-    today, best, ids, stk, eq = date.today().isoformat(), {}, {}, {}, {}
+    today, best, ids, stk, eq, fut = date.today().isoformat(), {}, {}, {}, {}, {}
     until = (date.today() + timedelta(days=75)).isoformat()
     with open(cache, newline="", encoding="utf-8", errors="replace") as f:
         for row in csv.DictReader(f):
@@ -250,6 +254,12 @@ def load_lots():
                 continue
             if row.get("SEM_SEGMENT") == "E" and row.get("SEM_SERIES") == "EQ":
                 eq[(row.get("SEM_TRADING_SYMBOL") or "").strip()] = str(row.get("SEM_SMST_SECURITY_ID"))
+                continue
+            if inst == "FUTIDX":                                 # near-month index futures (for order flow)
+                name = (row.get("SEM_TRADING_SYMBOL") or "").split("-")[0]
+                exp = (row.get("SEM_EXPIRY_DATE") or "")[:10]
+                if name in INDICES and exp >= today and (name not in fut or exp < fut[name][1]):
+                    fut[name] = (str(row.get("SEM_SMST_SECURITY_ID")), exp)
                 continue
             if inst != "OPTIDX":
                 continue
@@ -272,6 +282,7 @@ def load_lots():
     OPT_IDS.update(ids)
     STK_IDS.update(stk)
     EQ_IDS.update({k: v for k, v in eq.items() if k and v})
+    FUT_IDS.update(fut)
 
 
 def lots_loop():
@@ -1081,6 +1092,69 @@ def market_now():
     return now.weekday() < 5 and 9 * 60 + 15 <= m <= 15 * 60 + 30
 
 
+# ── Order flow (live footprint of the near-month futures) ─────────────────────────────────────
+FEED_URL = "wss://api-feed.dhan.co"
+OF_ON = os.environ.get("OPT_ORDERFLOW", "1") != "0"
+FLOW = {n: orderflow.Flow(n, lot(n), DATA / "orderflow") for n in INDICES}
+_flow_demo = {}
+
+
+def _of_creds():
+    cid, tok, _ = keys()
+    return (cid, tok) if tok and not FORCE_DEMO else None
+
+
+def _of_quote(key, fields):
+    for n, (sid, _) in list(FUT_IDS.items()):
+        if key == f"NSE_FNO:{sid}":
+            FLOW[n].on_tick(fields, time.time())
+
+
+OF_STREAM = stream.Stream(FEED_URL, _of_creds, _of_quote, enabled=False)
+
+
+def orderflow_loop():
+    """One extra connection to Dhan's live feed (Dhan allows 5 an account), open only from 9:00 to 15:35 on
+    weekdays, with the two near-month futures in full mode (price, volume, 5-level book)."""
+    threading.Thread(target=OF_STREAM.run, daemon=True).start()
+    while True:
+        on = OF_ON and not demo() and bool(FUT_IDS) and orderflow.session_open(datetime.now(IST))
+        OF_STREAM.set_keys({f"NSE_FNO:{sid}" for sid, _ in FUT_IDS.values()} if on else set())
+        OF_STREAM.enabled = on
+        if not on and OF_STREAM.connected:
+            OF_STREAM._drop()
+            for f in FLOW.values():
+                f.save()
+        for n, f in FLOW.items():
+            f.lot = lot(n)
+        time.sleep(20)
+
+
+def orderflow_view(name, tf, row, last):
+    if demo():
+        if name not in _flow_demo:
+            _flow_demo[name] = orderflow.demo_flow(name, lot(name), INDICES[name]["demo_spot"])
+        v = _flow_demo[name].view(tf, row, last)
+        v.update(live=False, feed="Demo data: a made-up session (no Dhan keys, or demo mode)", future=None)
+        return v
+    v = FLOW[name].view(tf, row, last)
+    sid, exp = FUT_IDS.get(name, (None, None))
+    mode, why = OF_STREAM.mode()
+    if not OF_ON:
+        feed = "Order flow switched off on this server (OPT_ORDERFLOW=0)"
+    elif not sid:
+        feed = "Waiting for Dhan's instrument list to find the futures contract"
+    elif not orderflow.session_open(datetime.now(IST)):
+        feed = "Feed closed outside market hours (opens 9:00 on weekdays)"
+    elif mode == "stream":
+        feed = f"Live: {OF_STREAM.packets:,} packets from Dhan's feed"
+    else:
+        feed = why
+    v.update(live=True, streaming=mode == "stream", feed=feed,
+             future={"sid": sid, "expiry": exp} if sid else None)
+    return v
+
+
 # ── Web ───────────────────────────────────────────────────────────────────────────────────────
 PUBLIC = {"/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
           "/icon.svg": ("icon.svg", "image/svg+xml"), "/icon.png": ("icon.png", "image/png"),
@@ -1162,6 +1236,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, positions_view())
         elif url.path == "/api/stocks":
             self.send(200, stocks_view())
+        elif url.path == "/api/orderflow":
+            try:
+                tf, row, last = (int(float((q.get(k) or ["0"])[0])) for k in ("tf", "row", "last"))
+            except ValueError:
+                tf = row = last = 0
+            self.send(200, orderflow_view(name, tf or 5, row or None, last or None))
         elif url.path == "/api/status":
             cid, _, src = keys()
             self.send(200, {"demo": demo(), "keys_from": src, "client_id": (cid[:2] + "…" + cid[-2:]) if cid else None,
@@ -1281,6 +1361,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     if not FORCE_DEMO:
         threading.Thread(target=lots_loop, daemon=True).start()
+        threading.Thread(target=orderflow_loop, daemon=True).start()
     threading.Thread(target=watch_loop, daemon=True).start()
     threading.Thread(target=stocks_loop, daemon=True).start()
     try:
