@@ -121,46 +121,56 @@ per account (Paper account and Stocks tabs).
 - **Skipped trades** are listed with the reason. "Today's risk" on each account shows the loss limit, the day's P&L, the
   risk in open trades, what's left, and the capital in use.
 
-## Open positions, always in view
-Every open position in every paper book appears in one panel at the top of every tab: index options, BTST overnight,
-shares and stock options. A pill in the header ("● 3 open · +₹12,450") stays in view too.
-- **Each card shows:** the trade and quantity, entry → live price, the P&L in ₹ and %, the stop and target (as index or
-  stock levels), and when it was entered. Its edge is green when winning and red when losing.
-- **Tapping a card** opens the tab the trade belongs to.
-- **Prices:** `GET /api/positions` gathers them every 10 seconds with live prices: `quotes()` for index options (the
-  expiry the trade uses) and `stock_quote()` for shares and stock options. The live price is kept as the book's mark.
-- **Nothing open:** the panel and the pill disappear.
+## Positions tab (like Dhan's)
+The app opens on **Positions**: everything the paper accounts hold or did today, in one place.
+- **Today's P&L** at the top: the total, open and booked, trades closed and won, and one box per account (index options,
+  shares, stock options) with its P&L and its daily loss limit (or "stopped for today").
+- **Open / Closed / Not taken**, one list each:
+  - **Open:** each position on one row: name, BUY/SELL, quantity, account, time in, P&L, live price, then average, stop
+    and target. Tapping a row opens the tab its trade plan is on.
+  - **Closed:** today's closed trades with buy and sell prices, P&L and why (target, stop, 15:15, …).
+  - **Not taken:** today's signals the accounts skipped, with the reason.
+- The header pill ("● 2 open · +₹21,158") opens Positions from any tab. Notifications open it too.
+- `GET /api/positions` gives all of it every 10 seconds, with live prices (`quotes()` for index options, `stock_quote()`
+  for shares and stock options). It lists every open position in every book, including any the stock engine lost track
+  of, so nothing can sit open unseen.
 
 ## Intraday stocks (shares and stock options)
 `stocks.py`, on the **Stocks** tab.
 - **Candidates:** Meridian's intraday breakout picks. The Options Lab reads `trades-YYYY-MM-DD.json` in Meridian's data
-  folder (read-only; same system user), so there is one scanner and no extra Dhan load. Meridian already requires:
-  - a key level broken on a 15-minute close;
-  - 1.5× volume and a strong candle;
-  - the level holding, with VWAP and the 15-minute Supertrend agreeing.
+  folder (read-only; same system user).
+- **Entry: the trading desk's retest setup, not Meridian's trigger.** `retest.py` is a copy of the desk's Retest tab
+  (`_trade/retest.py`, with the scanner's key levels built in; the desk's own tests run on it). It runs on the stock's
+  15-minute candles, read from Dhan once per candle for the picked stocks only:
+  1. **break:** a candle closes beyond the key level (a wick doesn't count);
+  2. **retest:** within 2 hours price comes back to the level, and no candle closes back through it;
+  3. **confirm:** a later candle closes beyond the retest candle's high (low, for a sell).
 
-  It follows each pick through trigger, T1 (half booked, stop to cost), T2, the stop, momentum exits and 3:15.
-- **Checklist:** a pick is paper-traded only when it triggers and all 12 checks pass:
+  A close back through the level is a fake-out; no pullback within 2 hours means it ran away (not chased). A confirmation
+  is traded only if seen within 15 minutes of its candle closing, and none after 14:45. The Stocks tab shows each pick's
+  retest state.
+- **Checklist,** on the retest's entry and stop; every check must pass:
   - **Market:** NIFTY's trend agrees (or is sideways with the stock at least 0.5% stronger or weaker than NIFTY), and
     the stock is stronger than NIFTY for a buy, weaker for a sell.
   - **Stock:** the right side of VWAP; volume at least 1.5× usual; Meridian score at least 60.
   - **News and events:** no results within 3 days and no RBI, crude or rupee headwind; no big-event caution; no
     headline against the trade.
-  - **The stock's option chain** (read once per pick, cached for 10 minutes): the biggest call wall (put wall for a
-    sell) isn't between entry and T1, and today's near-the-money OI change isn't leaning against it.
-  - **Risk:** reward to T2 at least 3× risk; at most 3 open trades and 2 in one sector; no new trade after 2 losses in a
-    day. The money rules below then decide whether, and how much, each account buys.
-- **Never chased:** a pick seen more than 15 minutes after its trigger, one already finished, or one already past T1
-  is skipped.
+  - **The stock's option chain:** the biggest call wall (put wall for a sell) isn't between entry and the 1.5R point,
+    and today's near-the-money OI change isn't leaning against it.
+  - **Book:** at most 3 open trades and 2 in one sector; no new trade after 2 losses in a day.
+- **Managed by the Options Lab itself,** on live prices every 30 seconds (Meridian's exits are not used, because the
+  entry and stop are different): stop just past the retest's low (high); target 3 × the risk (the owner's 1:3); stop
+  moved to cost at 1.5 × the risk; out at 15:15. Anything an earlier day left open is closed at its last price on the
+  next day's first check.
 - **Two paper books, ₹10,00,000 each, so shares and options can be compared:**
   - **Shares (intraday MIS):**
-    - Entry at the live price when the trigger is seen, never better than Meridian's entry.
-    - Sized and limited by the risk rules below (no leverage); shorts for sells.
-    - The full position is held to Meridian's exit (T2, the stop - moved to cost at T1 -, a momentum exit or 3:15).
+    - Entry at the live price when the retest confirms.
+    - Sized by the risk rules below (no leverage); shorts for sells. Each of the 3 trade slots gets a third of the day's
+      loss limit and of the 50% capital, so the first trade can't use the whole day's allowance and block the rest.
     - Costs: brokerage, STT, exchange and SEBI charges, GST, stamp duty and 0.02% slippage each side
       (`stocks.equity_costs`).
   - **Stock options:** the option Meridian chose from the stock's chain, bought at the live price, sized by the risk
-    rules, and sold in full at the live price when Meridian exits.
+    rules (also a third each), and sold in full at the live price together with the shares.
 - **Alerts:** an entry and an exit alert for each trade ("Stocks" in the 🔔 alert settings).
 - **Live prices:** from one market-feed request every 30 seconds in market hours, with security ids from Dhan's
   instrument list.
@@ -228,7 +238,8 @@ Nothing is sent to Dhan.
 - `optionbacktest.py`: fetch, cache and replay of the expired-options candles.
 - `events.py`: RBI / Budget / Fed dates (from Meridian's calendar) and what they pause.
 - `btst.py`: the BTST / STBT overnight setup (checklist, sizing, morning exits, backtest).
-- `stocks.py`: intraday stocks (Meridian's picks, the entry checklist, the shares and stock-option books).
+- `stocks.py`: intraday stocks (Meridian's picks, the retest entry, the checklist, trade management, both books).
+- `retest.py`: the trading desk's break → retest → confirm setup (a copy of `_trade/retest.py`).
 - `paper.py`: the paper trading accounts (index options, shares, stock options).
 - `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).
 - `webpush.py`: phone notifications (a copy of `_trade/webpush.py`; needs python3-cryptography, which the installer adds).

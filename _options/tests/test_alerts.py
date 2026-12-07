@@ -180,7 +180,7 @@ class AlertsReachThePhone(unittest.TestCase):
         msgs = [decrypt(b) for b in GOT]
         # only what the paper account actually did reaches the phone, in plain words
         self.assertEqual(len(msgs), 2 * taken)
-        self.assertTrue(all(m["url"] == "/?index=BANKNIFTY&tab=paper" for m in msgs))
+        self.assertTrue(all(m["url"] == "/?tab=pos" for m in msgs))
         entries = [m for m in msgs if m["title"].startswith("BOUGHT ")]
         exits = [m for m in msgs if m["title"].startswith("SOLD ")]
         self.assertEqual((len(entries), len(exits)), (taken, taken))

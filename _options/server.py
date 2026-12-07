@@ -582,6 +582,34 @@ def stock_quote(items):
     return out
 
 
+_c15 = {}
+_c15_lock = threading.Lock()
+
+
+def stock_candles(sym):
+    """The stock's closed 15-minute candles over the last month (for the retest), read from Dhan once per candle."""
+    sid = EQ_IDS.get(sym)
+    if not sid:
+        return None
+    now = datetime.now(IST)
+    slot = int((now.timestamp() - 30) // 900)                 # a new read 30 s after each 15-minute candle closes
+    with _c15_lock:
+        hit = _c15.get(sym)
+        if hit and hit[0] == slot:
+            return hit[1]
+        body = {"securityId": sid, "exchangeSegment": "NSE_EQ", "instrument": "EQUITY", "interval": "15", "oi": False,
+                "fromDate": (now - timedelta(days=30)).strftime("%Y-%m-%d 09:15:00"), "toDate": now.strftime("%Y-%m-%d %H:%M:%S")}
+        try:
+            time.sleep(0.25)
+            rows = videotest.parse(dhan_post("/charts/intraday", body))
+        except (DhanError, ValueError) as e:
+            print("Candles", sym, e, flush=True)
+            return hit[1] if hit else None
+        bars = [{"t": t, "o": o, "h": h, "l": lo, "c": c} for t, o, h, lo, c in rows if t + 900 <= now.timestamp() - 15]
+        _c15[sym] = (slot, bars)
+        return bars
+
+
 def stock_chain(row):
     """chain_view() of the stock's option chain (the expiry of Meridian's option, else the nearest), cached 10 minutes."""
     sym = row["symbol"]
@@ -622,7 +650,7 @@ def risk_check():
         if line:
             title, body = f"{BOOK_LABEL[key]}: daily loss limit hit", "Everything closed. No new trades today."
             if "STOCKS" in alert_indices() or key == "index":
-                PUSH.send(title, body, tag=f"daylimit-{key}", url="/?tab=paper" if key == "index" else "/?tab=stocks")
+                PUSH.send(title, body, tag=f"daylimit-{key}", url="/?tab=pos")
             record_alert("STOCKS" if key != "index" else "NIFTY", {"kind": "limit", "title": title, "body": body, "detail": line},
                          bool(PUSH.subs))
             print(title, line, flush=True)
@@ -640,10 +668,10 @@ def stocks_loop():
         try:
             rows = stocks.read_meridian(str(MERIDIAN_DIR), today)
             STOCK_STATE.update(rows=len(rows))
-            for a in STOCK.step(rows, today, time.time(), stock_quote, stock_chain):
+            for a in STOCK.step(rows, today, time.time(), stock_quote, stock_chain, stock_candles):
                 on = "STOCKS" in alert_indices()
                 if on:
-                    PUSH.send(a["title"], a["body"], tag=f"stock-{a['symbol']}-{a['title'][-20:]}", url="/?tab=stocks")
+                    PUSH.send(a["title"], a["body"], tag=f"stock-{a['symbol']}-{a['title'][-20:]}", url="/?tab=pos")
                 record_alert("STOCKS", {"kind": "stock", "title": a["title"], "body": a["body"], "detail": a.get("detail")},
                              on and bool(PUSH.subs))
                 print("Stock alert:", a["title"], flush=True)
@@ -682,7 +710,11 @@ def positions_view():
         v = demo_stocks()
         cards = [_card(b, lbl, "stocks", o["key"], o, o["now"], o["index"]) for b, lbl in (("shares", "Shares"), ("options", "Stock options"))
                  for o in v["books"][b]["open"]]
-        return {"positions": cards, "total": sum(c["upnl"] for c in cards), "at": datetime.now(IST).strftime("%H:%M:%S"), "live": False}
+        today = datetime.now(IST).date().isoformat()
+        demo_books = {"index": PAPER.report(), "shares": v["books"]["shares"], "options": v["books"]["options"]}
+        demo_books["index"] = dict(demo_books["index"], open=[], closed=[], skipped=[])
+        return {"positions": cards, "total": sum(c["upnl"] for c in cards), "at": datetime.now(IST).strftime("%H:%M:%S"), "live": False,
+                "day": day_book(demo_books, v["engine"], v["books"]["shares"]["today"])}
     cards = []
     with PAPER.lock:
         idx = list(PAPER.s["open"].items())
@@ -736,8 +768,43 @@ def positions_view():
                 p = b.s["open"][part["key"]]
                 now = b.s["marks"].get(part["key"], p["px_in"])
             cards.append(_card(book, label, "stocks", part["key"], p, now, v["symbol"]))
+    shown = {c["key"] for c in cards}
+    for book, label in (("shares", "Shares"), ("options", "Stock options")):   # anything the stock engine lost track of
+        b = BOOKS[book]
+        with b.lock:
+            rest = [(k, dict(p), b.s["marks"].get(k, p["px_in"])) for k, p in b.s["open"].items() if k not in shown]
+        for k, p, now in rest:
+            cards.append(_card(book, label, "stocks", k, p, now, p["index"]))
     return {"positions": cards, "total": sum(c["upnl"] for c in cards), "at": datetime.now(IST).strftime("%H:%M:%S"),
             "live": True, "market": market_now()}
+
+
+def day_book(books, engine_view, today):
+    """Today across every book, for the Positions tab: P&L, trades closed today, and what wasn't taken and why."""
+    label = {"index": "Index options", "shares": "Shares", "options": "Stock options"}
+    sums, closed, skipped = [], [], []
+    for key, rep in books.items():
+        booked = sum(c["pnl"] for c in rep["closed"] if c.get("closed_on", c["date"]) == today)
+        sums.append({"book": key, "label": label[key], "booked": booked, "open": sum(o["upnl"] for o in rep["open"]),
+                     "equity": rep["equity"], "capital": rep["capital"], "limit": rep["day"]["limit"],
+                     "halted": rep["day"]["halted"], "trades": sum(1 for c in rep["closed"] if c.get("closed_on", c["date"]) == today)})
+        for c in rep["closed"]:
+            if c.get("closed_on", c["date"]) != today:
+                continue
+            closed.append({"book": key, "book_label": label[key], "name": c["index"], "leg": c["leg"], "side": c.get("side", 1),
+                           "qty": f"{c['qty']:,} shares" if key == "shares" else f"{c['lots']} lot{'s' if c['lots'] > 1 else ''} ({c['qty']:,})",
+                           "px_in": c["px_in"], "px_out": c["px_out"], "pnl": c["pnl"], "why": c["why"],
+                           "in": c.get("in"), "out": c.get("out")})
+        if key == "index":
+            skipped += [{"what": f"{optionlab.display(x['index'])} {x['leg'].replace('BUY ', '')}", "at": x.get("at"),
+                         "why": x["why"], "book_label": label[key]} for x in rep["skipped"] if x.get("date") == today]
+    for c in (engine_view or {}).get("candidates") or []:
+        if c.get("decision") in ("skipped", "not taken"):
+            skipped.append({"what": f"{c['symbol']} {'buy' if c['side'] == 'bull' else 'sell'}", "at": c.get("picked"),
+                            "why": c.get("why") or "", "book_label": "Stocks"})
+    closed.sort(key=lambda c: c.get("out") or "", reverse=True)
+    return {"books": sums, "closed": closed, "skipped": skipped,
+            "booked": sum(x["booked"] for x in sums), "trades": len(closed), "wins": sum(1 for c in closed if c["pnl"] > 0)}
 
 
 _DEMO_STOCKS = {}
@@ -752,15 +819,20 @@ def demo_stocks():
     today = datetime.now(IST).date().isoformat()
     t0 = datetime.strptime(today, "%Y-%m-%d").replace(hour=9, tzinfo=IST)
     eqb = paper.Paper(os.path.join(tmp, "eq.json"), now=lambda: t0, defaults={"capital": 1000000.0, "max_lots": 100000, "indices": []},
-                      fee_fn=stocks.equity_costs, margin=True, leverage=5.0, accept_all=True, unit="share")
+                      fee_fn=stocks.equity_costs, margin=True, leverage=5.0, accept_all=True, unit="share",
+                      slots=stocks.SETTINGS["max_open"])
     sob = paper.Paper(os.path.join(tmp, "so.json"), now=lambda: t0, defaults={"capital": 1000000.0, "max_lots": 10, "indices": []},
-                      accept_all=True)
+                      accept_all=True, slots=stocks.SETTINGS["max_open"])
     eng = stocks.Engine(None, eqb, sob)
     rows = stocks.demo_rows(today, 0)
-    px = {"TATAMOTORS": 743.0, "HDFCBANK": 1713.0, "INFY": 1840.0}
-    q = lambda items: {it: (px[it[1]] if it[0] == "EQ" else (19.0 if it[1] == "TATAMOTORS" else 23.0)) for it in items}
-    for t in sorted({r["picked_at"] for r in rows} | {r[k] for r in rows for k in ("triggered_at", "t1_at") if r[k]}):
-        eng.step(stocks.as_of(rows, t + 60), today, t + 60, q, stocks.demo_chain)
+    px = {"TATAMOTORS": 744.0, "HDFCBANK": 1719.0, "INFY": 1836.0, "SBIN": 803.0}
+    opx = {"TATAMOTORS": 19.0, "SBIN": 14.5}
+    q = lambda items: {it: (px[it[1]] if it[0] == "EQ" else opx.get(it[1], 23.0)) for it in items}
+    for m in range(9 * 60 + 30, 12 * 60 + 1, 15):              # each 15-minute close, a minute later
+        if m >= 11 * 60:                                        # SBIN runs to its 1:3 target before 11
+            px["SBIN"], opx["SBIN"] = 815.0, 21.0
+        t = t0.replace(hour=m // 60, minute=m % 60).timestamp() + 60
+        eng.step(stocks.as_of(rows, t), today, t, q, stocks.demo_chain, lambda sym, t=t: stocks.demo_candles(sym, today, t))
     for key, book in (("TATAMOTORS", eqb), ("TATAMOTORS", sob)):
         for k in book.s["open"]:                               # show a little open profit
             book.s["marks"][k] = book.s["open"][k]["px_in"] * 1.012
@@ -831,9 +903,10 @@ if PUSH.available():
 WATCH = {n: livewatch.Watcher(n, str(DATA / "live"), s["step"], blocked=events.entry_block) for n, s in INDICES.items()}
 PAPER = paper.Paper(str(DATA / "paper.json"))
 PAPER_EQ = paper.Paper(str(DATA / "paper-shares.json"), defaults={"capital": 1000000.0, "max_lots": 100000, "indices": []},
-                       fee_fn=stocks.equity_costs, margin=True, leverage=5.0, accept_all=True, unit="share")
+                       fee_fn=stocks.equity_costs, margin=True, leverage=5.0, accept_all=True, unit="share",
+                       slots=stocks.SETTINGS["max_open"])
 PAPER_SO = paper.Paper(str(DATA / "paper-stock-options.json"), defaults={"capital": 1000000.0, "max_lots": 10, "indices": []},
-                       accept_all=True)
+                       accept_all=True, slots=stocks.SETTINGS["max_open"])
 BOOKS = {"index": PAPER, "shares": PAPER_EQ, "options": PAPER_SO}
 if not load_settings().get("index_topup_2026_12"):          # the owner asked for more paper money: +₹5,00,000 once
     PAPER.deposit(500000, "Added ₹5,00,000 (more paper money)")
@@ -887,7 +960,7 @@ def snapshot(name, day, minute):
     line = PAPER.enforce_day_limit()                          # the 2% daily loss rule, on the fresh marks
     if line:
         title, body = "Index options: daily loss limit hit", "Everything closed. No new trades today."
-        PUSH.send(title, body, tag="daylimit-index", url="/?tab=paper")
+        PUSH.send(title, body, tag="daylimit-index", url="/?tab=pos")
         record_alert(name, {"kind": "limit", "title": title, "body": body, "detail": line}, bool(PUSH.subs))
     try:
         btst_step(name, day, minute)                          # the overnight setup: checklist, entry at 15:20, exit next morning
@@ -918,7 +991,7 @@ def emit(name, a):
         body = a["title"].rsplit(": ", 1)[-1].capitalize()        # "Target hit", "Stopped out", "Closed at 15:15"
     on = name in alert_indices()
     if on:
-        PUSH.send(title, body, tag=f"{name}-{t['setup']}-{t['date']}-{t['in']}", url=f"/?index={name}&tab=paper")
+        PUSH.send(title, body, tag=f"{name}-{t['setup']}-{t['date']}-{t['in']}", url="/?tab=pos")
     record_alert(name, {"kind": a["kind"], "title": title, "body": body, "detail": detail}, on and bool(PUSH.subs))
     print(f"Alert {name}: {title}", flush=True)
 
@@ -1244,7 +1317,10 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/paper":
             self.send(200, dict(PAPER.report(), live=not demo(), market=market_now(), watch=watch_summary()))
         elif url.path == "/api/positions":
-            self.send(200, positions_view())
+            v = positions_view()
+            if "day" not in v:
+                v["day"] = day_book({k: b.report() for k, b in BOOKS.items()}, STOCK.view(), datetime.now(IST).date().isoformat())
+            self.send(200, v)
         elif url.path == "/api/stocks":
             self.send(200, stocks_view())
         elif url.path == "/api/orderflow":

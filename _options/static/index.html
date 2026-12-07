@@ -155,6 +155,31 @@
   .poscard .meta { font-size: 12.5px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
   .poscard .meta b { color: var(--text); font-weight: 600; }
   .foot { color: var(--muted); font-size: 12px; margin-top: 24px; }
+  .pnlcard { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+  .pnlcard .l { color: var(--muted); font-size: 13px; }
+  .pnlcard .big { font-size: 30px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .pnlcard .row2 { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .pnlcard .row2 b { color: var(--text); font-weight: 600; }
+  .bks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+  .bk { background: var(--card); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+  .bk .n { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bk .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .bk .s { font-size: 11px; color: var(--muted); }
+  body.on-pos #evBan { display: none !important; }       /* Positions stays just the positions */
+  .posseg { display: flex; width: 100%; margin-bottom: 10px; } .posseg button { flex: 1; }
+  .plist { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  .prow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 14px; border-bottom: 1px solid var(--line);
+          font-variant-numeric: tabular-nums; cursor: pointer; }
+  .prow:last-child { border-bottom: 0; }
+  .prow .nm { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+  .prow .mt { font-size: 12.5px; color: var(--muted); }
+  .prow .r { text-align: right; } .prow .pl { font-weight: 800; font-size: 16px; white-space: nowrap; }
+  .prow .ft { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
+  .prow .ft b { color: var(--text); font-weight: 600; }
+  .tg { display: inline-block; font: 700 10.5px/1.6 inherit; padding: 0 6px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
+  .tg.b { background: rgba(107,155,209,.18); color: #9cc0ea; } .tg.s { background: rgba(217,83,79,.18); color: #ee8a87; }
+  .plist .empty { padding: 22px 14px; text-align: center; color: var(--muted); font-size: 14px; }
+  @media (max-width: 560px) { .bks { grid-template-columns: 1fr 1fr 1fr; gap: 6px; } .bk { padding: 7px 8px; } .pnlcard .big { font-size: 26px; } }
 </style>
 </head>
 <body>
@@ -191,23 +216,31 @@
   <div class="neg" id="keyErr" style="font-size:13px;margin-top:6px"></div>
 </dialog>
 <nav class="tabs" id="tabs">
-  <button class="tab on" data-p="live">Live map</button>
-  <button class="tab" data-p="plans">Trade plans</button>
-  <button class="tab" data-p="paper">Paper account</button>
+  <button class="tab on" data-p="pos">Positions</button>
   <button class="tab" data-p="stocks">Stocks</button>
+  <button class="tab" data-p="live">Live map</button>
+  <button class="tab" data-p="plans">Trade plans</button>
   <button class="tab" data-p="flow">Order flow</button>
+  <button class="tab" data-p="paper">Paper account</button>
   <button class="tab" data-p="bt">Backtest</button>
   <button class="tab" data-p="lab">Price lab</button>
   <button class="tab" data-p="build">Strategy builder</button>
   <button class="tab" data-p="learn">The math</button>
 </nav>
 <main>
-  <div class="posbar" id="posBar" hidden></div>
   <div class="msg" id="msg"></div>
   <div class="evban keep-ix" id="evBan" hidden></div>
 
+  <!-- POSITIONS: everything the paper accounts hold or did today, in one list -->
+  <section class="page on" id="p-pos">
+    <div class="pnlcard" id="pnlCard"><div class="sub" style="margin:0">Loading…</div></div>
+    <div class="seg posseg" id="posSeg"><button data-v="open" class="on">Open</button><button data-v="closed">Closed</button><button data-v="skip">Not taken</button></div>
+    <div class="plist" id="posList"></div>
+    <p class="sub" id="posFoot" style="margin-top:10px"></p>
+  </section>
+
   <!-- LIVE MAP -->
-  <section class="page on" id="p-live">
+  <section class="page" id="p-live">
     <div class="panel"><h2>What the option chain says right now</h2><ul class="summary" id="summary"><li class="mut">Loading…</li></ul></div>
     <div class="kpis" id="kpis"></div>
     <div class="panel">
@@ -402,12 +435,14 @@
   <section class="page" id="p-stocks">
     <div class="panel">
       <h2>Intraday stocks <span class="chip" id="skState"></span></h2>
-      <p class="sub">Candidates are Meridian's intraday breakout picks (key level broken on a 15-minute close, 1.5× volume, strong candle,
-        holding, VWAP and trend agreeing). A pick is paper-traded only when it triggers and every check passes: NIFTY agrees and the stock is
-        stronger (weaker) than NIFTY, right side of VWAP, volume, score, no results / event / headline against it, the stock's option chain
-        leaves room to T1 and its sellers aren't leaning against it, reward ≥ 1.5× risk after costs, and room in the book (3 open, 2 a sector,
-        stop after 2 losses). Each trade goes into two accounts, so you can compare: <b>shares</b> (intraday MIS) and the stock's <b>option</b>.
-        Exits follow Meridian: half at T1 with the stop to cost, then T2, the stop, a momentum exit or 3:15.</p>
+      <p class="sub">Candidates are Meridian's intraday breakout picks. None is bought on the breakout itself: each waits for the
+        trading desk's <b>retest</b> setup on 15-minute candles. The level must break on a close, price must come back to it within 2 hours
+        without closing back through it, and then a later candle must close beyond that pullback candle. A close back through the level is
+        a fake-out, and a move with no pullback is not chased. Then every check must pass: NIFTY agrees, VWAP, volume, score, no
+        results / event / headline against it, the option chain leaves room, and there is room in the book (3 open, 2 a sector, stop
+        after 2 losses). Each trade goes into two accounts: <b>shares</b> (intraday) and the stock's <b>option</b>, each with a third
+        of the day's risk and capital. Stop just past the pullback, target 3 × the risk (1:3), stop moved to cost at 1.5 × the risk,
+        out at 15:15.</p>
       <div id="skCands" class="sub">Loading…</div>
     </div>
     <div class="grid g2" style="margin-top:14px">
@@ -602,10 +637,11 @@ function lineChart(box, series, o = {}) {
 // ── State and loading ─────────────────────────────────────────────────────────────────────────
 let D = null, timer = null, IX = store.get("index", "NIFTY");
 const IXN = {NIFTY: "NIFTY", BANKNIFTY: "BANK NIFTY"};
-// A tapped notification opens /?index=…&tab=…
+// A tapped notification opens /?index=…&tab=… (otherwise the app opens on Positions)
+let OPEN_TAB = "pos";
 (() => { const q = new URLSearchParams(location.search), ix = (q.get("index") || "").toUpperCase(), tab = q.get("tab");
   if (IXN[ix]) { IX = ix; store.set("index", IX); }
-  if (tab) store.set("tab", tab);
+  if (tab) OPEN_TAB = tab;
   if (q.toString()) history.replaceState(null, "", "/"); })();
 // The page's wording is written for NIFTY; on BANK NIFTY the text nodes are relabelled (originals kept).
 const ORIG = new WeakMap();
@@ -661,31 +697,58 @@ function renderEvents(E) {
   box.hidden = false;
 }
 
-// ── Open positions: always at the top, every tab, refreshed every 10 seconds ─────────────────
+// ── Positions tab (like Dhan's): today's P&L, then Open / Closed today / Not taken ──────────────
+let POS = null, posView = "open";
 async function loadPositions() {
-  try { renderPositions(await api("/api/positions")); } catch {}
+  try { POS = await api("/api/positions"); renderPositions(); } catch {}
 }
-function renderPositions(d) {
-  const P = d.positions || [], bar = $("posBar"), pill = $("posPill");
-  bar.hidden = pill.hidden = !P.length;
-  if (!P.length) return;
-  const tot = d.total, pr = x => (x > 0 ? "+" : "") + rs(x);
-  const today = new Date().toLocaleDateString("en-CA", {timeZone: "Asia/Kolkata"});
-  const when = p => (p.date === today ? "today" : new Date(p.date + "T00:00:00").toLocaleDateString("en-IN", {day: "2-digit", month: "short"})) + " " + (p.since || "");
-  pill.innerHTML = `<i style="background:${tot >= 0 ? "var(--bull)" : "var(--bear)"}"></i>${P.length} open · <span class="${cls(tot)}">${pr(tot)}</span>`;
-  bar.innerHTML = `<div class="hd"><b>Open positions · ${P.length}</b><span class="tot ${cls(tot)}">${pr(tot)}</span>
-      <span class="sub" style="margin:0">open P&L · ${d.live ? `live prices ${esc(d.at)}` : "demo"}</span></div>
-    <div class="poscards">${P.map((p, i) => `<button class="poscard ${p.upnl > 0 ? "up" : p.upnl < 0 ? "dn" : ""}" data-pos="${i}">
-      <div class="top"><span class="leg">${esc(p.leg)}</span><span class="pnl ${cls(p.upnl)}">${pr(p.upnl)} <span style="font-size:13px">(${sgn(p.pct, 1)}%)</span></span></div>
-      <div class="meta"><b>${esc(p.book_label)}</b> · ${esc(p.qty)}${p.overnight ? " · held overnight" : ""}<br>
-        In <b>${fmt(p.px_in, 2)}</b> → now <b>${fmt(p.now, 2)}</b> · since ${esc(when(p))}<br>
-        ${p.sl != null ? `Stop: ${esc(p.under)} ${fmt(p.sl, p.book === "index" ? 0 : 2)}` : ""}${p.target != null ? ` · Target ${fmt(p.target, p.book === "index" ? 0 : 2)}` : ""}</div></button>`).join("")}</div>`;
-  bar.querySelectorAll("[data-pos]").forEach(b => b.onclick = () => {
+const pr = x => (x > 0 ? "+" : "") + rs(x);
+const legName = p => { const l = String(p.leg).replace(/^(BUY|SELL) /, ""); return p.book === "index" ? `${p.under || p.name} ${l}` : l; };
+function renderPositions() {
+  const d = POS, P = d.positions || [], day = d.day || {books: [], closed: [], skipped: []}, pill = $("posPill");
+  const openPnl = d.total || 0, booked = day.booked || 0, total = openPnl + booked;
+  pill.hidden = !P.length && !day.closed.length;
+  pill.innerHTML = `<i style="background:${total >= 0 ? "var(--bull)" : "var(--bear)"}"></i>${P.length} open · <span class="${cls(total)}">${pr(total)}</span>`;
+  $("pnlCard").innerHTML = `<div class="l">Today's P&L ${d.live ? "" : '<span class="chip demo">demo</span>'}</div>
+    <div class="big ${cls(total)}">${pr(total)}</div>
+    <div class="row2"><span>Open <b class="${cls(openPnl)}">${pr(openPnl)}</b></span><span>Booked <b class="${cls(booked)}">${pr(booked)}</b></span>
+      <span>${day.trades || 0} closed · ${day.wins || 0} won</span><span>${d.live ? `prices ${esc(d.at)}` : ""}</span></div>
+    <div class="bks">${day.books.map(b => { const t = b.booked + b.open; return `<div class="bk"><div class="n">${esc(b.label)}</div>
+      <div class="v ${cls(t)}">${pr(t)}</div><div class="s">${b.halted ? '<span class="neg">stopped for today</span>' : `loss limit ${rs(b.limit)}`}</div></div>`; }).join("")}</div>`;
+  const cnt = {open: P.length, closed: day.closed.length, skip: day.skipped.length};
+  document.querySelectorAll("#posSeg button").forEach(b => { b.classList.toggle("on", b.dataset.v === posView);
+    b.textContent = {open: "Open", closed: "Closed", skip: "Not taken"}[b.dataset.v] + ` (${cnt[b.dataset.v]})`; });
+  const tag = side => side < 0 ? '<span class="tg s">SELL</span>' : '<span class="tg b">BUY</span>';
+  const dp = p => p.book === "index" ? 0 : 2;
+  let h = "";
+  if (posView === "open") {
+    h = P.length ? P.map((p, i) => `<div class="prow" data-pos="${i}">
+        <div><div class="nm">${esc(legName(p))}</div><div class="mt">${tag(p.side)}${esc(p.qty)} · ${esc(p.book_label)} · ${esc(p.since || "")}${p.overnight ? " · overnight" : ""}</div></div>
+        <div class="r"><div class="pl ${cls(p.upnl)}">${pr(p.upnl)}</div><div class="mt">LTP <b style="color:var(--text)">${fmt(p.now, 2)}</b></div></div>
+        <div class="ft">Avg <b>${fmt(p.px_in, 2)}</b>${p.sl != null ? ` · Stop <b>${fmt(p.sl, dp(p))}</b>` : ""}${p.target != null ? ` · Target <b>${fmt(p.target, dp(p))}</b>` : ""}${p.book === "index" ? ` <span class="mut">(${esc(p.under)} level)</span>` : ""}</div></div>`).join("")
+      : '<div class="empty">No open positions.</div>';
+  } else if (posView === "closed") {
+    h = day.closed.length ? day.closed.map(c => `<div class="prow">
+        <div><div class="nm">${esc(c.book === "index" ? `${c.name} ${c.leg.replace(/^(BUY|SELL) /, "")}` : c.leg.replace(/^(BUY|SELL) /, ""))}</div>
+          <div class="mt">${tag(c.side)}${esc(c.qty)} · ${esc(c.book_label)} · ${esc(c.in || "")} → ${esc(c.out || "")}</div></div>
+        <div class="r"><div class="pl ${cls(c.pnl)}">${pr(c.pnl)}</div><div class="mt">${esc(c.why)}</div></div>
+        <div class="ft">Bought <b>${fmt(c.side < 0 ? c.px_out : c.px_in, 2)}</b> · Sold <b>${fmt(c.side < 0 ? c.px_in : c.px_out, 2)}</b></div></div>`).join("")
+      : '<div class="empty">Nothing closed today.</div>';
+  } else {
+    h = day.skipped.length ? day.skipped.map(x => `<div class="prow" style="cursor:default">
+        <div><div class="nm">${esc(x.what)}</div><div class="mt">${esc(x.book_label)}${x.at ? " · " + esc(x.at) : ""}</div></div><div></div>
+        <div class="ft">${esc(x.why)}</div></div>`).join("")
+      : '<div class="empty">Every signal today was taken (or none came).</div>';
+  }
+  $("posList").innerHTML = h;
+  $("posFoot").textContent = posView === "open" && P.length ? "Tap a position to see its trade plan. Prices refresh every 10 seconds." : "";
+  $("posList").querySelectorAll("[data-pos]").forEach(b => b.onclick = () => {
     const p = P[+b.dataset.pos];
     if (p.book === "index" && IXN[p.name] && p.name !== IX) $("ixSwitch").querySelector(`[data-ix="${p.name}"]`).click();
     go(p.tab); });
 }
-$("posPill").onclick = () => { window.scrollTo({top: 0, behavior: "smooth"}); };
+$("posSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (!b || !POS) return; posView = b.dataset.v; renderPositions(); });
+$("posPill").onclick = () => { go("pos"); window.scrollTo({top: 0, behavior: "smooth"}); };
 setInterval(() => { if (!document.hidden) loadPositions(); }, 10000);
 
 // ── Live map ──────────────────────────────────────────────────────────────────────────────────
@@ -1002,9 +1065,10 @@ function renderStocks() {
     <details class="plan" style="margin:8px 0" ${c.decision === "taken" ? "open" : ""}><summary style="cursor:pointer;list-style:none">
       <b style="color:var(--text);font-size:15px">${esc(c.symbol)}</b> <span class="chip ${c.side === "bull" ? "bull" : "bear"}">${c.side === "bull" ? "BUY" : "SELL"}</span>
       <span class="chip ${chip[c.decision] || ""}">${esc(c.decision)}</span> <span class="mut" style="font-size:12px">picked ${esc(c.picked)}${c.at ? ` · in ${esc(c.at)}` : ""}
-      · entry ${fmt(c.entry, 2)} · stop ${fmt(c.sl, 2)} · T1 ${fmt(c.t1, 2)} · T2 ${fmt(c.t2, 2)}${c.option ? ` · option ${esc(c.option)}` : ""}${c.result != null ? ` · <b class="${cls(c.result)}">${rs(c.result)}</b>` : ""}</span>
+      · ${c.decision === "taken" ? "in" : "Meridian's entry"} ${fmt(c.entry, 2)} · stop ${fmt(c.stop ?? c.sl, 2)}${c.decision === "taken" ? ` · cost-stop at ${fmt(c.t1, 2)} · target ${fmt(c.t2, 2)}` : ""}${c.option ? ` · option ${esc(c.option)}` : ""}${c.result != null ? ` · <b class="${cls(c.result)}">${rs(c.result)}</b> ${esc(c.status || "")}` : ""}</span>
+      ${c.retest ? `<div style="margin:4px 0 0;font-size:13px"><b class="${c.retest.includes("confirmed") ? "pos" : c.retest.includes("fake-out") || c.retest.includes("ran away") ? "neg" : ""}">Retest:</b> ${esc(c.retest)}</div>` : ""}
       ${c.why ? `<div class="sub" style="margin:4px 0 0">${esc(c.why)}</div>` : ""}</summary>
-      ${c.checks ? `<div style="margin-top:8px">${c.checks.map(ck).join("")}</div>` : `<p class="sub">Checked when it triggers.</p>`}</details>`).join("")
+      ${c.checks ? `<div style="margin-top:8px">${c.checks.map(ck).join("")}</div>` : `<p class="sub">Checked when the retest confirms.</p>`}</details>`).join("")
     : `<p class="sub" style="margin:0">${d.live ? "No Meridian intraday picks yet today. They come from its 9:30 scan onwards." : ""}</p>`)
     + `<p class="sub" style="margin:8px 0 0">${E.losses} losing trade${E.losses === 1 ? "" : "s"} today (no new trades after ${E.settings.max_losses}).</p>`;
   bookPanel("skShares", "Shares (intraday)", d.books.shares, "shares");
@@ -1302,7 +1366,7 @@ function renderFlow(first) {
 setInterval(() => { if (!document.hidden && $("p-flow").classList.contains("on") && OF && OF.live) loadFlow(); }, 5000);
 
 // ── Wiring ────────────────────────────────────────────────────────────────────────────────────
-function go(p) { if (p === "flow") setTimeout(loadFlow, 50); if (p === "plans") setTimeout(pollQuotes, 50); if (p === "stocks") setTimeout(loadStocks, 50); document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
+function go(p) { document.body.classList.toggle("on-pos", p === "pos"); if (p === "pos") setTimeout(loadPositions, 50); if (p === "flow") setTimeout(loadFlow, 50); if (p === "plans") setTimeout(pollQuotes, 50); if (p === "stocks") setTimeout(loadStocks, 50); document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
 $("tabs").addEventListener("click", e => { const b = e.target.closest(".tab"); if (b) go(b.dataset.p); });
 $("expiry").onchange = () => { store.set("expiry." + IX, $("expiry").value); seeded = false; legs = []; load(); };
 $("ixSwitch").addEventListener("click", e => {
@@ -1492,7 +1556,7 @@ relabel();
 ["wS", "wH", "wV", "wL"].forEach(id => $(id).addEventListener("input", whatIf));
 ["cap", "dayLossPct"].forEach(id => { $(id).value = store.get(id, $(id).value); $(id).addEventListener("input", () => { store.set(id, $(id).value); if (D) renderPlans(); }); });
 $("addLeg").onclick = () => { if (!D) return; const k = D.vol.atm; legs.push({side: -1, k, kind: "CE", lots: 1, px: chainPx(k, "CE")}); renderBuilder(); };
-go(store.get("tab", "live"));
+go(document.getElementById("p-" + OPEN_TAB) ? OPEN_TAB : "pos");
 load(); loadSignals(); loadPaper(); loadBtst(); loadPositions();
 timer = setInterval(() => { if (!document.hidden) { load(); loadSignals(); loadPaper(); loadBtst(); } }, 60000);
 </script>
