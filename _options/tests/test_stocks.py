@@ -118,7 +118,9 @@ class Lifecycle(unittest.TestCase):
         self.px = {("EQ", "TATAMOTORS"): 743.0, "OPT": 19.0}
         a = self.step([r], at(9, 56))
         self.assertEqual(len(a), 1)
-        self.assertIn("all 12 checks passed", a[0]["body"])
+        self.assertIn("all 12 checks passed", a[0]["detail"])
+        self.assertRegex(a[0]["title"], r"^BOUGHT \d+ lots TATAMOTORS .+ CE @ ₹19\.00$")      # the option first, plainly
+        self.assertEqual(a[0]["body"], "BOUGHT 672 shares of TATAMOTORS @ ₹743.00\nStop TATAMOTORS 736.00 · Target 764.50")
         pos = self.eq.report()["open"][0]
         # size = daily loss ₹20,000 ÷ ₹7 stop = 2,857 shares, but only 50% of ₹10 lakh may be used: ₹5,00,000 ÷ 743
         self.assertEqual((pos["px_in"], pos["qty"]), (743.0, int(500000 // 743.0)))
@@ -126,10 +128,12 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(opt["lots"], int(20000 // round(2200 * 19.0 / 18.0)))          # ₹20,000 ÷ risk per lot
         r.update(status="T1 hit · stop moved to cost", t1_at=at(10, 40))
         self.px = {("EQ", "TATAMOTORS"): 754.5, "OPT": 25.0}
-        self.assertIn("T1", self.step([r], at(10, 41))[0]["title"])
+        self.assertEqual(self.step([r], at(10, 41))[0]["title"], "TATAMOTORS: stop moved to cost ₹743.00")
         r.update(status="T2 hit", exit_at=at(11, 30), exit=764.5)
         self.px = {("EQ", "TATAMOTORS"): 764.5, "OPT": 30.0}
-        self.step([r], at(11, 31))
+        out = self.step([r], at(11, 31))
+        self.assertRegex(out[0]["title"], r"^SOLD \d+ lots TATAMOTORS .+ CE @ ₹30\.00 · \+₹[\d,]+$")
+        self.assertRegex(out[0]["body"], r"^SOLD 672 shares of TATAMOTORS @ ₹764\.50 · \+₹[\d,]+\nT2 hit · total \+₹[\d,]+$")
         c = self.eq.report()["closed"][0]
         self.assertEqual(c["px_out"], 764.5)                               # the full position at T2 (no half at T1: 1:3)
         self.assertEqual(c["pnl"], round((764.5 - 743.0) * c["qty"] - stocks.equity_costs(743.0, 764.5, c["qty"])))

@@ -42,6 +42,23 @@ def fees(px_in, px_out, qty):
     return bt.costs(px_in, px_out, qty)
 
 
+def money(x):
+    return f"{'+' if x >= 0 else '−'}₹{abs(x):,.0f}"
+
+
+def action_text(last, prefix=""):
+    """The plain line for a phone notification: 'BOUGHT 5 lots NIFTY 26000 CE @ ₹120.50'
+    (prefix: the index name for index options; the leg already names the stock for stock options and shares)."""
+    verb = {"buy": "BOUGHT", "sell": "SOLD", "short": "SOLD SHORT", "cover": "BOUGHT BACK"}[last["did"]]
+    what = last["leg"].split(" ", 1)[1] if last["leg"].split(" ", 1)[0] in ("BUY", "SELL") else last["leg"]
+    if prefix:
+        what = f"{prefix} {what}"
+    size = (f"{last['lots']} lot{'s' if last['lots'] > 1 else ''}" if last.get("lots") and last["qty"] != last["lots"]
+            else f"{last['qty']:,} shares of")
+    line = f"{verb} {size} {what} @ ₹{last['px']:,.2f}"
+    return line + (f" · {money(last['pnl'])}" if "pnl" in last else "")
+
+
 class Paper:
     def __init__(self, path, now=None, defaults=None, fee_fn=None, margin=False, leverage=1.0, accept_all=False,
                  unit="lot"):
@@ -50,6 +67,7 @@ class Paper:
         self.lock = threading.Lock()
         self.defaults = dict(DEFAULTS, **(defaults or {}))
         self.fee_fn, self.margin, self.leverage, self.accept_all, self.unit = fee_fn or fees, margin, leverage, accept_all, unit
+        self.last = None
         try:
             self.s = json.load(open(path))
         except (OSError, ValueError):
@@ -173,6 +191,7 @@ class Paper:
         """Act on one live alert. Returns a short line for the notification, or None."""
         t, k = alert["trade"], self.key(name, alert["trade"])
         with self.lock:
+            self.last = None                                  # what was actually done, for the short notification
             if alert["kind"] == "entry":
                 return self._buy(name, t, k, lot)
             return self._sell(name, t, k)
@@ -217,6 +236,7 @@ class Paper:
                              "risk_amt": round(lots * t["risk_lot"], 2), "rr": rr}
         self.s["marks"][k] = t["px_in"]
         self._save()
+        self.last = {"did": "buy" if side > 0 else "short", "lots": lots, "qty": qty, "px": t["px_in"], "leg": t["leg"]}
         if self.unit == "share":
             return f"Paper account: {'bought' if side > 0 else 'sold short'} {qty:,} shares (₹{t['px_in'] * qty:,.0f})."
         return f"Paper account: bought {lots} lot{'s' if lots > 1 else ''} (₹{t['px_in'] * qty:,.0f})."
@@ -241,6 +261,8 @@ class Paper:
         self.s["curve"].append([self.now().strftime("%Y-%m-%d %H:%M"), round(self.equity(), 2)])
         del self.s["curve"][:-1000]
         self._save()
+        self.last = {"did": "sell" if side > 0 else "cover", "lots": p["lots"], "qty": p["qty"], "px": t["px_out"],
+                     "leg": p["leg"], "pnl": pnl}
         if self.unit == "share":
             return f"Paper account: closed {p['qty']:,} shares, {'+' if pnl >= 0 else '−'}₹{abs(pnl):,}."
         return f"Paper account: sold {p['lots']} lot{'s' if p['lots'] > 1 else ''}, {'+' if pnl >= 0 else '−'}₹{abs(pnl):,}."

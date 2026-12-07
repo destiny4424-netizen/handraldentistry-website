@@ -56,10 +56,16 @@ At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' 
   both. Notifications reach the phone even when the app is closed. On iPhone this needs iOS 16.4 or later and only works
   from the home-screen icon, not from Safari.
 - **When alerts come:** just after each 5-minute candle closes (9:20 … 15:30, Mon–Fri), the server reads both option
-  chains and runs the backtest's own rules on today's bars (`livewatch.py`). You get:
-  - **Entry:** which option to buy, at what price, the stop (a 5-minute close past a level) and the target.
-  - **Exit:** stop, target, or 15:15, with the result per lot after costs.
-  - Each trade is announced once, even if the server restarts. Tapping a notification opens that index's Trade plans tab.
+  chains and runs the backtest's own rules on today's bars (`livewatch.py`). The phone only hears what the paper
+  accounts actually did, in plain words, with no reasoning (that stays on the Trade plans and Stocks tabs):
+  - **Entry:** `BOUGHT 5 lots NIFTY 26000 CE @ ₹120.50`, then `Stop NIFTY 25,940 · Target NIFTY 26,180`.
+  - **Exit:** `SOLD 5 lots NIFTY 26000 CE @ ₹150.00 · +₹11,050`, then why (target hit, stopped out, closed at 15:15).
+  - **Stocks:** the option and the shares bought or sold, the stop and target, then `stop moved to cost` at T1, and the
+    total at the exit.
+  - **Daily loss limit:** `Index options: daily loss limit hit` · everything closed, no new trades today.
+  - A signal the paper account doesn't take (fails 1:3, no risk left, …) sends nothing. It is still kept, with its
+    reasons, in the server's alert history.
+  - Each trade is announced once, even if the server restarts. Tapping a notification opens the Paper account tab.
 - **Today's signals** on the Trade plans tab lists today's trades, open and closed, with the same numbers.
 - **Limits:**
   - Alerts follow the plan as written: no time stop and no partial booking.
