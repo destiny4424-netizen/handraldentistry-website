@@ -8,7 +8,8 @@ Risk rules (the owner's, the same in every book):
              (booked + open) reaches it, every open position is closed and nothing new is taken until tomorrow
     size     lots = the daily loss still available ÷ the trade's loss per lot at its stop (the available loss is the
              limit, less today's booked losses, less the stop-loss risk of trades already open), then capped by the
-             capital rule and `max_lots`
+             capital rule and `max_lots`. A book made with slots=N (the stock books: 3) gives each trade at most 1/N of
+             the daily loss and of the capital, so one trade can't use the whole day's allowance
     R:R      a trade is taken only if its target is at least `min_rr` (3) × its stop distance; a trade with no fixed
              target (BTST exits on time) is skipped
 Skipped trades are listed with the reason.
@@ -61,8 +62,9 @@ def action_text(last, prefix=""):
 
 class Paper:
     def __init__(self, path, now=None, defaults=None, fee_fn=None, margin=False, leverage=1.0, accept_all=False,
-                 unit="lot"):
+                 unit="lot", slots=1):
         self.path = path
+        self.slots = max(1, int(slots))                       # trades that can be open together: each gets 1/slots
         self.now = now or (lambda: datetime.now(ol.IST))
         self.lock = threading.Lock()
         self.defaults = dict(DEFAULTS, **(defaults or {}))
@@ -207,7 +209,10 @@ class Paper:
         cap_room = eq * self.s["deploy_pct"] / 100 - self._deployed()
         if not self.margin:
             cap_room = min(cap_room, self.s["cash"])
-        by_risk = math.floor(st["left"] / t["risk_lot"]) if t["risk_lot"] > 0 else 0
+        if self.slots > 1:                                    # a share of the day's risk and of the capital for each trade
+            cap_room = min(cap_room, eq * self.s["deploy_pct"] / 100 / self.slots)
+        risk_room = min(st["left"], st["limit"] / self.slots)
+        by_risk = math.floor(risk_room / t["risk_lot"]) if t["risk_lot"] > 0 else 0
         by_cap = math.floor(cap_room / (t["px_in"] * lot)) if t["px_in"] > 0 and cap_room > 0 else 0
         lots = min(by_risk, by_cap, int(self.s["max_lots"]))
         why = None
