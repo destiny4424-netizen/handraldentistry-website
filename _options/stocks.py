@@ -29,6 +29,8 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 
+import paper
+
 IST = timezone(timedelta(hours=5, minutes=30))
 SETTINGS = {"min_score": 60, "min_rr": 3.0, "min_rvol": 1.5, "max_open": 3, "max_sector": 2, "max_losses": 2,
             "late_min": 15}
@@ -221,8 +223,9 @@ class Engine:
             if o:
                 o["t1_px"] = quote([("OPT", row["symbol"], o["expiry"], o["strike"], o["kind"])]).get(
                     ("OPT", row["symbol"], o["expiry"], o["strike"], o["kind"]))
-            out.append({"title": f"{row['symbol']} · T1 {row['t1']:,.2f} hit", "symbol": row["symbol"],
-                        "body": "Stop moved to cost; the full position is held for T2 (the 1:3 target) or Meridian's exit."})
+            out.append({"title": f"{row['symbol']}: stop moved to cost ₹{v.get('eq_px') or row['entry']:,.2f}",
+                        "symbol": row["symbol"], "body": f"T1 {row['t1']:,.2f} reached. Holding for target {row['t2']:,.2f}.",
+                        "detail": "Stop moved to cost; the full position is held for T2 (the 1:3 target) or Meridian's exit."})
         if row.get("exit_at") and row.get("exit") is not None:
             out += self._exit(k, v, row, quote)
         return out
@@ -238,7 +241,7 @@ class Engine:
             return []
         eq_px = max(live, row["entry"]) if (bull and live) else min(live, row["entry"]) if live else row["entry"]
         at = hhmm_ts(row["triggered_at"])
-        lines = []
+        lines, done = [], []
         risk_sh = abs(eq_px - row["sl"])
         rr = round(abs(row["t2"] - eq_px) / risk_sh, 2) if risk_sh else None   # at the real fill, to T2
         if risk_sh > 0:
@@ -248,6 +251,8 @@ class Engine:
             line = self.eq.on_alert(sym, {"kind": "entry", "trade": t}, 1)
             if line:
                 lines.append("Shares: " + line.replace("Paper account: ", ""))
+            if self.eq.last:
+                done.append(paper.action_text(self.eq.last))
             if self.eq.key(sym, t) in self.eq.s["open"]:      # bought (a refusal also returns a line)
                 v["eq"] = {"key": self.eq.key(sym, t), "px_in": t["px_in"], "trade": t}
         opx = px.get(items[1]) if len(items) > 1 else None
@@ -259,6 +264,8 @@ class Engine:
             line = self.opt.on_alert(sym, {"kind": "entry", "trade": t}, o["lot"])
             if line:
                 lines.append("Option: " + line.replace("Paper account: ", ""))
+            if self.opt.last:
+                done.insert(0, paper.action_text(self.opt.last))
             if self.opt.key(sym, t) in self.opt.s["open"]:
                 v["opt"] = {"key": self.opt.key(sym, t), "px_in": t["px_in"], "trade": t, "expiry": o["expiry"],
                             "strike": o["strike"], "kind": o["kind"]}
@@ -269,13 +276,14 @@ class Engine:
                      + " ".join(x.replace("Paper account skipped it: ", "") for x in lines))
             return []
         v.update(decision="taken", why="every check passed", at=at, eq_px=round(eq_px, 2))
-        return [{"title": f"{sym} · {'BUY' if bull else 'SELL'} @ ₹{eq_px:,.2f} · stock setup", "symbol": sym,
-                 "body": f"Meridian breakout, all {len(v['checks'])} checks passed. Stop {row['sl']:,.2f}, T1 {row['t1']:,.2f}, "
-                         f"T2 {row['t2']:,.2f}. " + " ".join(lines)}]
+        return [{"title": done[0], "symbol": sym, "kind": "entry",
+                 "body": "\n".join(done[1:] + [f"Stop {sym} {row['sl']:,.2f} · Target {row['t2']:,.2f}"]),
+                 "detail": f"Meridian breakout{' after a retest' if row.get('retest') else ''}, all {len(v['checks'])} checks "
+                           f"passed. Stop {row['sl']:,.2f}, T1 {row['t1']:,.2f}, T2 {row['t2']:,.2f}. " + " ".join(lines)}]
 
     def _exit(self, k, v, row, quote):
         v["closed"] = True
-        sym, lines, pnl_total = row["symbol"], [], 0
+        sym, lines, pnl_total, done = row["symbol"], [], 0, []
         if v.get("eq"):
             px = row["exit"]                                  # the full position at Meridian's exit (no half at T1: 1:3)
             t = dict(v["eq"]["trade"], px_out=round(px, 2), out=hhmm_ts(row["exit_at"]), m_out=_m(row["exit_at"]),
@@ -283,6 +291,8 @@ class Engine:
             line = self.eq.on_alert(sym, {"kind": "exit", "trade": t}, 1)
             if line:
                 lines.append("Shares: " + line.replace("Paper account: ", ""))
+            if self.eq.last:
+                done.append(paper.action_text(self.eq.last))
                 pnl_total += self.eq.s["closed"][0]["pnl"] if self.eq.s["closed"] else 0
         o = v.get("opt")
         if o:
@@ -294,12 +304,19 @@ class Engine:
             line = self.opt.on_alert(sym, {"kind": "exit", "trade": t}, 1)
             if line:
                 lines.append("Option: " + line.replace("Paper account: ", ""))
+            if self.opt.last:
+                done.insert(0, paper.action_text(self.opt.last))
                 pnl_total += self.opt.s["closed"][0]["pnl"] if self.opt.s["closed"] else 0
         if pnl_total < 0:
             self.s["losses"] += 1
         v["result"] = round(pnl_total)
-        return [{"title": f"{sym} · {row.get('status') or 'exit'} @ ₹{row['exit']:,.2f}", "symbol": sym,
-                 "body": " ".join(lines) or "Closed."}]
+        why = row.get("status") or "exit"
+        if not done:
+            return [{"title": f"{sym}: closed ({why})", "symbol": sym, "kind": "exit", "body": "", "detail": " ".join(lines)}]
+        return [{"title": done[0], "symbol": sym, "kind": "exit",
+                 "body": "\n".join(done[1:] + [f"{why[:1].upper()}{why[1:]} · total {paper.money(pnl_total)}" if len(done) > 1
+                                                else f"{why[:1].upper()}{why[1:]}"]),
+                 "detail": f"{sym} {why} @ ₹{row['exit']:,.2f}. " + " ".join(lines)}]
 
     def _mark(self, quote):
         """Latest prices of the open positions in both books."""

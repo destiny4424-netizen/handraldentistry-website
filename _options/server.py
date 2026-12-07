@@ -620,10 +620,11 @@ def risk_check():
     for key, book in BOOKS.items():
         line = book.enforce_day_limit()
         if line:
-            title = f"{BOOK_LABEL[key]} paper account: daily loss limit hit"
+            title, body = f"{BOOK_LABEL[key]}: daily loss limit hit", "Everything closed. No new trades today."
             if "STOCKS" in alert_indices() or key == "index":
-                PUSH.send(title, line, tag=f"daylimit-{key}", url="/?tab=paper" if key == "index" else "/?tab=stocks")
-            record_alert("STOCKS" if key != "index" else "NIFTY", {"kind": "limit", "title": title, "body": line}, bool(PUSH.subs))
+                PUSH.send(title, body, tag=f"daylimit-{key}", url="/?tab=paper" if key == "index" else "/?tab=stocks")
+            record_alert("STOCKS" if key != "index" else "NIFTY", {"kind": "limit", "title": title, "body": body, "detail": line},
+                         bool(PUSH.subs))
             print(title, line, flush=True)
 
 
@@ -643,7 +644,8 @@ def stocks_loop():
                 on = "STOCKS" in alert_indices()
                 if on:
                     PUSH.send(a["title"], a["body"], tag=f"stock-{a['symbol']}-{a['title'][-20:]}", url="/?tab=stocks")
-                record_alert("STOCKS", {"kind": "stock", "title": a["title"], "body": a["body"]}, on and bool(PUSH.subs))
+                record_alert("STOCKS", {"kind": "stock", "title": a["title"], "body": a["body"], "detail": a.get("detail")},
+                             on and bool(PUSH.subs))
                 print("Stock alert:", a["title"], flush=True)
             STOCK_STATE.update(last=now.strftime("%H:%M:%S"), error=None)
         except Exception as e:                                # noqa: BLE001 - try again in 30 seconds
@@ -862,7 +864,7 @@ def record_alert(name, a, sent):
     with ALERT_LOCK:
         h = alert_history()
         h.insert(0, {"at": datetime.now(IST).strftime("%d %b %H:%M"), "index": name, "kind": a["kind"],
-                     "title": a["title"], "body": a["body"], "sent": sent})
+                     "title": a["title"], "body": a["body"], "detail": a.get("detail"), "sent": sent})
         ALERT_FILE.write_text(json.dumps(h[:60]))
 
 
@@ -884,9 +886,9 @@ def snapshot(name, day, minute):
     PAPER.mark(name, WATCH[name].trades)
     line = PAPER.enforce_day_limit()                          # the 2% daily loss rule, on the fresh marks
     if line:
-        PUSH.send("Index options paper account: daily loss limit hit", line, tag="daylimit-index", url="/?tab=paper")
-        record_alert(name, {"kind": "limit", "title": "Index options paper account: daily loss limit hit", "body": line},
-                     bool(PUSH.subs))
+        title, body = "Index options: daily loss limit hit", "Everything closed. No new trades today."
+        PUSH.send(title, body, tag="daylimit-index", url="/?tab=paper")
+        record_alert(name, {"kind": "limit", "title": title, "body": body, "detail": line}, bool(PUSH.subs))
     try:
         btst_step(name, day, minute)                          # the overnight setup: checklist, entry at 15:20, exit next morning
     except Exception as e:                                    # noqa: BLE001 - never stop the intraday alerts
@@ -902,14 +904,23 @@ def emit(name, a):
         risk = abs(t["nifty_in"] - t["sl"])
         t["rr"] = round(abs(t["target"] - t["nifty_in"]) / risk, 2) if risk else None
     line = PAPER.on_alert(name, a, lot(name))                # the pretend account takes the same trade
-    if line:
-        a = dict(a, body=f"{a['body']} {line}")
+    did = PAPER.last
+    detail = f"{a['title']}. {a['body']}" + (f" {line}" if line else "")
+    if not did:                                               # the account didn't trade it: kept in the history, no ping
+        record_alert(name, dict(a, title=f"Not taken: {a['title']}", body=line or "", detail=detail), False)
+        print(f"Signal {name} (not traded): {a['title']}", flush=True)
+        return
+    t, label = a["trade"], optionlab.display(name)
+    title = paper.action_text(did, label)
+    if a["kind"] == "entry":
+        body = f"Stop {label} {t['sl']:,}" + (f" · Target {label} {t['target']:,}" if t.get("target") is not None else "")
+    else:
+        body = a["title"].rsplit(": ", 1)[-1].capitalize()        # "Target hit", "Stopped out", "Closed at 15:15"
     on = name in alert_indices()
     if on:
-        t = a["trade"]
-        PUSH.send(a["title"], a["body"], tag=f"{name}-{t['setup']}-{t['date']}-{t['in']}", url=f"/?index={name}&tab=plans")
-    record_alert(name, a, on and bool(PUSH.subs))
-    print(f"Alert {name}: {a['title']}", flush=True)
+        PUSH.send(title, body, tag=f"{name}-{t['setup']}-{t['date']}-{t['in']}", url=f"/?index={name}&tab=paper")
+    record_alert(name, {"kind": a["kind"], "title": title, "body": body, "detail": detail}, on and bool(PUSH.subs))
+    print(f"Alert {name}: {title}", flush=True)
 
 
 # ── BTST / STBT (overnight) ───────────────────────────────────────────────────────────────────

@@ -172,17 +172,27 @@ class AlertsReachThePhone(unittest.TestCase):
         self.assertEqual(s.PUSH.subscribe({"endpoint": f"http://127.0.0.1:{self.srv.server_port}/p", "keys": keys}, "iPhone"), "")
         GOT.clear()
         s.save_settings(alert_indices=["BANKNIFTY"])
+        s.PAPER.settings(min_rr=0)                            # (so the demo day's trades are all bought here)
         full = self.feed("BANKNIFTY", 100, "MONTH", 59000.0)
-        self.wait(2 * len(full))
+        taken = len([c for c in s.PAPER.report()["closed"] if c["index"] == "BANKNIFTY"])
+        self.assertGreater(taken, 0)
+        self.wait(2 * taken)
         msgs = [decrypt(b) for b in GOT]
-        self.assertEqual(len(msgs), 2 * len(full))
-        self.assertTrue(all(m["title"].startswith("BANK NIFTY · ") for m in msgs))
-        self.assertTrue(all(m["url"] == "/?index=BANKNIFTY&tab=plans" for m in msgs))
-        entries = [m for m in msgs if " @ ₹" in m["title"]]
-        self.assertTrue(entries and all("Paper account" in m["body"] for m in entries))   # bought, or skipped with the reason
+        # only what the paper account actually did reaches the phone, in plain words
+        self.assertEqual(len(msgs), 2 * taken)
+        self.assertTrue(all(m["url"] == "/?index=BANKNIFTY&tab=paper" for m in msgs))
+        entries = [m for m in msgs if m["title"].startswith("BOUGHT ")]
+        exits = [m for m in msgs if m["title"].startswith("SOLD ")]
+        self.assertEqual((len(entries), len(exits)), (taken, taken))
+        self.assertRegex(entries[0]["title"], r"^BOUGHT \d+ lots? BANK NIFTY \d+ (CE|PE) @ ₹[\d,]+\.\d\d$")
+        self.assertTrue(all(m["body"].startswith("Stop BANK NIFTY ") for m in entries))
+        self.assertRegex(exits[0]["title"], r"^SOLD \d+ lots? BANK NIFTY \d+ (CE|PE) @ ₹[\d,.]+ · [+−]₹[\d,]+$")
+        self.assertTrue(all("Paper account" not in m["body"] and len(m["body"]) < 60 for m in msgs))
         hist = [h for h in s.alert_history() if h["index"] == "BANKNIFTY"]
-        self.assertEqual(len(hist), 2 * len(full))
-        self.assertTrue(all(h["sent"] for h in hist))
+        self.assertEqual(len(hist), 2 * len(full))            # every signal is still kept in the history
+        self.assertEqual(len([h for h in hist if h["sent"]]), 2 * taken)
+        self.assertTrue(all(h["detail"] for h in hist))
+        s.PAPER.settings(min_rr=3)
 
         GOT.clear()                                           # NIFTY alerts switched off: recorded, not sent
         full_n = self.feed("NIFTY", 50, "WEEK", 24500.0)
