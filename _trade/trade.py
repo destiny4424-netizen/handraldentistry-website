@@ -46,7 +46,7 @@ import webwatch                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "8 Dec 2026 · Retest: Scan now, checks the forming candle and alerts a confirmation"
+VERSION = "8 Dec 2026 · Alerts: retest alerts back on for settings saved before they existed"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
