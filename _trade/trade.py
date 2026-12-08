@@ -43,10 +43,11 @@ import news as stocknews                                # noqa: E402
 import odds                                             # noqa: E402
 import best                                             # noqa: E402
 import webwatch                                         # noqa: E402
+import catalyst                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "8 Dec 2026 · Sector surge: alert when a whole group of F&O stocks moves together on heavy volume"
+VERSION = "8 Dec 2026 · News radar: every F&O stock's news sorted into what moves it, in Best, a News list and alerts"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1336,7 +1337,7 @@ def best_once():
     BEST = best.build(view, m.klb if m else {}, (m.retest or {}).get("rows") if m else [], m.c15 if m else {},
                       (m.sectors or {}).get("table") if m else [], ban_list(),
                       lambda k: float((QUOTES.get(k) or {}).get("ltp") or 0) or None, now(),
-                      option_for=best_option, sector_of=sector_of)
+                      option_for=best_option, sector_of=sector_of, news_of=RADAR.score if RADAR else None)
     want([r["key"] for x in ("intraday", "swing") for r in BEST[x] if r.get("key")] +
          [r["opt"]["key"] for x in ("intraday", "swing") for r in BEST[x] if r.get("opt") and r["opt"].get("key")])
     return BEST
@@ -1352,6 +1353,115 @@ def best_loop():
             traceback.print_exc()
         t = now()
         time.sleep(60 if t.weekday() < 5 and (9, 15) <= (t.hour, t.minute) < (15, 30) else 600)
+
+
+# ---- news radar: every F&O stock's news, sorted into what moves a stock (catalyst.py) --------------------------
+RADAR = None
+RADAR_STATE = {"nse_at": None, "sweep_at": None, "swept": 0, "of": 0, "sweeping": False}
+
+
+def _quiet_hours(t):
+    return t.hour >= 22 or t.hour < 7
+
+
+def radar_alerts():
+    """Big new stories to the phone. Overnight they wait for the 8:45 summary instead of waking anyone."""
+    t = now()
+    if not RADAR or not ALERTS or _quiet_hours(t):
+        return
+    new = RADAR.to_alert()
+    if not new:
+        return
+    RADAR.save()
+    top = new[0]
+    title = (f"News: {top['sym']} {top['label'].lower()}" + (f" ₹{top['cr']:,.0f} cr" if top.get("cr") else "") +
+             (f" +{len(new) - 1} more" if len(new) > 1 else ""))
+    ALERTS.notify("news", title, "\n".join(catalyst.one_line(r["sym"], r) for r in new[:6]), url="/#news")
+
+
+def radar_digest():
+    """Weekdays 8:45-9:15: the stocks in the news before the market opens, in one alert (once a day)."""
+    t = now()
+    day = t.strftime("%Y-%m-%d")
+    if t.weekday() >= 5 or not (8, 45) <= (t.hour, t.minute) < (9, 15) or RADAR.s.get("digest") == day:
+        return
+    RADAR.s["digest"] = day
+    rows = RADAR.table()[:8]
+    RADAR.to_alert()                                   # what's in the summary isn't sent again on its own
+    RADAR.save()
+    if rows and ALERTS:
+        ALERTS.notify("news", f"In the news before the open: {', '.join(r['sym'] for r in rows[:4])}",
+                      "\n".join(catalyst.one_line(r["sym"], r["top"]) for r in rows), url="/#news")
+
+
+def radar_names():
+    """{symbol: company name} of the F&O stocks."""
+    out = {}
+    for sym, (k, _fut) in (MOVERS.universe() if MOVERS and INST.by_key else {}).items():
+        it = INST.get(k) or {}
+        out[sym] = it.get("co") or it.get("name") or sym
+    return out
+
+
+def news_loop():
+    """NSE's announcements every 10 minutes; every F&O stock's Google News every 3 hours (one stock every 2 s
+    outside market hours, every 5 s in them); alerts and the morning summary."""
+    sys.path.insert(0, str(HERE.parent / "_scanner"))
+    import events
+    time.sleep(60)
+    last_nse = 0
+    while True:
+        try:
+            t = now()
+            market = t.weekday() < 5 and (9, 0) <= (t.hour, t.minute) < (15, 45)
+            names = radar_names()
+            if time.time() - last_nse >= 600:
+                last_nse = time.time()
+                for sym, title, ts, link, text in catalyst.fetch_nse():
+                    if not names or sym in names:
+                        RADAR.add(sym, title, ts, "NSE filing", link, text)
+                RADAR_STATE["nse_at"] = now().strftime("%d %b %H:%M")
+                RADAR.prune()
+                RADAR.save()
+                radar_alerts()
+            due = [s for s in names if time.time() - RADAR.s["swept"].get(s, 0) > 3 * 3600]
+            RADAR_STATE.update(of=len(names), swept=len(names) - len(due))
+            if due:
+                RADAR_STATE["sweeping"] = True
+                for sym in due:
+                    try:
+                        for it in events.stock_news(names[sym], sym, n=8, days=3):
+                            if catalyst.mentions(it.get("title"), sym, names[sym]):
+                                RADAR.add(sym, it["title"], it.get("ts") or 0, it.get("source") or "News", it.get("link") or "")
+                    except Exception:
+                        pass
+                    RADAR.s["swept"][sym] = time.time()
+                    RADAR_STATE["swept"] += 1
+                    if time.time() - last_nse >= 600:
+                        break                              # NSE's filings come first: back round the loop
+                    time.sleep(5 if market else 2)
+                RADAR_STATE["sweeping"] = False
+                if not [s for s in names if time.time() - RADAR.s["swept"].get(s, 0) > 3 * 3600]:
+                    RADAR_STATE["sweep_at"] = now().strftime("%d %b %H:%M")
+                RADAR.prune()
+                RADAR.save()
+                radar_alerts()
+            radar_digest()
+        except Exception:
+            traceback.print_exc()
+            RADAR_STATE["sweeping"] = False
+        time.sleep(30)
+
+
+def radar_demo():
+    """Demo / tests: no internet, so a few labelled stories."""
+    t = time.time()
+    for sym, title, h in (("SBIN", "(demo) SBIN bags ₹2,500 crore order from railways", 3),
+                          ("RELIANCE", "(demo) Reliance Q3 profit rises 12%, beats estimates", 10),
+                          ("INFY", "(demo) Infosys cuts revenue guidance", 5),
+                          ("TCS", "(demo) TCS board approves buyback", 30)):
+        RADAR.add(sym, title, t - h * 3600, "Demo", "#")
+    RADAR_STATE.update(nse_at="demo", sweep_at="demo")
 
 
 def web_watch_loop():
@@ -1768,6 +1878,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, BEST if BEST.get("at") and not q.get("now") else best_once())
         if path == "/api/odds":
             return self.send(200, odds_check(q))
+        if path == "/api/newsradar":
+            if not RADAR:
+                return self.send(200, {"rows": []})
+            rows = RADAR.table(key_of=stock_key)
+            want([r["key"] for r in rows[:30] if r.get("key")])
+            return self.send(200, dict(RADAR_STATE, rows=rows[:60]))
         if path == "/api/retest":
             if not MOVERS:
                 return self.send(200, {"rows": []})
@@ -2232,6 +2348,12 @@ def main():
         threading.Thread(target=best_loop, daemon=True).start()
     if not KITE and not DEMO and os.path.isdir("/etc/caddy"):
         threading.Thread(target=web_watch_loop, daemon=True).start()
+    global RADAR
+    RADAR = catalyst.Radar(str(DATA / "newsradar.json"), now)
+    if DEMO:
+        radar_demo()
+    elif not KITE:                                     # the Dhan desk reads the news; one reader on the machine
+        threading.Thread(target=news_loop, daemon=True).start()
     for fn in (keep_token, feed, sync_loop, instruments_loop, bot_loop, rules_loop, alerts_loop, share_token_loop):
         threading.Thread(target=fn, daemon=True).start()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)

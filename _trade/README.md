@@ -587,3 +587,23 @@ defence rally is seen even when the rest of Capital Goods is quiet; a sector car
 theme's stocks isn't sent twice. One phone alert per group and direction a day ("Sector surge: Defence
 +3.4%") with its three leaders; the Retest tab's sector box shows the same, and a leader opens its chart.
 It's the "sector" kind in Account → Notifications, on unless switched off.
+
+## News radar (8 Dec 2026)
+
+`catalyst.py` reads the news on every F&O stock and sorts each story into what moves a stock: order wins
+(with the size in crore; ₹1,000 cr or "largest/mega" is a big order), strong or weak results, guidance
+raised or cut, upgrades and downgrades, buybacks, bonus/split, approvals, promoter buying or selling, SEBI /
+probe / fraud, USFDA warning letters, plant shutdowns, top exits, fund raising. Each type has a weight; a
+stock's **news score** (−10 to +10) adds the strongest story of each type (so ten outlets repeating one order
+count once), full for a day and half for the two days after.
+
+- Sources: NSE's corporate announcements (the companies' own filings, e.g. "Bagging/Receiving of
+  orders/contracts", with the filing summary) every 10 minutes, and Google News for each F&O stock every
+  3 hours, one stock every 2 s outside market hours and every 5 s in them. A headline counts for a stock only
+  if it names it (symbol or the distinctive part of its name). Only the Dhan desk reads the news; it keeps
+  three days in `newsradar.json`.
+- ★ Best adds the score to a setup the trade's way and takes it off a setup against it (±10 at most).
+- Screener → **📰 News**: the stocks in the news, strongest score either way first, with live price and the
+  stories (type, amount, age, source, headline linking to it); tap for the chart.
+- Phone alerts ("news" kind): a story weighing 6 or more either way (big order, results, SEBI…) when it's
+  found, once; nothing between 10 PM and 7 AM; and at 8:45 AM on weekdays a summary of the stocks in the news.

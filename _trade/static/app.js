@@ -245,6 +245,7 @@ function visibleKeys() {
   if (S.ticket?.key) keys.add(S.ticket.key);
   if (S.tab === 'quick' && S.qk?.key) keys.add(S.qk.key);
   if (S.tab === 'screener' && S.scSeg === 'best') (S.bestList || []).forEach(x => { if (x.key) keys.add(x.key); if (x.opt?.key) keys.add(x.opt.key); });
+  if (S.tab === 'screener' && S.scSeg === 'news') (S.nwList || []).slice(0, 30).forEach(x => { if (x.key) keys.add(x.key); });
   return [...keys];
 }
 let quoteBusy = false;
@@ -1943,12 +1944,34 @@ function renderBest(el) {
     <div class="bx-head">Swing</div>${bxCards(b, a.length, 'No swing setup passes every check today.')}
     ${v.at ? `<div class="muted small bx-at">Checked ${esc(v.at)} · tap a stock for its chart</div>` : ''}`;
 }
+// 📰 News: every F&O stock's news sorted into what moves it (order wins, results, upgrades, SEBI action...)
+async function loadRadar() {
+  try { S.radar = await api('/api/newsradar'); } catch (e) { S.radar = {rows: [], error: e.message}; }
+  if (S.tab === 'screener' && S.scSeg === 'news') { renderScreener(); pollQuotes(); }
+}
+function renderRadar(el) {
+  const v = S.radar;
+  if (!v) { el.innerHTML = '<div class="muted">Reading the news…</div>'; return; }
+  if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
+  const rows = v.rows || [];
+  S.nwList = rows;
+  const story = r => `<div class="nw-st"><span class="pill ${r.w > 0 ? 'klb-strong' : 'sell'}">${esc(r.label)}${r.cr ? ` ₹${Math.round(r.cr).toLocaleString('en-IN')} cr` : ''}</span>
+      <span class="muted small">${ago(r.ts)} · ${esc(r.source)}</span>
+      <div class="nw-t">${r.link && r.link !== '#' ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}</div></div>`;
+  el.innerHTML = `<div class="muted small sc-head">All F&amp;O stocks · NSE filings ${v.nse_at ? esc(v.nse_at) : '…'} · Google News ${v.sweeping ? `reading ${v.swept}/${v.of}` : v.sweep_at ? esc(v.sweep_at) : '…'} · last 3 days</div>
+    ${rows.length ? `<div class="list">${rows.map((x, i) => `<div class="item nw" data-nwi="${i}">
+      <div class="nw-top"><b class="bx-sym">${esc(x.sym)}</b><span class="nw-sc ${x.score > 0 ? 'up' : 'down'}">${x.score > 0 ? '+' : ''}${x.score}</span>
+        <b class="bx-px" ${x.key ? `data-q="${esc(x.key)}"` : ''}>${px(S.quotes[x.key]?.ltp)}</b></div>
+      ${x.items.slice(0, 2).map(story).join('')}</div>`).join('')}</div>` : '<div class="muted bx-empty">No F&amp;O stock has news that moves a stock right now.</div>'}
+    <div class="muted small sc-day">News score: order wins, strong results, upgrades, buybacks add; weak results, SEBI or USFDA action, downgrades, promoter selling take off. Full for a day, half for two more. ★ Best adds it to a setup the same way, or takes it off one against it.</div>`;
+}
 function renderScreener() {
   const v = S.sc, seg = S.scSeg, el = $('#scBody');
   $$('#scSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === seg));
   if (seg === 'best') { if (!S.best) loadBest(); return renderBest(el); }
   if (seg === 'klb') { if (!S.klbScan) loadKlbScan(); return renderKlbScan(el); }
   if (seg === 'retest') { if (!S.retest) loadRetest(); return renderRetest(el); }
+  if (seg === 'news') { if (!S.radar) loadRadar(); return renderRadar(el); }
   if (!v) return;
   if (!v.ok) { el.innerHTML = `<div class="badbox">${esc(v.error || 'The scanner is not available.')}</div>`; return; }
   const st = v.status || '', bad = st === 'error' || v.overdue || st === 'scanning' || st === 'starting';
@@ -2037,7 +2060,7 @@ $('#scOut').onclick = e => {
 $('#scSeg').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   S.scSeg = b.dataset.v; try { localStorage.setItem('mt-scSeg2', S.scSeg); } catch (er) { /* private mode */ }
-  renderScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest();
+  renderScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); if (S.scSeg === 'news') loadRadar();
 };
 $('#scBody').onclick = async e => {
   if (e.target.closest('#rtScanNow')) {
@@ -2076,6 +2099,8 @@ $('#scBody').onclick = async e => {
     if (x.key) return openInstrument(x.key, '15');
     return;
   }
+  const nw = e.target.closest('[data-nwi]');
+  if (nw && !e.target.closest('a')) { const x = (S.nwList || [])[+nw.dataset.nwi]; if (x && x.key) openInstrument(x.key, '15'); return; }
   const sgl = e.target.closest('[data-sgi]');
   if (sgl) { const x = (S.sgLeads || [])[+sgl.dataset.sgi]; if (x && x.key) openInstrument(x.key, '15'); return; }
   const sxp = e.target.closest('[data-sxi]');
@@ -2226,6 +2251,7 @@ try { const th = localStorage.getItem('mt-theme'); if (th) document.documentElem
   if (h === 'journal') setTimeout(() => openJournal(), 800);
   if (h === 'klb') { S.scSeg = 'klb'; setTimeout(() => showTab('screener'), 0); }       // from an HTF-KLB alert
   if (h === 'retest') { S.scSeg = 'retest'; setTimeout(() => showTab('screener'), 0); } // from a retest alert
+  if (h === 'news') { S.scSeg = 'news'; setTimeout(() => showTab('screener'), 0); }     // from a news alert
   loadKlbScan();                                            // the chart's HTF-KLB inputs come from the server
   await loadStatus();
   renderWlTabs(); renderWl();
