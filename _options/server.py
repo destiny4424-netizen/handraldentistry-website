@@ -42,6 +42,7 @@ from urllib.parse import parse_qs, urlparse
 
 import btst
 import events
+import exitread
 import gex
 import livewatch
 import optionbacktest
@@ -984,7 +985,9 @@ def emit(name, a):
     if a["kind"] == "entry":
         body = f"Stop {label} {t['sl']:,} (fixed) · Target open"
     else:
-        body = a["title"].rsplit(": ", 1)[-1].capitalize()        # "Stopped out", "Closed at 15:15"
+        body = a["title"].rsplit(": ", 1)[-1].capitalize()        # "Stopped out", "Trend broken", "Closed at 15:15"
+        if t.get("read"):
+            body += f": {t['read']}"                              # what the chart or the sellers showed
     on = name in alert_indices()
     if on:
         PUSH.send(title, body, tag=f"{name}-{t['setup']}-{t['date']}-{t['in']}", url="/?tab=pos")
@@ -1092,7 +1095,12 @@ def btst_step(name, day, minute):
             if px and spot:
                 first = pos.get("morning") != today
                 pos["morning"] = today
-                why = btst.exit_check(pos, minute, spot, px, first)
+                w = WATCH[name]
+                with w.lock:                                  # today's 5-minute closes and chains, read after entry
+                    today_bars = [b for b in w.bars if btst.FIRST <= b[0] <= minute] if w.day == day else []
+                closes = [pos["index_in"]] + [b[1] for b in today_bars]
+                oi = [pos.get("oi_in")] + [exitread.near_oi(b[2], pos["strike"], spec["step"]) for b in today_bars]
+                why = btst.exit_check(pos, minute, spot, px, first, closes, oi)
                 if why:
                     t = btst.record(pos, pos["date"], today, minute, spot, px, why, lot(name))
                     emit(name, btst_exit_alert(name, t))
@@ -1121,7 +1129,7 @@ def btst_step(name, day, minute):
                         k = optionbacktest._strike_for(ev["spot"], kind, spec["step"])
                         px, _, iv = chain_quote(name, exp, k, kind)
                         pos = btst.plan(kind, ev["spot"], iv or ev["iv"], edays, lot(name), spec["step"], px=px, sd=ev["sd"])
-                        pos.update(date=today, expiry=exp)
+                        pos.update(date=today, expiry=exp, oi_in=exitread.near_oi(bars[-1][2], pos["strike"], spec["step"]))
                         st["open"][name] = pos
                         emit(name, btst_entry_alert(name, pos))
         if changed:

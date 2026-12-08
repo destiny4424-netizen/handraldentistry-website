@@ -26,8 +26,10 @@ Then the checklist, with the retest's own entry and stop (EVERY check must pass)
             slots gets a third of the day's loss and of the capital (see paper.py)
 Both paper books take it, and the Options Lab manages the trade itself on live prices every 30 seconds, on the
 owner's rule for every trade: a fixed stop and an open target.
-  shares    MIS at the live price; stop just beyond the retest's low (high), never moved; no target: held until
-            the stop or 15:15
+  shares    MIS at the live price; stop just beyond the retest's low (high), never moved; no target. Each new
+            15-minute candle is read (exitread.py) and the trade is closed on the first sign the move is over (higher
+            low broken, sharp reversal, rejected at the option wall, option writers building against it); else the
+            fixed stop or 15:15
   options   the option Meridian picked from the stock's chain, bought and sold at its live price with the shares
 """
 import json
@@ -36,6 +38,7 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 
+import exitread
 import paper
 import retest
 
@@ -84,7 +87,8 @@ def chain_view(data, spot, near=5):
     dce = sum(r[1] - float(r[3]) for r in band) if have else None
     dpe = sum(r[2] - float(r[4]) for r in band) if have else None
     ce_t, pe_t = sum(r[1] for r in band), sum(r[2] for r in band)
-    return {"call_wall": cw, "put_wall": pw, "dce": dce, "dpe": dpe, "pcr": round(pe_t / ce_t, 2) if ce_t else None}
+    return {"call_wall": cw, "put_wall": pw, "dce": dce, "dpe": dpe, "pcr": round(pe_t / ce_t, 2) if ce_t else None,
+            "ce_oi": ce_t, "pe_oi": pe_t}
 
 
 def _chk(name, ok, detail):
@@ -187,7 +191,7 @@ class Engine:
             alerts = []
             for row in sorted(rows, key=lambda r: r["picked_at"]):
                 alerts += self._one(row, today, now_ts, quote, chain_of, candles_of)
-            alerts += self._manage(now_ts, quote)
+            alerts += self._manage(now_ts, quote, chain_of, candles_of)
             self._mark(quote)
             self._save()
             return alerts
@@ -230,6 +234,9 @@ class Engine:
         if failed:
             v.update(decision="skipped", why="retest confirmed, but failed: " + ", ".join(failed))
             return []
+        chain = chain_of(row)
+        v["read_from"], v["oi"] = ev["confirm_t"], [(chain["ce_oi"], chain["pe_oi"]) if chain and chain.get("ce_oi") else None]
+        v["row"] = {x: row.get(x) for x in ("symbol", "side", "entry", "sl", "t1", "t2", "option", "last")}
         return self._enter(k, v, row, plan, ev, today, now_ts, quote)
 
     def _enter(self, k, v, row, plan, ev, today, now_ts, quote):
@@ -283,8 +290,10 @@ class Engine:
                  "body": "\n".join(done[1:] + [f"Stop {sym} {sl:,.2f} (fixed) · Target open"]),
                  "detail": f"{v['why']}. {' '.join(lines)}"}]
 
-    def _manage(self, now_ts, quote):
-        """Open trades, on live prices every step: the fixed stop, or out at 15:15 (no target)."""
+    def _manage(self, now_ts, quote, chain_of=None, candles_of=None):
+        """Open trades, on live prices every step: the fixed stop, or out at 15:15 (no target). And on each new
+        15-minute candle the trade is read (exitread.py: higher low broken, sharp reversal, rejected at the wall,
+        option writers building against it): out at once on the first sign the move is over."""
         live = [v for v in self.s["seen"].values() if v.get("decision") == "taken" and not v.get("closed")]
         if not live:
             return []
@@ -300,7 +309,32 @@ class Engine:
                 continue
             elif (p - v["stop"]) * side <= 0:
                 out += self._exit(v, p, "Stop hit", quote, now_ts)
+            elif candles_of and (r := self._read(v, chain_of, candles_of)):
+                out += self._exit(v, p, f"{exitread.WORDS[r['why']]}: {r['text']}", quote, now_ts)
         return out
+
+    def _read(self, v, chain_of, candles_of):
+        """Read an open trade once per new 15-minute candle since its entry candle."""
+        if "read_from" not in v:
+            return None
+        bars = [b for b in (candles_of(v["symbol"]) or []) if b["t"] >= v["read_from"]]
+        if len(bars) < 2 or bars[-1]["t"] == v.get("read_t"):
+            return None
+        v["read_t"] = bars[-1]["t"]
+        side = 1 if v["side"] == "bull" else -1
+        chain = chain_of(v["row"]) if chain_of and v.get("row") else None
+        v.setdefault("oi", []).append((chain["ce_oi"], chain["pe_oi"]) if chain and chain.get("ce_oi") else None)
+        closes = [b["c"] for b in bars]
+        risk = abs(v["eq_px"] - v["sl"])
+        buf = 0.25 * risk
+        wall = (chain or {}).get("call_wall" if side > 0 else "put_wall")
+        if wall is None or (wall - v["eq_px"]) * side <= buf:
+            wall = None                                       # nothing in the way
+        oi = v["oi"] if len(v["oi"]) == len(closes) else None # a missed candle: OI can't be lined up, so not used
+        r = exitread.read(closes, side, risk, oi=oi, wall=wall, buf=buf, sizes=[b["h"] - b["l"] for b in bars])
+        if r:
+            v["read"] = r["text"]
+        return r
 
     def _exit(self, v, px, why, quote, now_ts):
         v.update(closed=True, exit=round(px, 2), status=why)

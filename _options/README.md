@@ -59,7 +59,7 @@ At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' 
   chains and runs the backtest's own rules on today's bars (`livewatch.py`). The phone only hears what the paper
   accounts actually did, in plain words, with no reasoning (that stays on the Trade plans and Stocks tabs):
   - **Entry:** `BOUGHT 5 lots NIFTY 26000 CE @ ₹120.50`, then `Stop NIFTY 25,940 (fixed) · Target open`.
-  - **Exit:** `SOLD 5 lots NIFTY 26000 CE @ ₹150.00 · +₹11,050`, then why (stopped out or closed at 15:15).
+  - **Exit:** `SOLD 5 lots NIFTY 26000 CE @ ₹150.00 · +₹11,050`, then why (stopped out, trend broken, sharp reversal, rejected at the wall, sellers against it, closed at 15:15).
   - **Stocks:** the option and the shares bought or sold and the fixed stop, then the total at the exit.
   - **Daily loss limit:** `Index options: daily loss limit hit` · everything closed, no new trades today.
   - A signal the paper account doesn't take (no risk left, capital in use, …) sends nothing. It is still kept, with its
@@ -89,8 +89,8 @@ A sixth setup, in `btst.py`, shown on Trade plans ("Overnight") and replayed in 
   at least 5 days away (NIFTY on Monday: next week's; BANK NIFTY in the final week: next month's). Why 5 days: holding
   overnight costs about 30% of an ATM premium with one day left, 11% with five, 7% with eight, and up to 23% over a weekend.
 - **Size:** the premium lost if the index gaps one overnight standard deviation against the trade.
-- **Next day:** sold at once on a 5-minute close back through the entry close (the fixed stop), otherwise held to 15:15.
-  No profit is booked early (target open).
+- **Next day:** sold at once on a 5-minute close back through the entry close (the fixed stop), or when the reading
+  of next day's candles says the move is over (see Exits below), otherwise at 15:15.
 - **Alerts and paper account:** an entry alert at about 15:20 and an exit alert the next day. The paper account takes both,
   and its stale-position rule leaves overnight trades alone.
 - **The checklist:** shown live from the 14:15 candle ("if it closed now") and final at 15:20.
@@ -111,14 +111,26 @@ per account (Paper account and Stocks tabs).
 - **Size:** quantity = the daily loss still available ÷ the trade's loss per lot (per share) at its stop, then capped by
   the capital rule. Available = the limit, less today's booked losses, less the stop-loss risk of trades already open.
   So a single stop-out can use the whole day's limit, and a second trade only gets what is left.
-- **Exits: fixed stop, open target (every trade, every segment).** The stop is set at entry and never moved (no
-  stop-to-cost, no trailing). There is no target: a trade runs until its stop or 15:15, so winners are never cut short.
-  Because there is no target there is no reward:risk rule any more.
-  - **Index options:** stop = a 5-minute close past the plan's stop level; out at 15:15 (`replay_buys(open_target=True)`).
-    The Backtest tab shows this "fixed stop, open target" rule first, next to the old planned target and the time stop.
-  - **Stocks (shares and stock options):** stop just past the retest; out at 15:15.
-  - **BTST/STBT:** stop = a close back through the entry close; held through the next day to 15:15. The paper
-    account now takes these trades too.
+- **Exits: fixed stop, no target, the trade read after entry (every trade, every segment).** The stop is set at entry
+  and never moved. There is no target and no reward:risk rule. Instead each new candle after entry is read
+  (`exitread.py`) and the trade is closed on the first sign that the move is over, without waiting for 15:15:
+  - **Higher low broken** (lower high for a sell): once the trade is half its risk in profit, a close below the last
+    swing low of the closes since entry.
+  - **Sharp reversal candle:** while in profit, one candle against the trade at least 2× the usual candle size.
+  - **Rejected at the wall:** price reached the option wall in its way (call wall for a buy, put wall for a sell) and
+    closed back more than the buffer away from it.
+  - **Option writers building against it:** over the last 3 candles, near-the-money call OI added minus put OI added
+    (for a buy; the mirror for a sell) is at least 8% of the OI there, while price makes no new best.
+  - Otherwise the fixed stop, and 15:15 as the last resort.
+
+  Where it runs:
+  - **Index options:** on every 5-minute candle and its option chain (`replay_buys(open_target=True, reading=True)`), so
+    the live alerts and the backtest use the same code. The Backtest tab shows this "read after entry" rule first, next to
+    "open target to 15:15", the old planned target and the 20-minute time stop, so you can compare them on real data.
+  - **Stocks (shares and stock options):** on every new 15-minute candle of the stock, with the stock's option chain
+    (walls and near-the-money OI); the stop and 15:15 are checked on live prices every 30 seconds.
+  - **BTST/STBT:** on next day's 5-minute candles and chain (no wall rule); stop = a close back through the entry close.
+  - The exit notification says why, e.g. `Trend broken: closed 26,105, below the last higher low 26,120`.
 - **Skipped trades** are listed with the reason. "Today's risk" on each account shows the loss limit, the day's P&L, the
   risk in open trades, what's left, and the capital in use.
 
@@ -160,8 +172,9 @@ The app opens on **Positions**: everything the paper accounts hold or did today,
     and today's near-the-money OI change isn't leaning against it.
   - **Book:** at most 3 open trades and 2 in one sector; no new trade after 2 losses in a day.
 - **Managed by the Options Lab itself,** on live prices every 30 seconds (Meridian's exits are not used, because the
-  entry and stop are different): a fixed stop just past the retest's low (high), never moved; no target; out at
-  15:15. Anything an earlier day left open is closed at its last price on the
+  entry and stop are different): a fixed stop just past the retest's low (high), never moved; no target; each new
+  15-minute candle is read and the trade closed when the move looks over (see Exits); else 15:15.
+  Anything an earlier day left open is closed at its last price on the
   next day's first check.
 - **Two paper books, ₹10,00,000 each, so shares and options can be compared:**
   - **Shares (intraday MIS):**
@@ -240,6 +253,7 @@ Nothing is sent to Dhan.
 - `events.py`: RBI / Budget / Fed dates (from Meridian's calendar) and what they pause.
 - `btst.py`: the BTST / STBT overnight setup (checklist, sizing, morning exits, backtest).
 - `stocks.py`: intraday stocks (Meridian's picks, the retest entry, the checklist, trade management, both books).
+- `exitread.py`: reads an open trade on each candle (structure, reversal candle, walls, option writers' OI).
 - `retest.py`: the trading desk's break → retest → confirm setup (a copy of `_trade/retest.py`).
 - `paper.py`: the paper trading accounts (index options, shares, stock options).
 - `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).

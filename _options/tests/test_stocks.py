@@ -112,9 +112,35 @@ class Lifecycle(unittest.TestCase):
     def quote(self, items):
         return {it: self.px[it[0] if it[0] == "OPT" else it] for it in items if (it[0] if it[0] == "OPT" else it) in self.px}
 
+    extra = ()
+
     def step(self, rows, ts, chain=ROOM, day=DAY):
         return self.e.step(rows, day, ts, self.quote, lambda r: chain,
-                           lambda sym: stocks.demo_candles(sym, day, ts, self.spec.get(sym)))
+                           lambda sym: stocks.demo_candles(sym, day, ts, self.spec.get(sym)) + list(self.extra))
+
+    def test_read_after_entry_exits_before_315(self):
+        r = row()
+        self.px = {("EQ", "TATAMOTORS"): 744.0, "OPT": 19.0}
+        self.assertEqual(len(self.step([r], at(10, 31))), 1)              # in on the retest
+        c = self.e.view()["candidates"][0]
+        stop, t0 = c["stop"], self.e.s["seen"][next(iter(self.e.s["seen"]))]["read_from"]
+        risk = 744.0 - stop
+        bar = lambda i, cl: {"t": t0 + 900 * i, "o": cl, "h": cl + 0.3, "l": cl - 0.3, "c": cl}
+        # up 1R, a higher low, a new high: held (nothing says the move is over)
+        self.extra = [bar(1, 744 + risk), bar(2, 744 + 0.7 * risk), bar(3, 744 + 1.4 * risk)]
+        self.px = {("EQ", "TATAMOTORS"): round(744 + 1.4 * risk, 2), "OPT": 26.0}
+        self.assertEqual(self.step([r], at(11, 16)), [])
+        # then a 15-minute close below that higher low: out now, not at 15:15
+        self.extra = self.extra + [bar(4, 744 + 0.5 * risk)]
+        self.px = {("EQ", "TATAMOTORS"): round(744 + 0.5 * risk, 2), "OPT": 22.0}
+        out = self.step([r], at(11, 31))
+        self.assertEqual(len(out), 1)
+        self.assertIn("Trend broken: closed", out[0]["body"])
+        cl = self.eq.report()["closed"][0]
+        self.assertTrue(cl["why"].startswith("Trend broken"))
+        self.assertEqual(cl["out"], "11:31")
+        self.assertGreater(cl["pnl"], 0)
+        self.assertEqual(self.eq.report()["open"], [])
 
     def test_waits_for_the_retest_then_manages_the_trade(self):
         r = row()
