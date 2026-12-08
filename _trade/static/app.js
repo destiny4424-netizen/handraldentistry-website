@@ -1329,9 +1329,10 @@ function bindRulesSettings() {
 async function renderPush() {
   const box = $('#pushBox'); if (!box) return;
   let info;
-  try { info = await api('/api/push'); } catch (e) { box.innerHTML = `<div class="badbox">${esc(e.message)}</div>`; return; }
+  try { info = await api('/api/push'); } catch (e) { if (box.isConnected) box.innerHTML = `<div class="badbox">${esc(e.message)}</div>`; return; }
   S.pushInfo = info;
   const mine = await thisDeviceSubscribed();
+  if (!box.isConnected) return;                        // the page was redrawn while this loaded: that draw has its own
   const here = info.phones.some(p => p.endpoint === mine);
   const kinds = info.settings.kinds;
   const iosHint = isIOS() && !isStandalone() ? '<div class="warnbox">On iPhone, notifications work only in the home-screen app: Share → Add to Home Screen, then open it from that icon and turn them on there.</div>' : '';
@@ -1348,11 +1349,12 @@ async function renderPush() {
     ${info.history.length ? `<details style="margin-top:10px"><summary class="muted small">Last alerts</summary>${info.history.slice(0, 15).map(h =>
       `<div class="kv small"><span>${esc(h.at)}</span><span style="text-align:right;max-width:72%"><b>${esc(h.title)}</b><br>${esc(h.body)}</span></div>`).join('')}</details>` : ''}
     ${info.log.length ? `<details><summary class="muted small">Delivery log</summary>${info.log.map(l => `<div class="small ${l[1] ? '' : 'down'}">${esc(l[0])} · ${esc(l[2])}</div>`).join('')}</details>` : ''}`;
-  if ($('#pushOn')) $('#pushOn').onclick = () => enablePush().catch(e => toast(e.message, 'bad', 7000));
-  if ($('#pushOff')) $('#pushOff').onclick = () => disablePush().catch(e => toast(e.message, 'bad'));
-  if ($('#pushTest')) $('#pushTest').onclick = async () => { try { await api('/api/push/test', {}); toast('Test sent', 'ok'); setTimeout(renderPush, 3000); } catch (e) { toast(e.message, 'bad'); } };
-  $('#alSave').onclick = async () => {
-    try { await api('/api/alerts/settings', {kinds: $$('#pushBox [data-kind]').filter(x => x.checked).map(x => x.dataset.kind), loss_step: +$('#lossStep').value});
+  const $b = q => box.querySelector(q);
+  if ($b('#pushOn')) $b('#pushOn').onclick = () => enablePush().catch(e => toast(e.message, 'bad', 7000));
+  if ($b('#pushOff')) $b('#pushOff').onclick = () => disablePush().catch(e => toast(e.message, 'bad'));
+  if ($b('#pushTest')) $b('#pushTest').onclick = async () => { try { await api('/api/push/test', {}); toast('Test sent', 'ok'); setTimeout(renderPush, 3000); } catch (e) { toast(e.message, 'bad'); } };
+  $b('#alSave').onclick = async () => {
+    try { await api('/api/alerts/settings', {kinds: [...box.querySelectorAll('[data-kind]')].filter(x => x.checked).map(x => x.dataset.kind), loss_step: +$b('#lossStep').value});
       toast('Saved', 'ok'); } catch (e) { toast(e.message, 'bad'); }
   };
 }
@@ -1846,7 +1848,15 @@ function sectorsHtml(sx) {
   const t = sx.table, strong = t.filter(x => x.pct > 0).slice(0, 3), weak = t.filter(x => x.pct < 0).slice(-3).reverse();
   const chip = x => `<span class="sx-chip ${x.pct >= 0 ? 'up' : 'down'}">${esc(x.name)} ${x.pct > 0 ? '+' : ''}${x.pct}% <span class="muted">${x.up}/${x.n}↑</span></span>`;
   S.sxPicks = sx.picks || [];
+  S.sgLeads = (sx.surges || []).flatMap(g => g.leaders);
+  let li = 0;
+  const surges = (sx.surges || []).map(g => `<div class="sg ${g.side === 'BUY' ? 'up' : 'down'}">
+      <div class="sg-head">${g.side === 'BUY' ? '🚀' : '🔻'} <b>${esc(g.group)} ${g.pct > 0 ? '+' : ''}${g.pct}%</b>
+        <span class="muted small">${g.with} of ${g.n} ${g.side === 'BUY' ? 'up' : 'down'} · ${g.rvol}× volume</span></div>
+      <div class="sg-leads">${g.leaders.map(x => `<span class="sg-lead" data-sgi="${li++}"><b>${esc(x.sym)}</b> <span class="${x.pct >= 0 ? 'up' : 'down'}">${x.pct > 0 ? '+' : ''}${x.pct}%</span> <span class="muted">${px(x.last)}</span></span>`).join('')}</div>
+    </div>`).join('');
   return `<div class="sx">
+    ${surges ? `<div class="section-title">Sector surge</div>${surges}` : ''}
     <div class="sx-row"><b>Strong</b>${strong.map(chip).join('') || '<span class="muted small">none up today</span>'}</div>
     <div class="sx-row"><b>Weak</b>${weak.map(chip).join('') || '<span class="muted small">none down today</span>'}</div>
     ${S.sxPicks.length ? `<div class="sx-picks">${S.sxPicks.map((p, i) => `<div class="sx-pick ${p.src ? '' : 'none'}" ${p.src ? `data-sxi="${i}"` : ''}>
@@ -2066,6 +2076,8 @@ $('#scBody').onclick = async e => {
     if (x.key) return openInstrument(x.key, '15');
     return;
   }
+  const sgl = e.target.closest('[data-sgi]');
+  if (sgl) { const x = (S.sgLeads || [])[+sgl.dataset.sgi]; if (x && x.key) openInstrument(x.key, '15'); return; }
   const sxp = e.target.closest('[data-sxi]');
   if (sxp) { const p = (S.sxPicks || [])[+sxp.dataset.sxi]; if (p && p.key) openInstrument(p.key, '15'); return; }
   const rtt = e.target.closest('[data-rtt]');

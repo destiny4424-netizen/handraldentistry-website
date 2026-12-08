@@ -464,3 +464,9 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .rt-scan button { font-size: 16px; padding: 8px 16px; }
 .rt-live { border-left: 3px solid var(--warn, #d9a400); }
 .rt-live .sc-lv, .rt-live .sc-top { flex-wrap: wrap; }
+
+.sg { border-left: 3px solid var(--up); padding: 8px 10px; margin: 6px 0; border-radius: 8px; background: var(--upbg); }
+.sg.down { border-left-color: var(--down); background: var(--downbg); }
+.sg-head { font-size: 17px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.sg-leads { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 4px; font-size: 16px; }
+.sg-lead { cursor: pointer; }
