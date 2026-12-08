@@ -17,7 +17,7 @@ function check(ok, what) {
   const ctx = await browser.newContext({...devices['iPhone 13']});
   const page = await ctx.newPage();
   const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
+  page.on('pageerror', e => { errors.push(e.message); console.log('PAGEERR', e.stack); });
   page.on('console', m => { if (m.type() === 'error' && !/status of 40[019]|status of 423/.test(m.text())) errors.push(m.text()); });   // refusals the test asks for
   const answers = [];                                       // prompt() answers the test wants to give, in order
   page.on('dialog', d => d.accept(d.type() === 'prompt' ? (answers.length ? answers.shift() : 'EXIT ALL') : undefined));
@@ -538,7 +538,7 @@ function check(ok, what) {
     check((await page.textContent('#scBody')).includes("Today's setups") && !!(await page.$('.sc-stats')), 'screener: swing setups, running trades and their stats');
     await shot('29-screener-swing');
     await page.click('#scSeg button[data-v="intraday"]');
-    const pick = await page.evaluate(() => { S.sc.intraday.rows[0].key = 'NSE_EQ:3045'; renderScreener(); return S.sc.intraday.rows[0]; });
+    const pick = await page.evaluate(() => { const r = scRank(S.sc.intraday.rows)[0]; r.key = 'NSE_EQ:3045'; renderScreener(); return r; });   // the row shown first (finished picks sink in market hours)
     await page.waitForTimeout(1500);
     check(!(await page.$('.sc-row .sc-news')), 'screener: no news or event lines on the lists');
     check(!pick.opt || (await page.textContent('.sc-row')).includes(pick.opt.label), "screener: a pick shows the scanner's option plan");
@@ -558,7 +558,7 @@ function check(ok, what) {
     const ok2 = await page.evaluate(async () => {
       const first = r => (r.results || r.items || r)[0];
       const it = first(await api('/api/search?q=hindunilvr%20ce')) || first(await api('/api/search?q=nifty%2026000%20ce'));
-      S.sc.intraday.rows[0].opt = {label: 'TEST CE', key: it.key, entry: 20.5, sl: 17.2, t1: 26.4, t2: 30.1, lot: it.lot};
+      scRank(S.sc.intraday.rows)[0].opt = {label: 'TEST CE', key: it.key, entry: 20.5, sl: 17.2, t1: 26.4, t2: 30.1, lot: it.lot};
       renderScreener(); return it.key;
     });
     await page.click('.sc-row [data-sco="0"]');
@@ -607,6 +607,17 @@ function check(ok, what) {
   check(rtOk && /confirmed/.test(await page.textContent('#scBody .klb-sum')) && /fake-out/.test(await page.textContent('#scBody')),
     'screener: Retest ✓ list (confirmed / waiting / fake-outs) with how a breakout is confirmed');
   await shot('33-screener-retest');
+  // Retest "Scan now": the candle still forming, between the 15-minute scans
+  for (let i = 0; i < 60; i++) {                          // after the day's first candle scan (until then it says to wait)
+    const v = await page.evaluate(() => fetch('/api/klb').then(r => r.json()));
+    if (v.at && !v.job) break;
+    await page.waitForTimeout(2000);
+  }
+  await page.click('#rtScanNow');
+  const rtNow = await page.waitForFunction(() => /This candle \(closes \d\d:\d\d\) · checked|no candle is forming/.test((document.querySelector('#scBody') || {}).textContent || '')
+    && !document.querySelector('#rtScanNow[disabled]'), null, {timeout: 120000, polling: 1000}).then(() => true, () => false);
+  check(rtNow, 'screener: Retest "Scan now" checks the candle still forming');
+  await shot('33b-screener-retest-now');
   await page.click('#scSeg button[data-v="intraday"]');
 
   // Check a stock: the scanner's rules on any stock, right away

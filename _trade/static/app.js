@@ -1865,13 +1865,26 @@ function renderRetest(el) {
   const v = S.retest;
   if (!v) { el.innerHTML = '<div class="muted small">Loading…</div>'; return; }
   if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
-  const rows = v.rows || [], c = v.counts || {};
-  S.rtList = rows;
+  const rows = v.rows || [], c = v.counts || {}, lv = (v.live || {}).rows || [];
+  S.rtList = [...rows, ...lv];
+  const busy = /^Scan now/.test(v.job || '') || S.rtScanning;
+  const liveTag = r => ({confirmed: '<span class="pill klb-strong">✅ confirming now</span>', retesting: '<span class="pill warn">⏳ retesting now</span>',
+    waiting: '<span class="pill">⚡ breaking out now</span>', 'fake-out': '<span class="pill sell">❌ failing now</span>'}[r.status] || '');
+  const liveHtml = !(v.live && v.live.at) ? '' : !v.live.closes ? `<div class="muted small sc-empty">Checked ${esc(v.live.at)}: no candle is forming (the market is closed). The list below is up to date.</div>` : `<div class="section-title">This candle (closes ${esc(v.live.closes || '')}) · checked ${esc(v.live.at)}</div>
+    ${lv.length ? `<div class="list sc-list">${lv.map((r, j) => `<div class="item sc-row rt-live" data-rti="${rows.length + j}">
+      <div class="sc-top"><b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${liveTag(r)}<span class="muted small">now ${px(r.ltp)}</span></div>
+      <div class="sc-lv"><span>${esc(r.name)} <b class="${r.side === 'BUY' ? 'up' : 'down'}">${px(r.level)}</b></span><span>broke ${esc(r.broke)}</span></div>
+      ${r.status === 'confirmed' ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>Target <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>` : ''}
+      </div>`).join('')}</div>` : '<div class="muted small sc-empty">Nothing happening in the candle that\'s forming.</div>'}
+    <div class="muted small">Not final: it counts only if the candle closes like this at ${esc(v.live.closes || 'its close')}.</div>`;
   const tag = r => ({confirmed: '<span class="pill klb-strong">✅ confirmed</span>', retesting: '<span class="pill warn">⏳ retesting</span>',
     waiting: '<span class="pill">⏳ wait for retest</span>', 'fake-out': '<span class="pill sell">❌ fake-out</span>', 'ran away': '<span class="pill">ran away</span>'}[r.status] || '');
   const groups = [['confirmed', 'Confirmed: broke, retested, held'], ['retesting', 'Retesting the level now'], ['waiting', 'Broke out: wait for the retest'],
     ['fake-out', 'Fake-outs today (closed back through: avoid)']];
   let html = `<div class="muted small sc-head">Good-volume F&amp;O stocks · 15m candles · levels: yesterday's / last week's high &amp; low, daily swings; 50/200 EMA crosses${v.at ? ` · checked ${esc(v.at)}, every 15 min` : ''}</div>
+    <div class="rt-scan"><button class="ghost" id="rtScanNow" ${busy ? 'disabled' : ''}>${busy ? `↻ ${esc((v.job || 'Scanning…').replace(/^Scan now: /, ''))}` : '↻ Scan now'}</button>
+      <span class="muted small">checks the candle that's still forming</span></div>
+    ${liveHtml}
     ${sectorsHtml(v.sectors)}
     <div class="klb-sum"><span><b class="up">${c.confirmed || 0}</b> confirmed</span><span><b>${(c.retesting || 0) + (c.waiting || 0)}</b> waiting</span><span><b class="down">${c['fake-out'] || 0}</b> fake-outs</span></div>`;
   let n = 0;
@@ -2017,6 +2030,22 @@ $('#scSeg').onclick = e => {
   renderScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest();
 };
 $('#scBody').onclick = async e => {
+  if (e.target.closest('#rtScanNow')) {
+    try {
+      await api('/api/retest/scan', {});
+      S.rtScanning = true; renderScreener();   // the Retest tab is on screen: its button was just tapped
+      const poll = async () => {
+        await loadRetest();
+        if (/^Scan now/.test((S.retest || {}).job || '')) return setTimeout(poll, 3000);
+        S.rtScanning = false;
+        if (S.tab === 'screener' && S.scSeg === 'retest') renderScreener();
+        const n = ((S.retest || {}).live || {}).rows?.length || 0;
+        toast(n ? `${n} stock${n > 1 ? 's' : ''} moving in this candle` : 'Scan done: nothing new in this candle', n ? 'ok' : '', 5000);
+      };
+      setTimeout(poll, 2000);
+    } catch (er) { toast(er.message, 'bad'); }
+    return;
+  }
   if (e.target.closest('#scScanNow')) {
     try { await api('/api/screener/scan', {}); toast('Scan started. It takes about a minute.', 'ok', 5000); setTimeout(loadScreener, 20000); setTimeout(loadScreener, 70000); }
     catch (er) { toast(er.message, 'bad'); }

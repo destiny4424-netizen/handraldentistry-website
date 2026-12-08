@@ -46,7 +46,7 @@ import webwatch                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "5 Dec 2026 · Web addresses: self-repair in every updater, phone alert if one stops opening"
+VERSION = "8 Dec 2026 · Retest: Scan now, checks the 15-minute candle still forming"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1750,7 +1750,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/odds":
             return self.send(200, odds_check(q))
         if path == "/api/retest":
-            return self.send(200, dict(MOVERS.retest, job=MOVERS.job, sectors=MOVERS.sectors) if MOVERS else {"rows": []})
+            if not MOVERS:
+                return self.send(200, {"rows": []})
+            lv = MOVERS.live if MOVERS.live.get("day") == now().strftime("%Y-%m-%d") else {"rows": []}
+            return self.send(200, dict(MOVERS.retest, job=MOVERS.job, sectors=MOVERS.sectors, live=lv))
         if path == "/api/klb":
             v = dict(MOVERS.klb) if MOVERS else {"rows": []}
             v.update(job=MOVERS.job if MOVERS else "", opts=dict(klb.DEFAULTS, **klb.clean_opts(SETTINGS.get("klb") or {})),
@@ -1828,6 +1831,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, r)
         if path == "/api/order/preview":
             return self.send(200, preview(b))
+        if path == "/api/retest/scan":                     # Retest "Scan now": between the 15-minute scans
+            if not (MOVERS and D.ready):
+                return self.send(400, {"error": "Connect Dhan first."})
+            if not MOVERS.c15:
+                return self.send(409, {"error": "The first scan of the day is still running. Try again in a minute."})
+            if MOVERS.scan_lock.locked():
+                return self.send(409, {"error": "A scan is running now. The list updates when it's done."})
+            threading.Thread(target=MOVERS.scan_now, daemon=True).start()
+            return self.send(200, {"ok": True})
         if path == "/api/klb/settings":
             save_settings(klb=klb.clean_opts(b))
             if MOVERS and MOVERS.c15:

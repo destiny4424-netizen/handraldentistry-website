@@ -459,3 +459,8 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .bx-btns button { flex: 1; font-size: 16px; padding: 10px; border-radius: 10px; }
 .bx-empty { font-size: 16px; padding: 8px 2px 4px; }
 .bx-at { margin-top: 4px; }
+
+.rt-scan { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.rt-scan button { font-size: 16px; padding: 8px 16px; }
+.rt-live { border-left: 3px solid var(--warn, #d9a400); }
+.rt-live .sc-lv, .rt-live .sc-top { flex-wrap: wrap; }
