@@ -285,8 +285,8 @@
     <div class="panel" id="onPanel" style="margin-bottom:14px">
       <h2>Overnight: BTST / STBT <span class="chip" id="onState"></span></h2>
       <p class="sub">Buy a call after a strong close (or a put after a weak one) that the option sellers back, at the 15:20 price of an
-        expiry at least 5 days away. Sell next morning: on the 9:20 close if in profit, at once on a 5-minute close back through the
-        entry close, otherwise by 9:45. Skipped on Fridays, before holidays and when options are expensive.</p>
+        expiry at least 5 days away. Next day: sold at once on a 5-minute close back through the entry
+        close (a fixed stop), or as soon as the chart or the option writers turn against it; else at 15:15. Skipped on Fridays, before holidays and when options are expensive.</p>
       <div id="onBody" class="sub">Loading…</div>
     </div>
     <div class="panel">
@@ -375,7 +375,6 @@
       <div class="row">
         <label class="field">Capital to use (%)<input type="number" id="ppDep" min="10" max="100" step="5"></label>
         <label class="field">Max loss a day (%)<input type="number" id="ppDay" min="0.25" max="10" step="0.25"></label>
-        <label class="field">Min reward : risk (1 : x)<input type="number" id="ppRR" min="1" max="10" step="0.5"></label>
         <label class="field">Max lots a trade<input type="number" id="ppMax" min="1" max="200" step="1"></label>
         <div class="field">Trade<span id="ppIx" style="display:flex;gap:14px;color:var(--text);font-size:14px;padding-top:6px"></span></div>
         <button class="ghost sm" id="ppSave">Save</button>
@@ -441,8 +440,9 @@
         a fake-out, and a move with no pullback is not chased. Then every check must pass: NIFTY agrees, VWAP, volume, score, no
         results / event / headline against it, the option chain leaves room, and there is room in the book (3 open, 2 a sector, stop
         after 2 losses). Each trade goes into two accounts: <b>shares</b> (intraday) and the stock's <b>option</b>, each with a third
-        of the day's risk and capital. Stop just past the pullback, target 3 × the risk (1:3), stop moved to cost at 1.5 × the risk,
-        out at 15:15.</p>
+        of the day's risk and capital. Fixed stop just past the pullback (never moved), no target: each new 15-minute candle is read and
+        the trade is closed as soon as the move looks over (higher low broken, sharp reversal candle, pushed back from the option
+        wall, option writers building against it); else at the stop or 15:15.</p>
       <div id="skCands" class="sub">Loading…</div>
     </div>
     <div class="grid g2" style="margin-top:14px">
@@ -725,7 +725,7 @@ function renderPositions() {
     h = P.length ? P.map((p, i) => `<div class="prow" data-pos="${i}">
         <div><div class="nm">${esc(legName(p))}</div><div class="mt">${tag(p.side)}${esc(p.qty)} · ${esc(p.book_label)} · ${esc(p.since || "")}${p.overnight ? " · overnight" : ""}</div></div>
         <div class="r"><div class="pl ${cls(p.upnl)}">${pr(p.upnl)}</div><div class="mt">LTP <b style="color:var(--text)">${fmt(p.now, 2)}</b></div></div>
-        <div class="ft">Avg <b>${fmt(p.px_in, 2)}</b>${p.sl != null ? ` · Stop <b>${fmt(p.sl, dp(p))}</b>` : ""}${p.target != null ? ` · Target <b>${fmt(p.target, dp(p))}</b>` : ""}${p.book === "index" ? ` <span class="mut">(${esc(p.under)} level)</span>` : ""}</div></div>`).join("")
+        <div class="ft">Avg <b>${fmt(p.px_in, 2)}</b>${p.sl != null ? ` · Stop <b>${fmt(p.sl, dp(p))}</b>` : ""}${p.target != null ? ` · Target <b>${fmt(p.target, dp(p))}</b>` : " · Target <b>open</b>"}${p.book === "index" ? ` <span class="mut">(${esc(p.under)} level)</span>` : ""}</div></div>`).join("")
       : '<div class="empty">No open positions.</div>';
   } else if (posView === "closed") {
     h = day.closed.length ? day.closed.map(c => `<div class="prow">
@@ -844,7 +844,6 @@ function chainTable() {
 }
 
 // ── Plans ─────────────────────────────────────────────────────────────────────────────────────
-const ixRR = p => Math.abs(p.nifty.target - p.nifty.entry) / (Math.abs(p.nifty.entry - p.nifty.sl) || 1);   // as the paper account judges it
 function budget() { return (+$("cap").value || 0) * (+$("dayLossPct").value || 0) / 100; }
 function renderPlans() {
   const b = budget(), buys = D.plans.filter(p => p.type === "buy"), sp = D.plans.filter(p => p.type === "spread");
@@ -866,7 +865,7 @@ function renderPlans() {
         <div class="stat"><div class="l">Reward / lot</div><div class="v pos">${rs(p.reward_lot)}</div></div>
         <div class="stat"><div class="l">Reward : risk</div><div class="v">1 : ${fmt(p.rr, 1)}</div></div>
         <div class="stat"><div class="l">Lots (loss/day ÷ stop, 50% cap)</div><div class="v">${lots > 0 ? lots : "0 (too big)"}</div></div>
-        <div class="stat"><div class="l">1 : 3 rule (index points)</div><div class="v ${ixRR(p) >= 2.97 ? "pos" : "neg"}">1 : ${fmt(ixRR(p), 1)} ${ixRR(p) >= 2.97 ? "✓" : "✗ paper skips it"}</div></div>
+        <div class="stat"><div class="l">Live exit</div><div class="v">Fixed stop · out when the chart or OI turns</div></div>
         <div class="stat"><div class="l">Win-rate needed</div><div class="v">${p.p_need}%</div></div>
         <div class="stat"><div class="l">No-edge win-rate</div><div class="v ${edgeOk ? "pos" : "neg"}">${p.p_win}%</div></div>
         <div class="stat"><div class="l">Delta · θ per hour</div><div class="v">${fmt(p.delta, 2)} · ${fmt(p.theta_hour, 1)}</div></div>
@@ -954,7 +953,7 @@ setInterval(pollQuotes, 5000);
 function parseLegs(strs) { return strs.map(s => { const m = s.match(/(BUY|SELL) (\d+) (CE|PE) @ ([\d.]+)/); return {side: m[1] === "BUY" ? 1 : -1, k: +m[2], kind: m[3], lots: 1, px: +m[4]}; }); }
 
 // ── Backtest ──────────────────────────────────────────────────────────────────────────────────
-let BT = null, btPoll = null, btVar = {buys: "base", spreads: "spreads"}, btFilter = "all";
+let BT = null, btPoll = null, btVar = {buys: "read", spreads: "spreads"}, btFilter = "all";
 async function btLoad() {
   try {
     const ix = IX, r = await fetch(`/api/backtest?index=${ix}`, {credentials: "same-origin"}); if (!r.ok) return;
@@ -1012,7 +1011,7 @@ function renderPaper() {
   $("ppOpen").innerHTML = P.open.length ? `<div class="tbl"><table><tr><th style="text-align:left">Index</th><th style="text-align:left">Trade</th><th>Lots</th><th>In</th>
       <th>Price in</th><th>Now</th><th>Stop · target</th><th>Open P&L</th></tr>` + P.open.map(o => `<tr><td style="text-align:left">${IXN[o.index]}</td>
       <td style="text-align:left"><b>${esc(o.leg)}</b> <span class="mut">${esc(SETUP[o.setup])}</span></td><td>${o.lots}</td><td>${hm(o.m_in + 5)}</td><td>${fmt(o.px_in, 1)}</td>
-      <td>${fmt(o.now, 1)}</td><td>${fmt(o.sl)} · ${fmt(o.target)}</td><td class="${cls(o.upnl)}">${rs(o.upnl)}</td></tr>`).join("") + `</table></div>`
+      <td>${fmt(o.now, 1)}</td><td>${fmt(o.sl)} · ${o.target == null ? "open" : fmt(o.target)}</td><td class="${cls(o.upnl)}">${rs(o.upnl)}</td></tr>`).join("") + `</table></div>`
     : `<p class="sub" style="margin:0">No open positions.</p>`;
   $("ppClosed").innerHTML = P.closed.length ? `<div class="tbl" style="max-height:480px"><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Index</th>
       <th style="text-align:left">Trade</th><th>Lots</th><th>In → out</th><th>Price in → out</th><th style="text-align:left">Exit</th><th>Costs</th><th>P&L</th></tr>` +
@@ -1023,13 +1022,13 @@ function renderPaper() {
   $("ppSkipped").innerHTML = P.skipped.length ? `<details style="margin-top:10px"><summary class="sub" style="display:list-item">Skipped alerts (${P.skipped.length})</summary>` +
     P.skipped.map(x => `<div class="sub" style="margin:4px 0">${x.date} ${x.at} · ${IXN[x.index]} ${esc(x.leg)}: ${esc(x.why)}</div>`).join("") + `</details>` : "";
   if (document.activeElement.closest && !document.activeElement.closest("#p-paper .row")) {
-    $("ppDep").value = P.deploy_pct; $("ppDay").value = P.day_loss_pct; $("ppRR").value = P.min_rr; $("ppMax").value = P.max_lots; if (!$("ppCap").value) $("ppCap").value = P.capital;
+    $("ppDep").value = P.deploy_pct; $("ppDay").value = P.day_loss_pct; $("ppMax").value = P.max_lots; if (!$("ppCap").value) $("ppCap").value = P.capital;
     $("ppIx").innerHTML = Object.entries(IXN).map(([n, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-pix="${n}" ${P.indices.includes(n) ? "checked" : ""} style="width:17px;height:17px">${l}</label>`).join("");
   }
 }
 async function paperPost(path, extra) {
   try {
-    PP = await api(path, Object.assign({deploy_pct: $("ppDep").value, day_loss_pct: $("ppDay").value, min_rr: $("ppRR").value, max_lots: $("ppMax").value,
+    PP = await api(path, Object.assign({deploy_pct: $("ppDep").value, day_loss_pct: $("ppDay").value, max_lots: $("ppMax").value,
       indices: [...document.querySelectorAll("[data-pix]:checked")].map(x => x.dataset.pix)}, extra || {}));
     $("ppMsg").textContent = path.endsWith("reset") ? "Account reset ✓" : path.endsWith("deposit") ? "Added ✓" : "Saved ✓"; $("ppMsg").className = "sub pos";
     renderPaper();
@@ -1043,7 +1042,7 @@ function riskLine(B) {
   const d = B.day; if (!d) return "";
   const used = Math.max(0, -d.day_pnl), pct = d.limit ? Math.min(100, used / d.limit * 100) : 0, cap = d.cap ? Math.min(100, d.deployed / d.cap * 100) : 0;
   return `<div class="stat" style="margin:10px 0 0;${d.halted ? "border:1px solid rgba(217,83,79,.6)" : ""}">
-    <div class="l">Today's risk · rules: ${B.deploy_pct}% of capital, ${B.day_loss_pct}% max loss a day, size = loss left ÷ stop, 1 : ${B.min_rr} or better</div>
+    <div class="l">Today's risk · rules: ${B.deploy_pct}% of capital, ${B.day_loss_pct}% max loss a day, size = loss left ÷ stop · fixed stop, out when the chart or OI turns</div>
     ${d.halted ? `<div class="v neg">Daily loss limit hit: everything closed, no new trades today</div>` : ""}
     <div style="font-size:13px;margin-top:4px">Loss limit ${rs(d.limit)} · day P&L <b class="${cls(d.day_pnl)}">${rs(d.day_pnl)}</b> · at risk in open trades ${rs(d.committed)} ·
       <b>${rs(d.left)}</b> left for new trades</div>
@@ -1065,7 +1064,7 @@ function renderStocks() {
     <details class="plan" style="margin:8px 0" ${c.decision === "taken" ? "open" : ""}><summary style="cursor:pointer;list-style:none">
       <b style="color:var(--text);font-size:15px">${esc(c.symbol)}</b> <span class="chip ${c.side === "bull" ? "bull" : "bear"}">${c.side === "bull" ? "BUY" : "SELL"}</span>
       <span class="chip ${chip[c.decision] || ""}">${esc(c.decision)}</span> <span class="mut" style="font-size:12px">picked ${esc(c.picked)}${c.at ? ` · in ${esc(c.at)}` : ""}
-      · ${c.decision === "taken" ? "in" : "Meridian's entry"} ${fmt(c.entry, 2)} · stop ${fmt(c.stop ?? c.sl, 2)}${c.decision === "taken" ? ` · cost-stop at ${fmt(c.t1, 2)} · target ${fmt(c.t2, 2)}` : ""}${c.option ? ` · option ${esc(c.option)}` : ""}${c.result != null ? ` · <b class="${cls(c.result)}">${rs(c.result)}</b> ${esc(c.status || "")}` : ""}</span>
+      · ${c.decision === "taken" ? "in" : "Meridian's entry"} ${fmt(c.entry, 2)} · stop ${fmt(c.stop ?? c.sl, 2)}${c.decision === "taken" ? " (fixed) · target open" : ""}${c.option ? ` · option ${esc(c.option)}` : ""}${c.result != null ? ` · <b class="${cls(c.result)}">${rs(c.result)}</b> ${esc(c.status || "")}` : ""}</span>
       ${c.retest ? `<div style="margin:4px 0 0;font-size:13px"><b class="${c.retest.includes("confirmed") ? "pos" : c.retest.includes("fake-out") || c.retest.includes("ran away") ? "neg" : ""}">Retest:</b> ${esc(c.retest)}</div>` : ""}
       ${c.why ? `<div class="sub" style="margin:4px 0 0">${esc(c.why)}</div>` : ""}</summary>
       ${c.checks ? `<div style="margin-top:8px">${c.checks.map(ck).join("")}</div>` : `<p class="sub">Checked when the retest confirms.</p>`}</details>`).join("")
@@ -1089,14 +1088,13 @@ function bookPanel(id, title, B, book) {
     ${riskLine(B)}
     ${SK.live ? `<div class="row" style="margin-top:10px"><label class="field" style="flex:0 1 110px">Capital %<input type="number" min="10" max="100" step="5" value="${B.deploy_pct}" data-bk-dep="${book}"></label>
       <label class="field" style="flex:0 1 110px">Loss/day %<input type="number" min="0.25" max="10" step="0.25" value="${B.day_loss_pct}" data-bk-day="${book}"></label>
-      <label class="field" style="flex:0 1 110px">Min 1 : x<input type="number" min="1" max="10" step="0.5" value="${B.min_rr}" data-bk-rr="${book}"></label>
       <button class="ghost sm" data-bk-save="${book}">Save</button>
       <label class="field" style="flex:0 1 150px">Add money (₹)<input type="number" min="1000" step="50000" value="500000" data-bk-add="${book}"></label>
       <button class="ghost sm" data-bk-addbtn="${book}">Add</button><span class="sub" data-bk-msg="${book}" style="margin:0"></span></div>` : ""}`;
   const msg = t => { const m = document.querySelector(`[data-bk-msg="${book}"]`); if (m) m.textContent = t; };
   const save = document.querySelector(`[data-bk-save="${book}"]`);
   const val = a => document.querySelector(`[data-bk-${a}="${book}"]`).value;
-  if (save) save.onclick = async () => { try { await api("/api/paper/settings", {book, deploy_pct: val("dep"), day_loss_pct: val("day"), min_rr: val("rr")}); msg("Saved ✓"); loadStocks(); } catch (e) { msg(e.message); } };
+  if (save) save.onclick = async () => { try { await api("/api/paper/settings", {book, deploy_pct: val("dep"), day_loss_pct: val("day")}); msg("Saved ✓"); loadStocks(); } catch (e) { msg(e.message); } };
   const add = document.querySelector(`[data-bk-addbtn="${book}"]`);
   if (add) add.onclick = async () => { const a = +document.querySelector(`[data-bk-add="${book}"]`).value;
     if (!a || !confirm(`Add ₹${fmt(a)} of paper money to ${title}?`)) return;
@@ -1113,16 +1111,20 @@ function btCurve(box, rows) {
 }
 function btRender() {
   const R = BT, buys = R.buys[btVar.buys], sp = R[btVar.spreads];
-  const list = (btVar.buys === "time" ? R.trades_time.concat(R.trades.filter(t => t.legs)) : R.trades)
+  const list = (btVar.buys === "time" ? R.trades_time.concat(R.trades.filter(t => t.legs))
+    : btVar.buys === "open" ? (R.trades_open || []).concat(R.trades.filter(t => t.legs))
+    : btVar.buys === "read" ? (R.trades_read || []).concat(R.trades.filter(t => t.legs)) : R.trades)
     .filter(t => btFilter === "all" || t.setup === btFilter).slice().reverse().slice(0, 300);
   $("btOut").innerHTML = `
     <div class="panel" style="margin-top:14px"><h2>Result ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
       <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}${R.skipped ? ` (${R.skipped} skipped: no usable chain at 9:30)` : ""}. Lot ${R.lot}. Run ${esc(R.at)}.</p>
       <ul class="summary">${R.verdict.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div>
     <div class="panel" style="margin-top:14px"><h2>Buy an option, stop behind the wall</h2>
-      <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-bv="base">Plan as written</button>
-        <button class="ghost sm" data-bv="time">With 20-minute time stop</button><span class="mut" style="font-size:12px">Showing: ${btVar.buys === "base" ? "plan as written" : "with time stop"}</span></div>
-      ${btTable(buys)}<div id="btEqB" style="margin-top:12px"></div></div>
+      <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-bv="read">Read after entry (live rule)</button>
+        <button class="ghost sm" data-bv="open">Open target to 15:15</button>
+        <button class="ghost sm" data-bv="base">With the planned target</button>
+        <button class="ghost sm" data-bv="time">With 20-minute time stop</button><span class="mut" style="font-size:12px">Showing: ${btVar.buys === "read" ? "fixed stop, out when the chart or OI turns" : btVar.buys === "open" ? "fixed stop, open target to 15:15" : btVar.buys === "base" ? "with the planned target" : "with time stop"}</span></div>
+      ${buys ? btTable(buys) : '<p class="sub">Run the backtest again to see this one.</p>'}<div id="btEqB" style="margin-top:12px"></div></div>
     <div class="panel" style="margin-top:14px"><h2>Sell with the sellers, hedged</h2>
       <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-sv="spreads">Managed (exit past sold strike or at 65%)</button>
         <button class="ghost sm" data-sv="spreads_hold">Held to expiry</button><span class="mut" style="font-size:12px">Showing: ${btVar.spreads === "spreads" ? "managed" : "held to expiry"}</span></div>
@@ -1130,8 +1132,8 @@ function btRender() {
         Spreads whose protective wing was outside Dhan's ±10 strikes are skipped.</p>
       ${btTable(sp)}<div id="btEqS" style="margin-top:12px"></div></div>
     ${R.btst ? `<div class="panel" style="margin-top:14px"><h2>BTST / STBT: hold overnight after a strong or weak close</h2>
-      <p class="sub">Bought on the 15:15 close when every check passes, sold next morning (9:20 gap profit, a close back through
-        yesterday's close, or 9:45). ${R.btst.nights} nights checked, ${R.btst.qualified} qualified${R.btst.expiry_blocked ?
+      <p class="sub">Bought on the 15:15 close when every check passes, sold next day on a close back through
+        yesterday's close (fixed stop), when the chart or the option writers turn against it, or at 15:15. ${R.btst.nights} nights checked, ${R.btst.qualified} qualified${R.btst.expiry_blocked ?
         `; ${R.btst.expiry_blocked} more night${R.btst.expiry_blocked === 1 ? "" : "s"} met every rule but the expiry was under 5 days away. The data holds only the nearest
         expiry, so those nights can't be tested here (live, the app buys a later expiry)` : ""}.</p>
       ${btTable(R.btst.rows)}<div id="btEqO" style="margin-top:12px"></div>
@@ -1157,7 +1159,7 @@ function btRender() {
       <li>"Held to expiry" is the pure seller-edge test; "managed" is what you'd actually trade. If held wins but managed loses, the exits are too tight.</li>
       <li>Walls come only from the 21 strikes around ATM that Dhan keeps (about ±500 points), the live page sees the full chain.
         Lot size is today's for every date. Past results don't promise future ones.</li></ol></div>`;
-  btCurve($("btEqB"), buys); btCurve($("btEqS"), sp); if (R.btst && $("btEqO")) btCurve($("btEqO"), R.btst.rows); relabel();
+  if (buys) btCurve($("btEqB"), buys); btCurve($("btEqS"), sp); if (R.btst && $("btEqO")) btCurve($("btEqO"), R.btst.rows); relabel();
   document.querySelectorAll("[data-bv]").forEach(b => b.onclick = () => { btVar.buys = b.dataset.bv; btRender(); });
   document.querySelectorAll("[data-sv]").forEach(b => b.onclick = () => { btVar.spreads = b.dataset.sv; btRender(); });
   $("btF").onchange = () => { btFilter = $("btF").value; btRender(); };
@@ -1474,8 +1476,8 @@ function renderBtst(d) {
   let h = "";
   const o = d.open;
   if (o) h += `<div class="livepx" style="margin-top:0"><span class="tag">HOLDING</span><span class="big">BUY ${fmt(o.strike)} ${o.kind}</span>
-      <span class="note">since ${o.date} 15:20 at ₹${fmt(o.px_in, 1)} (expiry ${o.expiry}) · out on the 9:20 close if in profit, at once on a 5-min close
-      ${o.kind === "CE" ? "below" : "above"} ${fmt(o.index_in)}, else by 9:45 · risk about ${rs(o.risk_lot)} a lot</span></div>`;
+      <span class="note">since ${o.date} 15:20 at ₹${fmt(o.px_in, 1)} (expiry ${o.expiry}) · fixed stop: a 5-min close
+      ${o.kind === "CE" ? "below" : "above"} ${fmt(o.index_in)}; out early if the chart or OI turns, else at 15:15 · risk about ${rs(o.risk_lot)} a lot</span></div>`;
   const p = d.plan;
   if (ev && ev.signal && p && !o) h += `<div class="livepx" style="margin-top:0"><span class="tag">${ev.signal === "CE" ? "BTST" : "STBT"} SIGNAL</span>
       <span class="big">BUY ${fmt(p.strike)} ${p.kind} @ ${fmt(p.px_in, 1)}</span><span class="note">${ev.at} close at ${fmt(ev.spot)} ·
@@ -1500,7 +1502,7 @@ async function loadSignals() {
     $("sigBody").innerHTML = (rows.length ? `<div class="tbl"><table><tr><th style="text-align:left">Setup</th><th style="text-align:left">Trade</th><th>In</th><th>Price in</th>
         <th>Stop · target</th><th style="text-align:left">Status</th><th>Now / out</th><th>Per lot</th></tr>` + rows.map(t => `<tr>
         <td style="text-align:left">${esc(SETUP[t.setup])}</td><td style="text-align:left"><b>${esc(t.leg)}</b></td><td>${hm(t.m_in + 5)}</td><td>${fmt(t.px_in, 1)}</td>
-        <td>${fmt(t.sl)} · ${fmt(t.target)}</td><td style="text-align:left" class="${t.open ? "" : cls(t.net)}">${t.open ? "<b>Open</b>" : esc(t.why) + " " + hm(t.m_out + 5)}</td>
+        <td>${fmt(t.sl)} · ${t.target == null ? "open" : fmt(t.target)}</td><td style="text-align:left" class="${t.open ? "" : cls(t.net)}">${t.open ? "<b>Open</b>" : esc(t.why) + " " + hm(t.m_out + 5)}</td>
         <td ${t.open ? `data-sig-leg="${esc(t.leg.replace("BUY ", "").replace(" ", ""))}" data-px-in="${t.px_in}"` : ""}>${fmt(t.px_out, 1)}</td>
         <td class="${cls(t.net)}" ${t.open ? 'data-sig-pnl="1"' : ""}>${rs(t.net)}</td></tr>`).join("") + `</table></div>`
       : `<p class="sub" style="margin:0">${d.live ? (d.bars ? `No setup has fired today (${d.bars} candles checked).` : "Nothing yet today. Checks start after the 9:20 candle.") :

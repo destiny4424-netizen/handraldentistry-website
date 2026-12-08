@@ -15,21 +15,23 @@ per bar, exactly what the live watcher and the backtest have). Every check must 
 
 Trade: one strike in the money (delta ~0.55) of an expiry ≥ 5 days away, bought at the 15:20 price.
 Size: the premium lost if the index gaps one overnight standard deviation (0.6 × the day's move) against it.
-Next morning:
-  - the first candle (9:15, closes 9:20) shows a profit -> sell ("gap profit")
-  - any 5-minute close back through yesterday's entry close -> sell ("stop")
-  - otherwise sell on the candle that closes 9:45 ("time exit"); never held past the morning.
+Next day, the owner's rule for every trade: a fixed stop, no target, and the trade read after entry:
+  - any 5-minute close back through yesterday's entry close -> sell ("stop"); this stop never moves
+  - each 5-minute candle is read (exitread.py): a broken higher low (lower high), a sharp reversal candle or the
+    option writers building against it -> sell on that candle
+  - otherwise sold at 15:15 ("15:15"), like the intraday trades.
 """
 import math
 
 import events
+import exitread
 import optionbacktest as bt
 import optionlab as ol
 
 DECIDE = 15 * 60 + 15          # the 15:15 candle (closes 15:20)
 OI_FROM = 14 * 60 + 15         # last-hour open interest change from the 14:15 candle
 FIRST = 9 * 60 + 15            # next morning's first candle (closes 9:20)
-TIME_EXIT = 9 * 60 + 40        # the candle that closes 9:45
+TIME_EXIT = bt.SQUARE_OFF      # next day's 15:15, like the intraday trades (no target: winners run)
 NEAR = 5                       # strikes each side of the money for the open-interest check
 MIN_DAYS = 5                   # expiry at least this many calendar days away
 IV_EDGE_MAX = 1.0              # ATM IV may be at most this many points above realised volatility
@@ -143,18 +145,25 @@ def plan(kind, spot, iv, expiry_days, lot, step=ol.STEP, px=None, sd=None):
     worse = ol.price(spot - gap if kind == "CE" else spot + gap, k, t1, iv, kind)
     risk = max(px - worse, 0.05 * px)
     return {"kind": kind, "strike": k, "px_in": round(px, 2), "index_in": round(spot, 2),
-            "risk_pts": round(risk, 2), "risk_lot": round(risk * lot), "iv": iv}
+            "risk_pts": round(risk, 2), "risk_lot": round(risk * lot), "iv": iv, "gap": round(gap, 2)}
 
 
-def exit_check(pos, minute, spot, px, first):
-    """The morning rules. pos: plan() output. first: this is the first candle of the morning."""
+def exit_check(pos, minute, spot, px, first, closes=None, oi=None):
+    """Next day's rules: the fixed stop; then the trade is read on every 5-minute candle (exitread.py: higher low
+    broken, sharp reversal, call/put writers building); else out at 15:15. pos: plan() output. closes: the index's
+    closes from the entry close (closes[0]) to now; oi: near-the-money (call, put) OI for each. A reading's
+    explanation is left in pos["read"]. first: kept for callers."""
     up = pos["kind"] == "CE"
-    if first and px > pos["px_in"]:
-        return "gap profit"
     if (spot < pos["index_in"]) if up else (spot > pos["index_in"]):
         return "stop"
     if minute >= TIME_EXIT:
-        return "time exit"
+        return "15:15"
+    if closes and len(closes) >= 2:
+        risk = pos.get("gap") or 0.003 * pos["index_in"]     # one overnight standard deviation: the trade's room
+        r = exitread.read(closes, 1 if up else -1, risk, oi=oi)
+        if r:
+            pos["read"] = r["text"]
+            return r["why"]
     return None
 
 
@@ -168,7 +177,7 @@ def record(pos, day_in, day_out, m_out, spot_out, px_out, why, lot):
             "out": hhmm(m_out), "m_out": m_out, "nifty_in": pos["index_in"], "nifty_out": round(spot_out, 1),
             "px_in": pos["px_in"], "px_out": round(px_out, 2), "sl": round(pos["index_in"]), "target": None,
             "why": why, "net": round(net), "r": round((px_out - pos["px_in"]) / pos["risk_pts"], 2),
-            "risk_lot": pos["risk_lot"], "expiry": pos.get("expiry")}
+            "risk_lot": pos["risk_lot"], "expiry": pos.get("expiry"), **({"read": pos["read"]} if pos.get("read") else {})}
 
 
 # ── Backtest ──────────────────────────────────────────────────────────────────────────────────
@@ -214,16 +223,19 @@ def run(days, lot, step=ol.STEP, cycle="WEEK", sessions=200):
         pos["expiry"] = exp.isoformat()
         out = None
         morning = [b for b in days[d2] if b[0] >= FIRST]
+        closes, oi = [s], [exitread.near_oi(ch, pos["strike"], step)]
         for j, (m2, s2, ch2) in enumerate(morning):
             px2 = bt._px(ch2, pos["strike"], kind) or ol.price(s2, pos["strike"], bt.t_years(d2, m2, exp), pos["iv"], kind)
-            why = exit_check(pos, m2, s2, px2, j == 0)
+            closes.append(s2)
+            oi.append(exitread.near_oi(ch2, pos["strike"], step))
+            why = exit_check(pos, m2, s2, px2, j == 0, closes, oi)
             if why:
                 out = record(pos, d.isoformat(), d2.isoformat(), m2, s2, px2, why, lot)
                 break
         if out is None and morning:
             m2, s2, ch2 = morning[-1]
             px2 = bt._px(ch2, pos["strike"], kind) or ol.price(s2, pos["strike"], bt.t_years(d2, m2, exp), pos["iv"], kind)
-            out = record(pos, d.isoformat(), d2.isoformat(), m2, s2, px2, "time exit", lot)
+            out = record(pos, d.isoformat(), d2.isoformat(), m2, s2, px2, "15:15", lot)
         if out:
             trades.append(out)
     return {"rows": bt.summarise(trades, ("btst", "stbt")), "trades": trades[-200:], "nights": nights,

@@ -10,8 +10,9 @@ Risk rules (the owner's, the same in every book):
              limit, less today's booked losses, less the stop-loss risk of trades already open), then capped by the
              capital rule and `max_lots`. A book made with slots=N (the stock books: 3) gives each trade at most 1/N of
              the daily loss and of the capital, so one trade can't use the whole day's allowance
-    R:R      a trade is taken only if its target is at least `min_rr` (3) × its stop distance; a trade with no fixed
-             target (BTST exits on time) is skipped
+    exits    the owner's rule for every trade: a fixed stop (never moved), no target and no reward:risk gate; the
+             trade is read after entry (exitread.py) and closed when the chart or the option writers turn against it,
+             else at its stop or the day's close. (`min_rr` is kept in old files, unused.)
 Skipped trades are listed with the reason.
     costs    the backtest's: ₹20 an order + GST, 0.1% STT on the sell, exchange charges, stamp, 1 point of slippage,
              worked out on the whole quantity, so brokerage is charged once per order however many lots
@@ -34,7 +35,7 @@ import optionbacktest as bt
 import optionlab as ol
 
 DEFAULTS = {"capital": 500000.0, "risk_pct": 1.0, "max_lots": 20, "indices": ["NIFTY", "BANKNIFTY"],
-            "deploy_pct": 50.0, "day_loss_pct": 2.0, "min_rr": 3.0}
+            "deploy_pct": 50.0, "day_loss_pct": 2.0, "min_rr": 0.0}
 RULES = ("deploy_pct", "day_loss_pct", "min_rr")
 
 
@@ -80,6 +81,7 @@ class Paper:
             for k in RULES:
                 self.s.setdefault(k, self.defaults[k])
             self._save()
+        self.s["min_rr"] = 0.0                                 # open target everywhere: no reward:risk gate
 
     # ── account ──
     def reset(self, capital=None, risk_pct=None, max_lots=None, indices=None):
@@ -106,7 +108,7 @@ class Paper:
 
     def settings(self, risk_pct=None, max_lots=None, indices=None, deploy_pct=None, day_loss_pct=None, min_rr=None):
         with self.lock:
-            for k, v in (("deploy_pct", deploy_pct), ("day_loss_pct", day_loss_pct), ("min_rr", min_rr)):
+            for k, v in (("deploy_pct", deploy_pct), ("day_loss_pct", day_loss_pct)):   # min_rr: no longer used
                 if v is not None:
                     self.s[k] = float(v)
             if risk_pct is not None:
@@ -204,7 +206,7 @@ class Paper:
         one = "share" if self.unit == "share" else "lot"
         day = self._day()
         st = self.day_status()
-        rr, need = t.get("rr"), self.s["min_rr"]
+        rr = t.get("rr")
         eq = self.equity()
         cap_room = eq * self.s["deploy_pct"] / 100 - self._deployed()
         if not self.margin:
@@ -218,10 +220,6 @@ class Paper:
         why = None
         if day["halted"]:
             why = "the daily loss limit was hit earlier today: no new trades until tomorrow"
-        elif need and rr is None:
-            why = "it has no fixed target (it exits on time), so a 1:3 reward can't be planned"
-        elif need and rr < need * 0.99:
-            why = f"reward:risk 1:{rr:.2f}, needs 1:{need:g}"
         elif lots < 1:
             why = (f"no daily risk left (₹{st['left']:,} of the ₹{st['limit']:,} limit left; one {one} risks ₹{t['risk_lot']:,})"
                    if by_risk < 1 else f"the {self.s['deploy_pct']:g}% capital limit is used (₹{st['deployed']:,} of ₹{st['cap']:,} tied up)")
@@ -260,7 +258,8 @@ class Paper:
         else:
             self.s["cash"] += t["px_out"] * p["qty"] - cost
         pnl = round(gross - cost)
-        self.s["closed"].insert(0, dict(p, px_out=t["px_out"], out=t["out"], m_out=t["m_out"], why=t["why"],
+        self.s["closed"].insert(0, dict(p, px_out=t["px_out"], out=t["out"], m_out=t["m_out"],
+                                        why=t["why"] + (f": {t['read']}" if t.get("read") else ""),
                                         gross=round(gross), costs=round(cost), pnl=pnl, closed_on=self._today()))
         del self.s["closed"][500:]
         self.s["curve"].append([self.now().strftime("%Y-%m-%d %H:%M"), round(self.equity(), 2)])

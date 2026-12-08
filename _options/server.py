@@ -42,6 +42,7 @@ from urllib.parse import parse_qs, urlparse
 
 import btst
 import events
+import exitread
 import gex
 import livewatch
 import optionbacktest
@@ -829,8 +830,8 @@ def demo_stocks():
     opx = {"TATAMOTORS": 19.0, "SBIN": 14.5}
     q = lambda items: {it: (px[it[1]] if it[0] == "EQ" else opx.get(it[1], 23.0)) for it in items}
     for m in range(9 * 60 + 30, 12 * 60 + 1, 15):              # each 15-minute close, a minute later
-        if m >= 11 * 60:                                        # SBIN runs to its 1:3 target before 11
-            px["SBIN"], opx["SBIN"] = 815.0, 21.0
+        if m >= 11 * 60:                                        # SBIN falls back through its fixed stop at 11
+            px["SBIN"], opx["SBIN"] = 795.0, 9.0
         t = t0.replace(hour=m // 60, minute=m % 60).timestamp() + 60
         eng.step(stocks.as_of(rows, t), today, t, q, stocks.demo_chain, lambda sym, t=t: stocks.demo_candles(sym, today, t))
     for key, book in (("TATAMOTORS", eqb), ("TATAMOTORS", sob)):
@@ -970,12 +971,8 @@ def snapshot(name, day, minute):
 
 
 def emit(name, a):
-    """One alert: the paper account takes it, the phones get it, the history keeps it.
-    Index trades carry their planned reward:risk in index points (target vs stop), for the paper account's 1:3 rule."""
+    """One alert: the paper account takes it, the phones get it, the history keeps it."""
     t = a["trade"]
-    if a["kind"] == "entry" and "rr" not in t and t.get("target") is not None and t.get("nifty_in") is not None:
-        risk = abs(t["nifty_in"] - t["sl"])
-        t["rr"] = round(abs(t["target"] - t["nifty_in"]) / risk, 2) if risk else None
     line = PAPER.on_alert(name, a, lot(name))                # the pretend account takes the same trade
     did = PAPER.last
     detail = f"{a['title']}. {a['body']}" + (f" {line}" if line else "")
@@ -986,9 +983,11 @@ def emit(name, a):
     t, label = a["trade"], optionlab.display(name)
     title = paper.action_text(did, label)
     if a["kind"] == "entry":
-        body = f"Stop {label} {t['sl']:,}" + (f" · Target {label} {t['target']:,}" if t.get("target") is not None else "")
+        body = f"Stop {label} {t['sl']:,} (fixed) · Target open"
     else:
-        body = a["title"].rsplit(": ", 1)[-1].capitalize()        # "Target hit", "Stopped out", "Closed at 15:15"
+        body = a["title"].rsplit(": ", 1)[-1].capitalize()        # "Stopped out", "Trend broken", "Closed at 15:15"
+        if t.get("read"):
+            body += f": {t['read']}"                              # what the chart or the sellers showed
     on = name in alert_indices()
     if on:
         PUSH.send(title, body, tag=f"{name}-{t['setup']}-{t['date']}-{t['in']}", url="/?tab=pos")
@@ -1070,8 +1069,8 @@ def btst_entry_alert(name, pos):
     return {"kind": "entry", "trade": t,
             "title": f"{label} · {'BTST' if up else 'STBT'} · {t['leg']} @ ₹{pos['px_in']:.1f}",
             "body": f"{'Strong' if up else 'Weak'} close at {pos['index_in']:,.0f}, the option sellers backing it. Held overnight "
-                    f"(expiry {exp}). Tomorrow: sell on the 9:20 close if in profit, at once on a 5-min close "
-                    f"{'below' if up else 'above'} {pos['index_in']:,.0f}, else by 9:45. "
+                    f"(expiry {exp}). Fixed stop: a 5-min close {'below' if up else 'above'} {pos['index_in']:,.0f}. "
+                    f"Target open: otherwise held to 15:15 tomorrow. "
                     f"Risk on a normal overnight gap about ₹{pos['risk_lot']:,} a lot."}
 
 
@@ -1096,7 +1095,12 @@ def btst_step(name, day, minute):
             if px and spot:
                 first = pos.get("morning") != today
                 pos["morning"] = today
-                why = btst.exit_check(pos, minute, spot, px, first)
+                w = WATCH[name]
+                with w.lock:                                  # today's 5-minute closes and chains, read after entry
+                    today_bars = [b for b in w.bars if btst.FIRST <= b[0] <= minute] if w.day == day else []
+                closes = [pos["index_in"]] + [b[1] for b in today_bars]
+                oi = [pos.get("oi_in")] + [exitread.near_oi(b[2], pos["strike"], spec["step"]) for b in today_bars]
+                why = btst.exit_check(pos, minute, spot, px, first, closes, oi)
                 if why:
                     t = btst.record(pos, pos["date"], today, minute, spot, px, why, lot(name))
                     emit(name, btst_exit_alert(name, t))
@@ -1125,7 +1129,7 @@ def btst_step(name, day, minute):
                         k = optionbacktest._strike_for(ev["spot"], kind, spec["step"])
                         px, _, iv = chain_quote(name, exp, k, kind)
                         pos = btst.plan(kind, ev["spot"], iv or ev["iv"], edays, lot(name), spec["step"], px=px, sd=ev["sd"])
-                        pos.update(date=today, expiry=exp)
+                        pos.update(date=today, expiry=exp, oi_in=exitread.near_oi(bars[-1][2], pos["strike"], spec["step"]))
                         st["open"][name] = pos
                         emit(name, btst_entry_alert(name, pos))
         if changed:
@@ -1399,7 +1403,7 @@ class Handler(BaseHTTPRequestHandler):
                 risk = num("risk_pct")
                 mx = int(body["max_lots"]) if body.get("max_lots") not in (None, "") else None
                 cap = num("capital")
-                dep, dl, rr = num("deploy_pct"), num("day_loss_pct"), num("min_rr")
+                dep, dl = num("deploy_pct"), num("day_loss_pct")
                 ixs = [n for n in body["indices"] if n in INDICES] if isinstance(body.get("indices"), list) else None
             except (TypeError, ValueError):
                 return self.send(400, {"error": "Numbers only, please."})
@@ -1407,8 +1411,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "Capital to use must be between 10% and 100%."})
             if dl is not None and not 0.25 <= dl <= 10:
                 return self.send(400, {"error": "Max loss a day must be between 0.25% and 10%."})
-            if rr is not None and not 1 <= rr <= 10:
-                return self.send(400, {"error": "Reward:risk must be between 1 and 10."})
             if risk is not None and not 0.1 <= risk <= 10:
                 return self.send(400, {"error": "Risk per trade must be between 0.1% and 10%."})
             if mx is not None and not 1 <= mx <= 200:
@@ -1426,7 +1428,7 @@ class Handler(BaseHTTPRequestHandler):
                 with book.lock:
                     book.reset(cap, risk, mx, ixs)
             else:
-                book.settings(risk, mx, ixs, dep, dl, rr)
+                book.settings(risk, mx, ixs, dep, dl)
             return self.send(200, dict(book.report(), live=not demo(), market=market_now()))
         if path == "/api/keys":
             if CLOUD:                                         # open to the web: nobody may swap the Dhan keys from it

@@ -18,6 +18,9 @@ that move; the spreads use the weekly walls (biggest OI anywhere in the window).
     breakout   a 5-min close above call wall + buffer (crossing from below) -> buy CE
     breakdown  a 5-min close below put wall - buffer (crossing from above) -> buy PE
     Exit on a 5-min close past the stop level, at the target, or at 15:15.
+    "open target" variant: the stop never moves and there is no target; out on the stop or at 15:15.
+    "read" variant (what the live alerts and paper accounts use): open target, and each candle after entry is read
+    (exitread.py); out on the first sign the move is over, else the fixed stop or 15:15.
     "time stop" variant: also exit after 20 minutes if NIFTY hasn't moved one buffer in your favour.
   Spreads, sold at 9:30 every day for the nearest expiry, held to expiry; exit early on a 5-min close past
     the sold strike, or when 65% of the credit is in hand. Settled at intrinsic value on expiry.
@@ -32,6 +35,7 @@ import random
 from datetime import date, datetime, timedelta, timezone
 
 import events
+import exitread
 import optionlab as ol
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -280,8 +284,11 @@ def _strike_for(entry_x, kind, step=ol.STEP):
     return k
 
 
-def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=()):
-    """Trades of the four wall setups on one day. blocked: [(first, last)] candle minutes with no new entry
+def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(), open_target=False, reading=False):
+    """Trades of the four wall setups on one day. open_target: the stop stays where it was set and there is no target.
+    reading (with open_target: the owner's live rule): after entry each 5-minute candle is read (exitread.py: higher low
+    broken, sharp reversal candle, rejected at the wall, option writers building against it) and the trade exits on
+    the first sign, else at its fixed stop or 15:15. blocked: [(first, last)] candle minutes with no new entry
     (events.entry_block: RBI policy, Budget speech); exits and stops still run."""
     at = next((i for i, b in enumerate(bars) if b[0] >= LEVELS_AT), None)
     if at is None:
@@ -332,17 +339,22 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
                     iv = (ch[k][L["kind"]].get("iv") or lv["iv"])
                     ty = t_years(day, m, expiry)
                     sl_px = ol.price(L["sl"], k, max(ty - 1.5 / (ol.YEAR * 24), 1e-5), iv, L["kind"])
-                    pos = {"m": m, "s": s, "k": k, "px": px, "risk": max(px - sl_px, 0.5), "iv": iv, "last": px}
+                    pos = {"m": m, "s": s, "k": k, "px": px, "risk": max(px - sl_px, 0.5), "iv": iv, "last": px,
+                           "closes": [s], "oi": [exitread.near_oi(ch, k, step)]}
                 continue
             px = _px(ch, pos["k"], L["kind"])
             if px is None:                                    # strike drifted out of Dhan's ±10 window
                 px = ol.price(s, pos["k"], t_years(day, m, expiry), pos["iv"], L["kind"])
             pos["last"] = px
+            pos["closes"].append(s)
+            pos["oi"].append(exitread.near_oi(ch, pos["k"], step))
             why = None
             if (s < L["sl"]) if up else (s > L["sl"]):
                 why = "stop"
-            elif (s >= L["target"]) if up else (s <= L["target"]):
+            elif not open_target and ((s >= L["target"]) if up else (s <= L["target"])):
                 why = "target"
+            elif reading and m < SQUARE_OFF and (r := read_trade(pos, L, lv, up)):
+                why, pos["read"] = r["why"], r["text"]
             elif time_stop and m - pos["m"] >= 20 and ((s - pos["s"]) if up else (pos["s"] - s)) < L["buf"]:
                 why = "time stop"
             elif m >= SQUARE_OFF:
@@ -353,6 +365,9 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
                 break
         if pos:                                               # data ended before 15:15
             trades.append(_close(day, key, L, lv, pos, bars[-1][0], bars[-1][1], pos["last"], "day end", lot))
+    if open_target:
+        for t in trades:
+            t["target"] = None                                # no target: held to the stop or 15:15
     return trades, lv
 
 
@@ -364,7 +379,16 @@ def _close(day, key, L, lv, pos, m, s, px, why, lot):
             "nifty_in": round(pos["s"], 1), "nifty_out": round(s, 1), "px_in": round(pos["px"], 2), "px_out": round(px, 2),
             "sl": round(L["sl"]), "target": round(L["target"]), "wall_c": lv["dcw"], "wall_p": lv["dpw"],
             "why": why, "net": round(net), "r": round((px - pos["px"]) / pos["risk"], 2), "mins": m - pos["m"],
-            "risk_lot": round(pos["risk"] * lot), "m_in": pos["m"], "m_out": m}
+            "risk_lot": round(pos["risk"] * lot), "m_in": pos["m"], "m_out": m, **({"read": pos["read"]} if pos.get("read") else {})}
+
+
+def read_trade(pos, L, lv, up):
+    """exitread.read() on an open index trade: closes and near-the-money OI since entry; the wall still ahead of it."""
+    side = 1 if up else -1
+    wall = lv["dcw"] if up else lv["dpw"]
+    if wall is None or (wall - pos["s"]) * side <= L["buf"]:
+        wall = None                                           # already through it: nothing in the way
+    return exitread.read(pos["closes"], side, abs(pos["s"] - L["sl"]), oi=pos["oi"], wall=wall, buf=L["buf"])
 
 
 # ── Replaying the spreads ─────────────────────────────────────────────────────────────────────
@@ -428,7 +452,7 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
     """days: assemble() output. Returns the report shown on the Backtest tab."""
     all_days = sorted(days)[-sessions:]
     trading = sorted(days)
-    buys = {"base": [], "time": []}
+    buys = {"base": [], "time": [], "open": [], "read": []}
     spreads, held = [], []
     skipped = 0
     for i, d in enumerate(all_days):
@@ -442,6 +466,8 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
             continue
         buys["base"] += tb
         buys["time"] += replay_buys(d, days[d], exp, lot, time_stop=True, step=step, blocked=blocked)[0]
+        buys["open"] += replay_buys(d, days[d], exp, lot, step=step, blocked=blocked, open_target=True)[0]
+        buys["read"] += replay_buys(d, days[d], exp, lot, step=step, blocked=blocked, open_target=True, reading=True)[0]
         spreads += replay_spreads(days, d, exp, lv, lot, step=step)
         held += replay_spreads(days, d, exp, lv, lot, manage=False, step=step)
     rep = {"from": all_days[0].isoformat() if all_days else None, "to": all_days[-1].isoformat() if all_days else None,
@@ -450,7 +476,8 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
            "spreads": summarise(spreads, ("condor", "bullput", "bearcall")),
            "spreads_hold": summarise(held, ("condor", "bullput", "bearcall")),
            "trades": sorted(buys["base"] + spreads, key=lambda t: (t["date"], t.get("in", "")))[-600:],
-           "trades_time": buys["time"][-400:]}
+           "trades_time": buys["time"][-400:], "trades_open": buys["open"][-400:],
+           "trades_read": buys["read"][-400:]}
     import btst                                            # BTST / STBT: the overnight setup, same days
     rep["btst"] = btst.run(days, lot, step, cycle, sessions)
     rep["verdict"] = verdict(rep)
@@ -485,6 +512,8 @@ def summarise(trades, keys):
 def verdict(rep):
     lines = []
     for label, rows in (("Buys", rep["buys"]["base"]), ("Buys with the 20-minute time stop", rep["buys"]["time"]),
+                        ("Buys, fixed stop and the trade read after entry (the live rule)", rep["buys"]["read"]),
+                        ("Buys, fixed stop and open target to 15:15", rep["buys"]["open"]),
                         ("Hedged sells (managed)", rep["spreads"]), ("Hedged sells held to expiry", rep["spreads_hold"])):
         good = [r for r in rows if r["key"] != "all" and r["trades"] >= 15 and r["net"] > 0 and (r["pf"] or 0) >= 1.2]
         bad = [r for r in rows if r["key"] != "all" and r["trades"] >= 15 and r["net"] < 0]
