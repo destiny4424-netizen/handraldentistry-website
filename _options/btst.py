@@ -15,10 +15,9 @@ per bar, exactly what the live watcher and the backtest have). Every check must 
 
 Trade: one strike in the money (delta ~0.55) of an expiry ≥ 5 days away, bought at the 15:20 price.
 Size: the premium lost if the index gaps one overnight standard deviation (0.6 × the day's move) against it.
-Next morning:
-  - the first candle (9:15, closes 9:20) shows a profit -> sell ("gap profit")
-  - any 5-minute close back through yesterday's entry close -> sell ("stop")
-  - otherwise sell on the candle that closes 9:45 ("time exit"); never held past the morning.
+Next day, the owner's rule for every trade: a fixed stop and an open target (no profit is booked early):
+  - any 5-minute close back through yesterday's entry close -> sell ("stop"); this stop never moves
+  - otherwise held through the day and sold at 15:15 ("15:15"), like the intraday trades.
 """
 import math
 
@@ -29,7 +28,7 @@ import optionlab as ol
 DECIDE = 15 * 60 + 15          # the 15:15 candle (closes 15:20)
 OI_FROM = 14 * 60 + 15         # last-hour open interest change from the 14:15 candle
 FIRST = 9 * 60 + 15            # next morning's first candle (closes 9:20)
-TIME_EXIT = 9 * 60 + 40        # the candle that closes 9:45
+TIME_EXIT = bt.SQUARE_OFF      # next day's 15:15, like the intraday trades (no target: winners run)
 NEAR = 5                       # strikes each side of the money for the open-interest check
 MIN_DAYS = 5                   # expiry at least this many calendar days away
 IV_EDGE_MAX = 1.0              # ATM IV may be at most this many points above realised volatility
@@ -147,14 +146,13 @@ def plan(kind, spot, iv, expiry_days, lot, step=ol.STEP, px=None, sd=None):
 
 
 def exit_check(pos, minute, spot, px, first):
-    """The morning rules. pos: plan() output. first: this is the first candle of the morning."""
+    """Next day's rules: the fixed stop, else out at 15:15. pos: plan() output. first: kept for callers (the old
+    9:20 gap-profit exit is gone: no target)."""
     up = pos["kind"] == "CE"
-    if first and px > pos["px_in"]:
-        return "gap profit"
     if (spot < pos["index_in"]) if up else (spot > pos["index_in"]):
         return "stop"
     if minute >= TIME_EXIT:
-        return "time exit"
+        return "15:15"
     return None
 
 
@@ -223,7 +221,7 @@ def run(days, lot, step=ol.STEP, cycle="WEEK", sessions=200):
         if out is None and morning:
             m2, s2, ch2 = morning[-1]
             px2 = bt._px(ch2, pos["strike"], kind) or ol.price(s2, pos["strike"], bt.t_years(d2, m2, exp), pos["iv"], kind)
-            out = record(pos, d.isoformat(), d2.isoformat(), m2, s2, px2, "time exit", lot)
+            out = record(pos, d.isoformat(), d2.isoformat(), m2, s2, px2, "15:15", lot)
         if out:
             trades.append(out)
     return {"rows": bt.summarise(trades, ("btst", "stbt")), "trades": trades[-200:], "nights": nights,

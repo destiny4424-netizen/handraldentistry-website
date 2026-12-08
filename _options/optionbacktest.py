@@ -18,6 +18,8 @@ that move; the spreads use the weekly walls (biggest OI anywhere in the window).
     breakout   a 5-min close above call wall + buffer (crossing from below) -> buy CE
     breakdown  a 5-min close below put wall - buffer (crossing from above) -> buy PE
     Exit on a 5-min close past the stop level, at the target, or at 15:15.
+    "open target" variant (what the live alerts and paper accounts use): the stop never moves and there is no target;
+    out on the stop or at 15:15.
     "time stop" variant: also exit after 20 minutes if NIFTY hasn't moved one buffer in your favour.
   Spreads, sold at 9:30 every day for the nearest expiry, held to expiry; exit early on a 5-min close past
     the sold strike, or when 65% of the credit is in hand. Settled at intrinsic value on expiry.
@@ -280,8 +282,9 @@ def _strike_for(entry_x, kind, step=ol.STEP):
     return k
 
 
-def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=()):
-    """Trades of the four wall setups on one day. blocked: [(first, last)] candle minutes with no new entry
+def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(), open_target=False):
+    """Trades of the four wall setups on one day. open_target: the owner's live rule - the stop stays where it was set
+    and there is no target, so a trade runs until its stop or 15:15. blocked: [(first, last)] candle minutes with no new entry
     (events.entry_block: RBI policy, Budget speech); exits and stops still run."""
     at = next((i for i, b in enumerate(bars) if b[0] >= LEVELS_AT), None)
     if at is None:
@@ -341,7 +344,7 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
             why = None
             if (s < L["sl"]) if up else (s > L["sl"]):
                 why = "stop"
-            elif (s >= L["target"]) if up else (s <= L["target"]):
+            elif not open_target and ((s >= L["target"]) if up else (s <= L["target"])):
                 why = "target"
             elif time_stop and m - pos["m"] >= 20 and ((s - pos["s"]) if up else (pos["s"] - s)) < L["buf"]:
                 why = "time stop"
@@ -353,6 +356,9 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
                 break
         if pos:                                               # data ended before 15:15
             trades.append(_close(day, key, L, lv, pos, bars[-1][0], bars[-1][1], pos["last"], "day end", lot))
+    if open_target:
+        for t in trades:
+            t["target"] = None                                # no target: held to the stop or 15:15
     return trades, lv
 
 
@@ -428,7 +434,7 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
     """days: assemble() output. Returns the report shown on the Backtest tab."""
     all_days = sorted(days)[-sessions:]
     trading = sorted(days)
-    buys = {"base": [], "time": []}
+    buys = {"base": [], "time": [], "open": []}
     spreads, held = [], []
     skipped = 0
     for i, d in enumerate(all_days):
@@ -442,6 +448,7 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
             continue
         buys["base"] += tb
         buys["time"] += replay_buys(d, days[d], exp, lot, time_stop=True, step=step, blocked=blocked)[0]
+        buys["open"] += replay_buys(d, days[d], exp, lot, step=step, blocked=blocked, open_target=True)[0]
         spreads += replay_spreads(days, d, exp, lv, lot, step=step)
         held += replay_spreads(days, d, exp, lv, lot, manage=False, step=step)
     rep = {"from": all_days[0].isoformat() if all_days else None, "to": all_days[-1].isoformat() if all_days else None,
@@ -450,7 +457,7 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
            "spreads": summarise(spreads, ("condor", "bullput", "bearcall")),
            "spreads_hold": summarise(held, ("condor", "bullput", "bearcall")),
            "trades": sorted(buys["base"] + spreads, key=lambda t: (t["date"], t.get("in", "")))[-600:],
-           "trades_time": buys["time"][-400:]}
+           "trades_time": buys["time"][-400:], "trades_open": buys["open"][-400:]}
     import btst                                            # BTST / STBT: the overnight setup, same days
     rep["btst"] = btst.run(days, lot, step, cycle, sessions)
     rep["verdict"] = verdict(rep)
@@ -485,6 +492,7 @@ def summarise(trades, keys):
 def verdict(rep):
     lines = []
     for label, rows in (("Buys", rep["buys"]["base"]), ("Buys with the 20-minute time stop", rep["buys"]["time"]),
+                        ("Buys, fixed stop and open target (the live rule)", rep["buys"]["open"]),
                         ("Hedged sells (managed)", rep["spreads"]), ("Hedged sells held to expiry", rep["spreads_hold"])):
         good = [r for r in rows if r["key"] != "all" and r["trades"] >= 15 and r["net"] > 0 and (r["pf"] or 0) >= 1.2]
         bad = [r for r in rows if r["key"] != "all" and r["trades"] >= 15 and r["net"] < 0]

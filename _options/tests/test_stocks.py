@@ -89,10 +89,10 @@ class Checklist(unittest.TestCase):
                       self.names_failed(card(flags=[{"ok": False, "results": True, "text": "Results tomorrow"}])))
         self.assertIn("No big-event warning", self.names_failed(card(caution="Big event soon: RBI")))
         self.assertIn("No headline against the trade", self.names_failed(card(news=[{"title": "Broker downgrade", "tone": "bad"}])))
-        self.assertIn("Room to T1 (option chain)", self.names_failed(row(), dict(ROOM, call_wall=750.0)))
+        self.assertIn("Room to run (option chain)", self.names_failed(row(), dict(ROOM, call_wall=750.0)))
         self.assertIn("Option sellers not against it", self.names_failed(row(), dict(ROOM, dce=5e5, dpe=1e5)))
-        self.assertIn("Room to T1 (option chain)", self.names_failed(row(), None))            # chain unreadable: not taken
-        self.assertIn("Reward ≥ 3× risk (to T2)", self.names_failed(row(t2=760.0)))           # 1 : 2.7
+        self.assertIn("Room to run (option chain)", self.names_failed(row(), None))           # chain unreadable: not taken
+        self.assertEqual(self.names_failed(row(t2=746.0)), [])                                # open target: no reward:risk check
         self.assertIn("Room in the book", self.names_failed(row(), book={"open": 3, "sectors": {}, "losses": 0}))
         self.assertIn("Room in the book", self.names_failed(row(), book={"open": 1, "sectors": {"Auto": 2}, "losses": 0}))
         self.assertIn("Room in the book", self.names_failed(row(), book={"open": 0, "sectors": {}, "losses": 2}))
@@ -100,7 +100,7 @@ class Checklist(unittest.TestCase):
 
 class Lifecycle(unittest.TestCase):
     """Entry on the desk's retest (break -> back to the level -> close beyond that candle), then the Options Lab's
-    own management on live prices: stop, stop to cost at 1.5R, target 3R, out at 15:15."""
+    own management on live prices, on the owner's rule: a fixed stop (never moved), no target, out at 15:15."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -135,7 +135,7 @@ class Lifecycle(unittest.TestCase):
         stop = pos["sl"]
         self.assertLess(stop, 740.0)                                      # just under the level and the retest's low
         risk = 744.0 - stop
-        self.assertAlmostEqual(pos["target"], round(744.0 + 3 * risk, 2), places=2)   # the owner's 1:3
+        self.assertIsNone(pos["target"])                                  # target open
         # each of the 3 slots: a third of the 50% capital (₹1,66,666) and of the 2% daily loss (₹6,666)
         self.assertEqual(pos["qty"], int(1e6 * 0.5 / 3 // 744.0))
         self.assertLessEqual(pos["qty"] * risk, 20000 / 3)
@@ -143,15 +143,18 @@ class Lifecycle(unittest.TestCase):
         self.assertLessEqual(opt["risk_amt"], 20000 / 3 + 1)
         self.assertRegex(a[0]["title"], r"^BOUGHT \d+ lots TATAMOTORS .+ CE @ ₹19\.00$")
         self.assertEqual(a[0]["body"], f"BOUGHT {pos['qty']} shares of TATAMOTORS @ ₹744.00\n"
-                                       f"Stop TATAMOTORS {stop:,.2f} · Target {pos['target']:,.2f}")
+                                       f"Stop TATAMOTORS {stop:,.2f} (fixed) · Target open")
         self.assertIn("broke, retested and held", a[0]["detail"])
-        self.px = {("EQ", "TATAMOTORS"): round(744.0 + 1.6 * risk, 2), "OPT": 24.0}
-        self.assertEqual(self.step([r], at(10, 41))[0]["title"], "TATAMOTORS: stop moved to cost ₹744.00")
-        tgt = pos["target"] + 0.5
+        far = round(744.0 + 6 * risk, 2)                                  # well past the old 1:3 target: still held
+        self.px = {("EQ", "TATAMOTORS"): far, "OPT": 40.0}
+        self.assertEqual(self.step([r], at(11, 2)), [])
+        self.assertEqual(self.e.view()["candidates"][0]["stop"], stop)    # the stop never moves
+        self.assertEqual(len(self.eq.report()["open"]), 1)
+        tgt = far
         self.px = {("EQ", "TATAMOTORS"): tgt, "OPT": 30.0}
-        out = self.step([r], at(11, 2))
+        out = self.step([r], at(15, 16))                                  # out at 15:15
         self.assertRegex(out[0]["title"], r"^SOLD \d+ lots TATAMOTORS .+ CE @ ₹30\.00 · \+₹[\d,]+$")
-        self.assertRegex(out[0]["body"], r"^SOLD \d+ shares of TATAMOTORS @ ₹[\d,.]+ · \+₹[\d,]+\nTarget hit · total \+₹[\d,]+$")
+        self.assertRegex(out[0]["body"], r"^SOLD \d+ shares of TATAMOTORS @ ₹[\d,.]+ · \+₹[\d,]+\nClosed at 3:15 · total \+₹[\d,]+$")
         c = self.eq.report()["closed"][0]
         self.assertEqual(c["px_out"], tgt)
         self.assertEqual(c["pnl"], round((tgt - 744.0) * c["qty"] - stocks.equity_costs(744.0, tgt, c["qty"])))
@@ -266,8 +269,8 @@ class ServerSide(unittest.TestCase):
         v = again.stocks_view()
         dec = {c["symbol"]: c["decision"] for c in v["engine"]["candidates"]}
         self.assertEqual(dec, {"SBIN": "taken", "TATAMOTORS": "taken", "HDFCBANK": "skipped", "INFY": "watching"})
-        self.assertEqual(len(v["books"]["shares"]["open"]), 1)                    # TATAMOTORS; SBIN reached its target
-        self.assertEqual(v["books"]["shares"]["closed"][0]["why"], "Target hit")
+        self.assertEqual(len(v["books"]["shares"]["open"]), 1)                    # TATAMOTORS; SBIN fell through its stop
+        self.assertEqual(v["books"]["shares"]["closed"][0]["why"], "Stop hit")
         pos = again.positions_view()                                               # the Positions tab: open, closed, not taken
         self.assertEqual(len(pos["positions"]), 2)
         self.assertEqual(len(pos["day"]["closed"]), 2)

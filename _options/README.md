@@ -58,12 +58,11 @@ At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' 
 - **When alerts come:** just after each 5-minute candle closes (9:20 … 15:30, Mon–Fri), the server reads both option
   chains and runs the backtest's own rules on today's bars (`livewatch.py`). The phone only hears what the paper
   accounts actually did, in plain words, with no reasoning (that stays on the Trade plans and Stocks tabs):
-  - **Entry:** `BOUGHT 5 lots NIFTY 26000 CE @ ₹120.50`, then `Stop NIFTY 25,940 · Target NIFTY 26,180`.
-  - **Exit:** `SOLD 5 lots NIFTY 26000 CE @ ₹150.00 · +₹11,050`, then why (target hit, stopped out, closed at 15:15).
-  - **Stocks:** the option and the shares bought or sold, the stop and target, then `stop moved to cost` at T1, and the
-    total at the exit.
+  - **Entry:** `BOUGHT 5 lots NIFTY 26000 CE @ ₹120.50`, then `Stop NIFTY 25,940 (fixed) · Target open`.
+  - **Exit:** `SOLD 5 lots NIFTY 26000 CE @ ₹150.00 · +₹11,050`, then why (stopped out or closed at 15:15).
+  - **Stocks:** the option and the shares bought or sold and the fixed stop, then the total at the exit.
   - **Daily loss limit:** `Index options: daily loss limit hit` · everything closed, no new trades today.
-  - A signal the paper account doesn't take (fails 1:3, no risk left, …) sends nothing. It is still kept, with its
+  - A signal the paper account doesn't take (no risk left, capital in use, …) sends nothing. It is still kept, with its
     reasons, in the server's alert history.
   - Each trade is announced once, even if the server restarts. Tapping a notification opens the Paper account tab.
 - **Today's signals** on the Trade plans tab lists today's trades, open and closed, with the same numbers.
@@ -90,9 +89,9 @@ A sixth setup, in `btst.py`, shown on Trade plans ("Overnight") and replayed in 
   at least 5 days away (NIFTY on Monday: next week's; BANK NIFTY in the final week: next month's). Why 5 days: holding
   overnight costs about 30% of an ATM premium with one day left, 11% with five, 7% with eight, and up to 23% over a weekend.
 - **Size:** the premium lost if the index gaps one overnight standard deviation against the trade.
-- **Next morning:** sell on the 9:20 close if in profit, at once on a 5-minute close back through the entry close, otherwise
-  on the 9:45 close.
-- **Alerts and paper account:** an entry alert at about 15:20 and an exit alert in the morning. The paper account takes both,
+- **Next day:** sold at once on a 5-minute close back through the entry close (the fixed stop), otherwise held to 15:15.
+  No profit is booked early (target open).
+- **Alerts and paper account:** an entry alert at about 15:20 and an exit alert the next day. The paper account takes both,
   and its stale-position rule leaves overnight trades alone.
 - **The checklist:** shown live from the 14:15 candle ("if it closed now") and final at 15:20.
 - **Saved:** the open position is kept in `btst.json`, so a restart doesn't lose it.
@@ -112,12 +111,14 @@ per account (Paper account and Stocks tabs).
 - **Size:** quantity = the daily loss still available ÷ the trade's loss per lot (per share) at its stop, then capped by
   the capital rule. Available = the limit, less today's booked losses, less the stop-loss risk of trades already open.
   So a single stop-out can use the whole day's limit, and a second trade only gets what is left.
-- **Reward : risk:** only trades whose target is at least 3× the stop distance are taken.
-  - **Index plans:** judged in index points (target vs stop). The plan cards show "1 : x ✓" or "✗ paper skips it".
-  - **Stocks:** to Meridian's T2, with the full position held to T2. The stop moves to cost at T1; nothing is booked
-    there.
-  - **BTST/STBT:** exits on time, not at a target, so it can't be a planned 1:3 trade. Its alerts still come, but the
-    paper accounts skip it.
+- **Exits: fixed stop, open target (every trade, every segment).** The stop is set at entry and never moved (no
+  stop-to-cost, no trailing). There is no target: a trade runs until its stop or 15:15, so winners are never cut short.
+  Because there is no target there is no reward:risk rule any more.
+  - **Index options:** stop = a 5-minute close past the plan's stop level; out at 15:15 (`replay_buys(open_target=True)`).
+    The Backtest tab shows this "fixed stop, open target" rule first, next to the old planned target and the time stop.
+  - **Stocks (shares and stock options):** stop just past the retest; out at 15:15.
+  - **BTST/STBT:** stop = a close back through the entry close; held through the next day to 15:15. The paper
+    account now takes these trades too.
 - **Skipped trades** are listed with the reason. "Today's risk" on each account shows the loss limit, the day's P&L, the
   risk in open trades, what's left, and the capital in use.
 
@@ -127,8 +128,8 @@ The app opens on **Positions**: everything the paper accounts hold or did today,
   shares, stock options) with its P&L and its daily loss limit (or "stopped for today").
 - **Open / Closed / Not taken**, one list each:
   - **Open:** each position on one row: name, BUY/SELL, quantity, account, time in, P&L, live price, then average, stop
-    and target. Tapping a row opens the tab its trade plan is on.
-  - **Closed:** today's closed trades with buy and sell prices, P&L and why (target, stop, 15:15, …).
+    (target shows "open"). Tapping a row opens the tab its trade plan is on.
+  - **Closed:** today's closed trades with buy and sell prices, P&L and why (stop, 15:15, …).
   - **Not taken:** today's signals the accounts skipped, with the reason.
 - The header pill ("● 2 open · +₹21,158") opens Positions from any tab. Notifications open it too.
 - `GET /api/positions` gives all of it every 10 seconds, with live prices (`quotes()` for index options, `stock_quote()`
@@ -155,12 +156,12 @@ The app opens on **Positions**: everything the paper accounts hold or did today,
   - **Stock:** the right side of VWAP; volume at least 1.5× usual; Meridian score at least 60.
   - **News and events:** no results within 3 days and no RBI, crude or rupee headwind; no big-event caution; no
     headline against the trade.
-  - **The stock's option chain:** the biggest call wall (put wall for a sell) isn't between entry and the 1.5R point,
+  - **The stock's option chain:** the biggest call wall (put wall for a sell) isn't between entry and the 1.5R point (room to run),
     and today's near-the-money OI change isn't leaning against it.
   - **Book:** at most 3 open trades and 2 in one sector; no new trade after 2 losses in a day.
 - **Managed by the Options Lab itself,** on live prices every 30 seconds (Meridian's exits are not used, because the
-  entry and stop are different): stop just past the retest's low (high); target 3 × the risk (the owner's 1:3); stop
-  moved to cost at 1.5 × the risk; out at 15:15. Anything an earlier day left open is closed at its last price on the
+  entry and stop are different): a fixed stop just past the retest's low (high), never moved; no target; out at
+  15:15. Anything an earlier day left open is closed at its last price on the
   next day's first check.
 - **Two paper books, ₹10,00,000 each, so shares and options can be compared:**
   - **Shares (intraday MIS):**
