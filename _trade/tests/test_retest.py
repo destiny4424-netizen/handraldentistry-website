@@ -135,6 +135,49 @@ class InTheScan(unittest.TestCase):
         m.run_klb(alert=True)
         self.assertEqual(len(got), 1)                                        # never twice for a stock
 
+    def test_scan_now_checks_the_candle_still_forming(self):
+        """Retest "Scan now" (8 Dec 2026): candles that closed since the last scan are taken in as usual, and the
+        candle still forming is checked as if it closed now, kept apart and never alerted."""
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "_scanner"))
+        import movers
+        bars = history() + today({5: (100.4, 101.3, 100.3, 101.2), 6: (101.1, 101.1, 100.55, 100.8),
+                                  7: (100.8, 101.5, 100.7, 101.4)}, n=8)
+        mins = []                                    # each 15-minute candle as 15 one-minute ones: o, h, l, ..., c
+        for b in bars:
+            if b["t"] < ts(TODAY, 0):
+                continue
+            for m in range(15 if b["t"] < ts(TODAY, 7) else 5):              # candle 7: 5 minutes in, still forming
+                px = b["o"] if m == 0 else b["h"] if m == 1 else b["l"] if m == 2 else b["c"]
+                mins.append({"t": b["t"] + 60 * m, "o": px, "h": px, "l": px, "c": px, "v": 100})
+
+        class FakeDhan:
+            calls = 0
+
+            def intraday(self, sid, seg, inst, interval, a, b):
+                FakeDhan.calls += 1
+                assert interval == "1"
+                return {k: [c[x] for c in mins] for k, x in (("timestamp", "t"), ("open", "o"), ("high", "h"),
+                                                             ("low", "l"), ("close", "c"), ("volume", "v"))}
+        got = []
+        m = movers.Movers(FakeDhan(), None, lambda: datetime.fromtimestamp(ts(TODAY, 7) + 300, IST), lambda: {},
+                          liq_fn=lambda: {"min_turnover_cr": 0, "min_avg_lakh": 0, "min_rvol": 0},
+                          on_retest=lambda rows: got.append(rows))
+        m.c15 = {"GOOD": ("NSE_EQ:1", bars[:-2])}            # the last scan saw the breakout (candle 5) only
+        m.run_klb(alert=True)
+        self.assertEqual(m.retest["rows"][0]["status"], "waiting")
+        self.assertTrue(m.scan_now())
+        self.assertEqual(FakeDhan.calls, 1)
+        self.assertEqual(m.c15["GOOD"][1][-1]["t"], ts(TODAY, 6))           # candle 6 closed: taken in; 7 isn't
+        self.assertEqual(m.retest["rows"][0]["status"], "retesting")        # the usual list moved on
+        live = m.live["rows"]
+        self.assertEqual([(r["sym"], r["status"], r["live"]) for r in live], [("GOOD", "confirmed", True)])
+        self.assertEqual((live[0]["entry"], m.live["closes"]), (101.4, "11:15"))
+        self.assertEqual(got, [])                                            # not final: no alert
+        self.assertEqual(m.job, "")
+        m.scan_lock.acquire()
+        self.assertFalse(m.scan_now())                                       # one scan at a time
+        m.scan_lock.release()
+
 
 if __name__ == "__main__":
     unittest.main()

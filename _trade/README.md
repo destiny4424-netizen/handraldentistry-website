@@ -565,3 +565,12 @@ and leaves it alone. A lock stops two updaters doing it at once. Tested in `test
 The Dhan desk (`webwatch.py`) asks the web server on the droplet for each app's address every 5 minutes.
 After two misses in a row it sends one phone notification ("… is not opening") and another when it's back.
 It doesn't run in demo or on the Zerodha desk.
+
+## Retest: Scan now (8 Dec 2026)
+
+The Retest ✓ tab scans by itself every 15 minutes, on closed candles. **↻ Scan now** checks right away, in
+between: it fetches today's 1-minute candles for the good-volume F&O stocks (one request each), builds the
+15-minute candles from them, takes in any candle that closed since the last scan (the usual list and alerts),
+and checks the candle still forming as if it closed now. What that candle shows — breaking out now,
+retesting now, confirming now (with entry, stop and target), failing now — is listed on its own under
+"This candle (closes HH:MM)". It isn't final until that candle closes, so it sends no alert.

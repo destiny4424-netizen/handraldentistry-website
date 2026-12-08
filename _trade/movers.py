@@ -66,6 +66,27 @@ def _date(t):
     return datetime.fromtimestamp(int(t), IST).strftime("%Y-%m-%d")
 
 
+def fifteen(mins, t):
+    """Today's 1-minute candles -> (closed 15-minute candles, [the one still forming] or []), on the 9:15 grid."""
+    day = t.strftime("%Y-%m-%d")
+    open_ts = int(t.replace(hour=9, minute=15, second=0, microsecond=0).timestamp())
+    out = {}
+    for c in mins:
+        if _date(c["t"]) != day or not open_ts <= c["t"] < open_ts + 375 * 60:
+            continue
+        slot = open_ts + (c["t"] - open_ts) // 900 * 900
+        x = out.get(slot)
+        if x is None:
+            out[slot] = dict(c, t=slot)
+        else:
+            x["h"], x["l"], x["c"], x["v"] = max(x["h"], c["h"]), min(x["l"], c["l"]), c["c"], x["v"] + c["v"]
+    bars = [out[k] for k in sorted(out)]
+    now_ts = t.timestamp()
+    done = [c for c in bars if c["t"] + 900 <= now_ts - 15]
+    form = [c for c in bars if c["t"] + 900 > now_ts - 15][-1:]
+    return done, form
+
+
 def buildup(pct, oi_pct):
     if oi_pct is None or abs(oi_pct) < 0.5 or abs(pct) < 0.2:
         return None
@@ -276,6 +297,8 @@ class Movers:
         self.klb = {"rows": [], "at": None, "day": "", "stocks": 0}
         self.klb_seen = set()                           # stocks already alerted today (symbol, day)
         self.nifty15 = []                               # NIFTY's 15-minute candles, for the "with NIFTY" check
+        self.scan_lock = threading.Lock()               # one candle scan at a time (the 15-minute one or "Scan now")
+        self.live = {"rows": [], "at": None, "closes": None, "day": ""}   # Retest "Scan now": the candle still forming
 
     def universe(self):
         out = {}
@@ -615,6 +638,58 @@ class Movers:
                 self.on_klb(new)
         return self.klb
 
+    # -- Retest "Scan now": today's candles fetched afresh, the one still forming included ---------------------
+    def scan_now(self):
+        """Between the 15-minute scans: refetch today's candles for the good-volume stocks, take in any candle that
+        closed since the last scan (alerts as usual), and check the candle still forming as if it closed now.
+        What only the forming candle shows is kept apart in self.live: it's final only when that candle closes."""
+        if not self.scan_lock.acquire(blocking=False):
+            return False
+        try:
+            t = self.now()
+            cfg = self.liq_cfg()
+            today = t.strftime("%Y-%m-%d")
+            syms = [(sym, k, closed) for sym, (k, closed) in list(self.c15.items())
+                    if c15_liquidity(closed, _date(closed[-1]["t"]), cfg)["good"]]
+            live, forming_t = [], None
+            for i, (sym, k, closed) in enumerate(syms):
+                self.job = f"Scan now: today's candles {i + 1}/{len(syms)}"
+                try:                                     # 1-minute candles: the forming 15 minutes are in them for sure
+                    mins = _rows(self.D.intraday(k.split(":")[1], "NSE_EQ", "EQUITY", "1",
+                                                 today + " 09:15:00", t.strftime("%Y-%m-%d %H:%M:%S")))
+                except Exception:
+                    continue
+                done, form = fifteen(mins, t)
+                if not done and not form:
+                    continue
+                if done:                                 # the closed candles: yesterday's and older stay, today's afresh
+                    closed = [c for c in closed if _date(c["t"]) != today] + done
+                    self.c15[sym] = (k, closed)
+                if not form:
+                    continue
+                f = form[0]
+                forming_t = f["t"]
+                ev = retest.best([e for e in retest.scan(closed + [f])
+                                  if f["t"] in (e.get("confirm_t"), e.get("retest_t"), e.get("fail_t"), e["break_t"])])
+                if not ev:
+                    continue
+                at_close = datetime.fromtimestamp(f["t"] + 900, IST).strftime("%H:%M")
+                live.append(dict(ev, sym=sym, key=k, side="BUY" if ev["dir"] == 1 else "SELL", day=today,
+                                 sector=sector_of(sym), live=True, at=t.strftime("%H:%M"), closes=at_close, ltp=f["c"],
+                                 broke=datetime.fromtimestamp(ev["break_t"] + 900, IST).strftime("%H:%M")))
+            live.sort(key=lambda r: (retest.RANK[r["status"]], r["sym"]))
+            self.live = {"rows": live, "at": t.strftime("%H:%M"), "day": today,
+                         "closes": datetime.fromtimestamp(forming_t + 900, IST).strftime("%H:%M") if forming_t else None}
+            try:
+                self.run_klb(alert=True)                 # candles that closed since the last scan: the usual list and alerts
+            except Exception:
+                traceback.print_exc()
+            self.snap_at = 0
+            return True
+        finally:
+            self.job = ""
+            self.scan_lock.release()
+
     def loop(self, ready):
         """Background thread: OI once a day, breakouts every 15 minutes in market hours (and once at start)."""
         last_slot = None
@@ -629,7 +704,8 @@ class Movers:
                     market = t.weekday() < 5 and (9, 30) <= (t.hour, t.minute) <= (15, 45)
                     if (last_slot is None) or (market and slot != last_slot and t.second >= 20):
                         last_slot = slot
-                        self.scan_breakouts()
+                        with self.scan_lock:
+                            self.scan_breakouts()
             except Exception:
                 traceback.print_exc()
                 self.job = ""
