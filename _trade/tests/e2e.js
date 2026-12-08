@@ -627,6 +627,18 @@ function check(ok, what) {
   check(await page.waitForSelector('#tf button.on', {timeout: 15000}).then(() => true, () => false), 'screener: a surge leader opens its chart');
   await shot('33c-sector-surge');
   await page.click('.sh-close');
+  // 📰 News: every F&O stock's news, sorted, with its score; a stock opens its chart
+  await page.click('#scSeg button[data-v="news"]');
+  const nwOk = await page.waitForFunction(() => /Order win ₹2,500 cr/.test((document.querySelector('#scBody') || {}).textContent || ''),
+    null, {timeout: 15000, polling: 500}).then(() => true, () => false);
+  const nwText = await page.textContent('#scBody');
+  check(nwOk && /SBIN\s*\+9/.test(nwText) && /Guidance cut/.test(nwText) && nwText.indexOf('SBIN') < nwText.indexOf('INFY'),
+    'screener: News lists the stocks in the news, strongest first, with their score and the story');
+  await shot('33d-news');
+  await page.click('#scBody [data-nwi="0"] .nw-top');
+  check(await page.waitForSelector('#tf button.on', {timeout: 15000}).then(() => true, () => false), 'screener: a stock in the news opens its chart');
+  await page.click('.sh-close');
+  await page.click('#scSeg button[data-v="retest"]');
   await page.click('#scSeg button[data-v="intraday"]');
 
   // Check a stock: the scanner's rules on any stock, right away

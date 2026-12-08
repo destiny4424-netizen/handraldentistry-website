@@ -470,3 +470,12 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .sg-head { font-size: 17px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
 .sg-leads { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 4px; font-size: 16px; }
 .sg-lead { cursor: pointer; }
+
+.nw { padding: 12px; display: block; }
+#scSeg button { padding-left: 4px; padding-right: 4px; }
+.nw-top { display: flex; align-items: baseline; gap: 10px; }
+.nw-top .bx-px { margin-left: auto; }
+.nw-sc { font-weight: 700; font-size: 18px; }
+.nw-st { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.nw-t { width: 100%; font-size: 15px; line-height: 1.35; }
+.nw-t a { color: inherit; }

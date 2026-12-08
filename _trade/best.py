@@ -19,6 +19,8 @@ Scored (on top of the source's own 0-100 score):
   - CPR: price on the trade's side of yesterday's central pivot range (+5, against -8), a narrow CPR (+4: trend days)
   - gap: a gap the trade's way that is holding (+5), a gap against it (-5)
   - news: a bad headline against a buy (-10), a good one for it (+3), a good one against a sell (-6)
+  - news radar (catalyst.py: order wins, results, upgrades, SEBI action... on every F&O stock): its score
+    (-10 to +10) the trade's way is added, against it taken off (a big order helps a buy, hurts a sell)
   - event flags (RBI day, crude, rupee): -4 each headwind, +2 each tailwind; against NIFTY: -8
   - HTF-KLB: its score band losing over the last sessions (-10)
   - the odds check's average result (+20 per R, up to +10)
@@ -169,6 +171,7 @@ def _common(c, side, sc):
             sc += 3 if side == 1 else -6
     if c.get("nifty") == "against":
         sc -= 8
+    sc += max(-10, min(10, (c.get("radar") or 0) * side))   # the news radar's score, the trade's way or against it
     return sc
 
 
@@ -237,7 +240,7 @@ def judge_swing(c, bars):
     return round(_common(c, side, sc)), None
 
 
-def build(view, klb, retest_rows, c15, sectors_table, ban, ltp_of, now, option_for=None, sector_of=None):
+def build(view, klb, retest_rows, c15, sectors_table, ban, ltp_of, now, option_for=None, sector_of=None, news_of=None):
     """{"intraday": [...], "swing": [...], "at", "checked", "dropped": {reason: n}}."""
     intra, swing = candidates(view, klb, retest_rows)
     market = now.weekday() < 5 and (9, 15) <= (now.hour, now.minute) < (15, 15)
@@ -253,6 +256,8 @@ def build(view, klb, retest_rows, c15, sectors_table, ban, ltp_of, now, option_f
                 continue
             if sector_of and not c.get("sector"):
                 c["sector"] = sector_of(c["sym"])
+            if news_of:
+                c["radar"] = news_of(c["sym"]) or 0
             bars = bars_of.get(c["sym"]) or []
             if style == "intraday":
                 sc, why = judge_intraday(c, bars, sectors, ltp_of(c.get("key")), now)
