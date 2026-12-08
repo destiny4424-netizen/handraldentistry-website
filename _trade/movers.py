@@ -299,6 +299,7 @@ class Movers:
         self.nifty15 = []                               # NIFTY's 15-minute candles, for the "with NIFTY" check
         self.scan_lock = threading.Lock()               # one candle scan at a time (the 15-minute one or "Scan now")
         self.live = {"rows": [], "at": None, "closes": None, "day": ""}   # Retest "Scan now": the candle still forming
+        self.live_seen = set()                          # "confirming now" alerts already sent (symbol, day)
 
     def universe(self):
         out = {}
@@ -682,6 +683,15 @@ class Movers:
                          "closes": datetime.fromtimestamp(forming_t + 900, IST).strftime("%H:%M") if forming_t else None}
             try:
                 self.run_klb(alert=True)                 # candles that closed since the last scan: the usual list and alerts
+            except Exception:
+                traceback.print_exc()
+            new = [r for r in live if r["status"] == "confirmed" and (r["sym"], today) not in self.live_seen
+                   and (r["sym"], today) not in self.retest_seen]     # already confirmed on a closed candle: alerted then
+            for r in new:
+                self.live_seen.add((r["sym"], today))    # once a stock a day; the closed-candle alert still follows
+            try:
+                if new:
+                    self.on_retest(new)
             except Exception:
                 traceback.print_exc()
             self.snap_at = 0
