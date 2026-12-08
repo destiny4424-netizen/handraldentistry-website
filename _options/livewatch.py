@@ -3,9 +3,10 @@
 Every 5 minutes in market hours the server snapshots each index's option chain just after a 5-minute candle
 closes. The snapshots make today's bars (minute of the candle, index price, a small chain of the strikes around
 the money), exactly the shape the backtest replays. Running optionbacktest.replay_buys on the bars so far gives
-today's trades: a trade whose exit is "day end" is still open; any other exit (stop, target, time) is finished.
+today's trades: a trade whose exit is "day end" is still open; any other exit (stop or 15:15) is finished.
+The owner's rule applies (open_target): the stop stays where it was set and there is no target.
 Comparing with what was already announced gives the alerts:
-    entry  a setup fired: which option to buy, at what price, the stop and the target
+    entry  a setup fired: which option to buy, at what price, and the fixed stop
     exit   it finished: why, at what price, the result per lot after costs
 Live alerts and the Backtest tab use the same code, so the backtest describes what the alerts do.
 Bars and announced alerts are saved per day, so a restart neither forgets the morning's walls nor repeats an alert.
@@ -92,7 +93,7 @@ class Watcher:
             self.expiry = self.expiry or expiry               # one expiry for the whole day, like the backtest
             self.bars.append((minute, round(float(spot), 2), chain))
             exp = date.fromisoformat(self.expiry)
-            trades, _ = bt.replay_buys(day, self.bars, exp, lot, step=self.step,
+            trades, _ = bt.replay_buys(day, self.bars, exp, lot, step=self.step, open_target=True,
                                        blocked=self.blocked(day) if self.blocked else ())
             alerts = []
             for t in trades:
@@ -118,7 +119,7 @@ class Watcher:
         return {"kind": "entry", "trade": t,
                 "title": f"{self._label()} · {t['leg']} @ ₹{t['px_in']:.1f}",
                 "body": f"{name}, {hhmm(t['m_in'] + 5)} close at {t['nifty_in']:,.0f}. "
-                        f"Stop: a 5-min close {'below' if up else 'above'} {t['sl']:,}. Target {t['target']:,}. "
+                        f"Stop: a 5-min close {'below' if up else 'above'} {t['sl']:,} (fixed). Target open: held to the stop or 15:15. "
                         f"Risk about ₹{t['risk_lot']:,} a lot."}
 
     def _exit(self, t):

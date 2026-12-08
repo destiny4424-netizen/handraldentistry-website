@@ -20,13 +20,14 @@ Then the checklist, with the retest's own entry and stop (EVERY check must pass)
   stock     on the right side of VWAP; volume ≥ 1.5× usual for the time of day; Meridian's score ≥ 60
   news      no results within 3 days, no RBI/crude/rupee headwind flag, no big-event caution, no headline against it
   chain     the stock's option chain: the biggest call wall (put wall for a sell) is not between entry and the 1.5R
-            point, and today's near-the-money OI change isn't leaning against the trade
+            point (room to run), and today's near-the-money OI change isn't leaning against the trade
   risk      ≤ 3 open trades, ≤ 2 in one sector, no new trade after 2 losses today. The paper books then apply the
-            owner's money rules: 50% of capital, 2% daily loss, size = daily loss ÷ stop, 1:3; each of the 3 trade
+            owner's money rules: 50% of capital, 2% daily loss, size = daily loss ÷ stop; each of the 3 trade
             slots gets a third of the day's loss and of the capital (see paper.py)
-Both paper books take it, and the Options Lab manages the trade itself on live prices every 30 seconds:
-  shares    MIS at the live price; stop just beyond the retest's low (high); target 3 × the risk (the owner's 1:3);
-            stop to cost at 1.5R; out at 15:15
+Both paper books take it, and the Options Lab manages the trade itself on live prices every 30 seconds, on the
+owner's rule for every trade: a fixed stop and an open target.
+  shares    MIS at the live price; stop just beyond the retest's low (high), never moved; no target: held until
+            the stop or 15:15
   options   the option Meridian picked from the stock's chain, bought and sold at its live price with the shares
 """
 import json
@@ -39,8 +40,8 @@ import paper
 import retest
 
 IST = timezone(timedelta(hours=5, minutes=30))
-SETTINGS = {"min_score": 60, "min_rr": 3.0, "min_rvol": 1.5, "max_open": 3, "max_sector": 2, "max_losses": 2,
-            "late_min": 15, "cost_at_r": 1.5, "last_entry": 14 * 60 + 45, "square_off": 15 * 60 + 15}
+SETTINGS = {"min_score": 60, "min_rvol": 1.5, "max_open": 3, "max_sector": 2, "max_losses": 2,
+            "late_min": 15, "room_r": 1.5, "last_entry": 14 * 60 + 45, "square_off": 15 * 60 + 15}
 TRIGGERED = ("Triggered", "T1 hit")
 
 
@@ -119,21 +120,15 @@ def checks(row, chain, book, cfg=None):
     if chain:
         wall = chain["call_wall"] if bull else chain["put_wall"]
         blocked = wall is not None and ((entry < wall < t1) if bull else (t1 < wall < entry))
-        out.append(_chk("Room to T1 (option chain)", not blocked,
-                        f"{'call' if bull else 'put'} wall {wall:,.0f}, T1 {t1:,.2f}" if wall else "no wall found"))
+        out.append(_chk("Room to run (option chain)", not blocked,
+                        f"{'call' if bull else 'put'} wall {wall:,.0f}, 1.5R at {t1:,.2f}" if wall else "no wall found"))
         lean = None if chain["dce"] is None else (chain["dpe"] - chain["dce"]) * (1 if bull else -1)
         out.append(_chk("Option sellers not against it", lean is not None and lean >= 0,
                         (f"today near the money: puts {chain['dpe'] / 1e3:+,.0f}k, calls {chain['dce'] / 1e3:+,.0f}k"
                          + (f", PCR {chain['pcr']}" if chain.get("pcr") else "")) if lean is not None else "OI change not known"))
     else:
-        out.append(_chk("Room to T1 (option chain)", False, "the stock's option chain couldn't be read"))
+        out.append(_chk("Room to run (option chain)", False, "the stock's option chain couldn't be read"))
         out.append(_chk("Option sellers not against it", False, "the stock's option chain couldn't be read"))
-    t2 = row["t2"]
-    plan_rr = abs(t2 - entry) / risk                       # the owner's 1:3 rule, on the plan's prices (Meridian's T2)
-    per = equity_costs(entry, t2, 1000) / 1000 if bull else equity_costs(t2, entry, 1000) / 1000
-    net_rr = (abs(t2 - entry) - per) / risk
-    out.append(_chk(f"Reward ≥ {cfg['min_rr']:g}× risk (to T2)", plan_rr >= cfg["min_rr"] * 0.99,
-                    f"1 : {plan_rr:.2f} to T2 {t2:,.2f} (1 : {net_rr:.2f} after costs)"))
     sec = row.get("sector") or card.get("sector")
     room = (book["open"] < cfg["max_open"] and book["sectors"].get(sec, 0) < cfg["max_sector"]
             and book["losses"] < cfg["max_losses"])
@@ -229,8 +224,7 @@ class Engine:
             v.update(decision="skipped", why=f"retest confirmed at {hhmm_ts(done)}, too long before it was seen to chase")
             return []
         risk = abs(ev["entry"] - ev["sl"])
-        plan = dict(row, entry=ev["entry"], sl=ev["sl"], t1=round(ev["entry"] + side * self.cfg["cost_at_r"] * risk, 2),
-                    t2=round(ev["entry"] + side * self.cfg["min_rr"] * risk, 2))
+        plan = dict(row, entry=ev["entry"], sl=ev["sl"], t1=round(ev["entry"] + side * self.cfg["room_r"] * risk, 2))
         v["checks"] = checks(plan, chain_of(row), self._book(), self.cfg)
         failed = [c["name"] for c in v["checks"] if not c["ok"]]
         if failed:
@@ -249,14 +243,12 @@ class Engine:
         if (eq_px - sl) * side <= 0:
             v.update(decision="skipped", why=f"price ₹{eq_px:,.2f} already back through the stop {sl:,.2f}")
             return []
-        risk_sh = abs(eq_px - sl)                             # from the real fill: target 3R, stop to cost at 1.5R
-        t1 = round(eq_px + side * self.cfg["cost_at_r"] * risk_sh, 2)
-        t2 = round(eq_px + side * self.cfg["min_rr"] * risk_sh, 2)
+        risk_sh = abs(eq_px - sl)                             # from the real fill; the stop stays at sl, no target
         at, m_in = hhmm_ts(now_ts), _m(now_ts) - 5
         lines, done = [], []
         t = {"date": today, "setup": "eq_long" if bull else "eq_short", "in": at, "m_in": m_in,
-             "leg": f"{'BUY' if bull else 'SELL'} {sym}", "px_in": round(eq_px, 2), "sl": sl, "target": t2,
-             "risk_lot": round(risk_sh, 2), "side": side, "rr": self.cfg["min_rr"]}
+             "leg": f"{'BUY' if bull else 'SELL'} {sym}", "px_in": round(eq_px, 2), "sl": sl, "target": None,
+             "risk_lot": round(risk_sh, 2), "side": side}
         line = self.eq.on_alert(sym, {"kind": "entry", "trade": t}, 1)
         if line:
             lines.append("Shares: " + line.replace("Paper account: ", ""))
@@ -270,7 +262,7 @@ class Engine:
             scale = (risk_sh / m_risk) * (opx / o["entry"] if o.get("entry") else 1.0)
             t = {"date": today, "setup": "so_call" if o["kind"] == "CE" else "so_put", "in": at, "m_in": m_in,
                  "leg": f"BUY {sym} {o.get('label') or (str(o['strike']) + ' ' + o['kind'])}", "px_in": round(opx, 2),
-                 "sl": sl, "target": t2, "risk_lot": max(1, round(o["risk_lot"] * scale)), "rr": self.cfg["min_rr"]}
+                 "sl": sl, "target": None, "risk_lot": max(1, round(o["risk_lot"] * scale))}
             line = self.opt.on_alert(sym, {"kind": "entry", "trade": t}, o["lot"])
             if line:
                 lines.append("Option: " + line.replace("Paper account: ", ""))
@@ -281,18 +273,18 @@ class Engine:
                             "strike": o["strike"], "kind": o["kind"]}
         elif o.get("strike"):
             lines.append("Option: no live price, not taken.")
-        if not v.get("eq") and not v.get("opt"):              # the accounts' money rules said no (capital, daily loss, 1:3)
+        if not v.get("eq") and not v.get("opt"):              # the accounts' money rules said no (capital, daily loss)
             v.update(decision="skipped", why="retest confirmed and every check passed, but the paper accounts didn't take it: "
                      + " ".join(x.replace("Paper account skipped it: ", "") for x in lines))
             return []
         v.update(decision="taken", why=f"{ev['name']} {ev['level']:,.2f} broke, retested and held; every check passed",
-                 at=at, eq_px=round(eq_px, 2), entry=round(eq_px, 2), sl=sl, stop=sl, t1=t1, t2=t2)
+                 at=at, eq_px=round(eq_px, 2), entry=round(eq_px, 2), sl=sl, stop=sl)
         return [{"title": done[0], "symbol": sym, "kind": "entry",
-                 "body": "\n".join(done[1:] + [f"Stop {sym} {sl:,.2f} · Target {t2:,.2f}"]),
+                 "body": "\n".join(done[1:] + [f"Stop {sym} {sl:,.2f} (fixed) · Target open"]),
                  "detail": f"{v['why']}. {' '.join(lines)}"}]
 
     def _manage(self, now_ts, quote):
-        """Open trades, on live prices every step: stop, stop to cost at 1.5R, target at 3R, and out at 15:15."""
+        """Open trades, on live prices every step: the fixed stop, or out at 15:15 (no target)."""
         live = [v for v in self.s["seen"].values() if v.get("decision") == "taken" and not v.get("closed")]
         if not live:
             return []
@@ -307,14 +299,7 @@ class Engine:
             elif p is None:
                 continue
             elif (p - v["stop"]) * side <= 0:
-                out += self._exit(v, p, "Stopped at cost" if v.get("t1_done") else "Stop hit", quote, now_ts)
-            elif (p - v["t2"]) * side >= 0:
-                out += self._exit(v, p, "Target hit", quote, now_ts)
-            elif not v.get("t1_done") and (p - v["t1"]) * side >= 0:
-                v.update(t1_done=True, stop=v["eq_px"])
-                out.append({"title": f"{v['symbol']}: stop moved to cost ₹{v['eq_px']:,.2f}", "symbol": v["symbol"],
-                            "kind": "t1", "body": f"Up {self.cfg['cost_at_r']:g}R. Holding for target {v['t2']:,.2f}.",
-                            "detail": "Stop moved to cost; the full position is held for the 1:3 target or 15:15."})
+                out += self._exit(v, p, "Stop hit", quote, now_ts)
         return out
 
     def _exit(self, v, px, why, quote, now_ts):

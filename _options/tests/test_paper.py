@@ -51,11 +51,14 @@ class Account(unittest.TestCase):
         self.assertLessEqual(self.p.report()["day"]["deployed"], 250000)
         self.assertIn("capital limit", entry(self.p, px_in=1000.0, risk_lot=100, setup="reject"))
 
-    def test_reward_must_be_three_times_the_risk(self):
-        self.assertIn("needs 1:3", entry(self.p, rr=2.4))
-        self.assertIn("no fixed target", entry(self.p, rr=None, setup="btst"))
-        self.assertIn("bought", entry(self.p, rr=2.98, setup="reject"))        # 1:3 within rounding
-        self.assertEqual(len(self.p.report()["skipped"]), 2)
+    def test_open_target_no_reward_gate(self):
+        # the owner's rule: fixed stop, open target; any reward:risk (or none at all, BTST) is taken
+        self.assertIn("bought", entry(self.p, rr=1.2))
+        self.assertIn("bought", entry(self.p, rr=None, setup="btst", risk_lot=500))
+        self.p.s["min_rr"] = 3.0                                                # an old file's 1:3 is switched off on load
+        self.p._save()
+        self.assertEqual(paper.Paper(os.path.join(self.dir, "paper.json"), now=lambda: NOW).s["min_rr"], 0.0)
+        self.assertEqual(self.p.report()["skipped"], [])
 
     def test_daily_loss_limit_closes_everything_and_stops_new_trades(self):
         entry(self.p, risk_lot=500)                                             # 20 lots = 700 units at ₹200
@@ -102,14 +105,13 @@ class Account(unittest.TestCase):
         self.p.s.pop("min_rr")
         self.p._save()
         p2 = paper.Paper(os.path.join(self.dir, "paper.json"), now=lambda: NOW)
-        self.assertEqual((p2.s["deploy_pct"], p2.s["day_loss_pct"], p2.s["min_rr"]), (50.0, 2.0, 3.0))
+        self.assertEqual((p2.s["deploy_pct"], p2.s["day_loss_pct"], p2.s["min_rr"]), (50.0, 2.0, 0.0))
 
     def test_index_switched_off(self):
         self.p.settings(indices=["NIFTY"])
         self.assertIsNone(entry(self.p))
 
     def test_overnight_position_is_not_closed_as_stale(self):
-        self.p.settings(min_rr=0)                                               # (only so a BTST can be bought here)
         self.assertIn("bought", entry(self.p, risk_lot=1000, setup="btst", rr=None))
         self.p.close_stale("2026-12-03")                                        # next morning: still held for its exit
         self.assertEqual(len(self.p.report()["open"]), 1)

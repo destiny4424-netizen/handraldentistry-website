@@ -102,10 +102,11 @@ class PlanAndExits(unittest.TestCase):
 
     def test_morning_rules(self):
         pos = {"kind": "CE", "px_in": 200.0, "index_in": 26250}
-        self.assertEqual(btst.exit_check(pos, btst.FIRST, 26350, 260, True), "gap profit")
-        self.assertIsNone(btst.exit_check(pos, btst.FIRST, 26260, 195, True))           # small gap, theta: hold
+        self.assertIsNone(btst.exit_check(pos, btst.FIRST, 26350, 260, True))           # in profit: held, target open
+        self.assertIsNone(btst.exit_check(pos, btst.FIRST, 26260, 195, True))
+        self.assertIsNone(btst.exit_check(pos, 12 * 60, 26400, 300, False))             # still running at noon
         self.assertEqual(btst.exit_check(pos, 9 * 60 + 25, 26240, 190, False), "stop")  # back below the entry close
-        self.assertEqual(btst.exit_check(pos, btst.TIME_EXIT, 26270, 205, False), "time exit")
+        self.assertEqual(btst.exit_check(pos, btst.TIME_EXIT, 26270, 205, False), "15:15")
         put = {"kind": "PE", "px_in": 200.0, "index_in": 25750}
         self.assertEqual(btst.exit_check(put, 9 * 60 + 20, 25760, 190, False), "stop")
 
@@ -157,24 +158,29 @@ class LiveTwoDays(unittest.TestCase):
         # the close is exactly 26,250, a strike: the at-the-money call (between strikes it would be one in the money)
         self.assertEqual((pos["kind"], pos["strike"], pos["expiry"], pos["date"]), ("CE", 26250, "2026-12-10", WED.isoformat()))
         self.assertTrue(st["today"]["NIFTY"]["final"])
-        entry = next(h for h in s.alert_history() if "BTST" in h["title"])
-        self.assertIn("BUY 26250 CE", entry["title"])
-        # BTST exits on time, not at a target, so the owner's 1:3 rule keeps it out of the paper account
-        self.assertIn("Paper account skipped it: it has no fixed target", entry["body"])
-        self.assertEqual([p for p in s.PAPER.report()["open"] if p["setup"] == "btst"], [])
+        entry = next(h for h in s.alert_history() if h["title"].startswith("BOUGHT") and "26250 CE" in h["title"])
+        self.assertIn("BTST", entry["detail"])
+        self.assertEqual(entry["body"], "Stop NIFTY 26,250 (fixed) · Target open")
+        # the owner's rule (fixed stop, open target) has no reward:risk gate, so the paper account buys it too
+        self.assertEqual(len([p for p in s.PAPER.report()["open"] if p["setup"] == "btst"]), 1)
 
-        # Thursday opens 120 points higher: the first candle shows a profit -> sold on the 9:20 close
+        # Thursday opens 120 points higher: no profit is booked early (target open), the position is held
         sp = 26250 + 120
         now["chain"] = dhan(sp, chain_at(sp, btst.FIRST, True, day=THU))
         s.snapshot("NIFTY", THU, btst.FIRST)
+        self.assertIn("NIFTY", s.btst_load()["open"])
+        # still above the entry close (the fixed stop) at 15:15: sold then
+        sp = 26250 + 150
+        now["chain"] = dhan(sp, chain_at(sp, btst.TIME_EXIT, True, day=THU))
+        s.snapshot("NIFTY", THU, btst.TIME_EXIT)
         st = s.btst_load()
         self.assertNotIn("NIFTY", st["open"])
         t = st["history"][0]
-        self.assertEqual((t["why"], t["out_date"], t["out"]), ("gap profit", THU.isoformat(), "09:15"))
-        self.assertGreater(t["net"], 0)
-        self.assertEqual([c for c in s.PAPER.report()["closed"] if c["setup"] == "btst"], [])
-        ex = next(h for h in s.alert_history() if "gap profit" in h["title"])
-        self.assertNotIn("Paper account", ex["body"])                  # nothing to sell: it was never bought
+        self.assertEqual((t["why"], t["out_date"], t["out"]), ("15:15", THU.isoformat(), "15:15"))
+        closed = [c for c in s.PAPER.report()["closed"] if c["setup"] == "btst"]
+        self.assertEqual(len(closed), 1)
+        ex = next(h for h in s.alert_history() if h["title"].startswith("SOLD") and "26250 CE" in h["title"])
+        self.assertIn("15:15", ex["body"])
 
     def test_view(self):
         v = self.s.btst_view("NIFTY")
