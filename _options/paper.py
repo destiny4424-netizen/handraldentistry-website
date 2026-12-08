@@ -10,8 +10,9 @@ Risk rules (the owner's, the same in every book):
              limit, less today's booked losses, less the stop-loss risk of trades already open), then capped by the
              capital rule and `max_lots`. A book made with slots=N (the stock books: 3) gives each trade at most 1/N of
              the daily loss and of the capital, so one trade can't use the whole day's allowance
-    exits    the owner's rule for every trade: a fixed stop (never moved) and an open target, so there is no
-             reward:risk gate; a trade runs until its stop or the day's close. (`min_rr` is kept in old files, unused.)
+    exits    the owner's rule for every trade: a fixed stop (never moved), no target and no reward:risk gate; the
+             trade is read after entry (exitread.py) and closed when the chart or the option writers turn against it,
+             else at its stop or the day's close. (`min_rr` is kept in old files, unused.)
 Skipped trades are listed with the reason.
     costs    the backtest's: ₹20 an order + GST, 0.1% STT on the sell, exchange charges, stamp, 1 point of slippage,
              worked out on the whole quantity, so brokerage is charged once per order however many lots
@@ -257,7 +258,8 @@ class Paper:
         else:
             self.s["cash"] += t["px_out"] * p["qty"] - cost
         pnl = round(gross - cost)
-        self.s["closed"].insert(0, dict(p, px_out=t["px_out"], out=t["out"], m_out=t["m_out"], why=t["why"],
+        self.s["closed"].insert(0, dict(p, px_out=t["px_out"], out=t["out"], m_out=t["m_out"],
+                                        why=t["why"] + (f": {t['read']}" if t.get("read") else ""),
                                         gross=round(gross), costs=round(cost), pnl=pnl, closed_on=self._today()))
         del self.s["closed"][500:]
         self.s["curve"].append([self.now().strftime("%Y-%m-%d %H:%M"), round(self.equity(), 2)])

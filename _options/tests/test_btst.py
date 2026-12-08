@@ -107,6 +107,12 @@ class PlanAndExits(unittest.TestCase):
         self.assertIsNone(btst.exit_check(pos, 12 * 60, 26400, 300, False))             # still running at noon
         self.assertEqual(btst.exit_check(pos, 9 * 60 + 25, 26240, 190, False), "stop")  # back below the entry close
         self.assertEqual(btst.exit_check(pos, btst.TIME_EXIT, 26270, 205, False), "15:15")
+        # read on each candle: up one gap-width, a higher low, then a close below it -> out at once
+        pos = dict(pos, gap=100.0)
+        closes = [26250, 26330, 26380, 26340, 26400, 26320]
+        self.assertEqual(btst.exit_check(pos, 10 * 60, 26320, 230, False, closes), "higher low broken")
+        self.assertIn("26,340", pos["read"])
+        self.assertIsNone(btst.exit_check(dict(pos), 10 * 60, 26400, 260, False, closes[:5]))   # trend intact: held
         put = {"kind": "PE", "px_in": 200.0, "index_in": 25750}
         self.assertEqual(btst.exit_check(put, 9 * 60 + 20, 25760, 190, False), "stop")
 
