@@ -46,7 +46,7 @@ import webwatch                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "8 Dec 2026 · Alerts: retest alerts back on for settings saved before they existed"
+VERSION = "8 Dec 2026 · Sector surge: alert when a whole group of F&O stocks moves together on heavy volume"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1003,6 +1003,20 @@ def retest_alert(rows):
     title = (f"Retest confirming now: {rows[0]['sym']}" if live else f"Retest confirmed: {rows[0]['sym']}") + \
         (f" +{len(rows) - 1} more" if len(rows) > 1 else "")
     ALERTS.notify("retest", title, "\n".join(lines), url="/#retest")
+
+
+def surge_alert(groups):
+    """A whole group of F&O stocks moving together on heavy volume (sector surge): one alert with the leaders."""
+    if not ALERTS:
+        return
+    lines = []
+    for g in groups[:4]:
+        lines.append(f"{'🚀' if g['side'] == 'BUY' else '🔻'} {g['group']} {g['pct']:+.1f}% · {g['with']} of {g['n']} "
+                     f"{'up' if g['side'] == 'BUY' else 'down'} · {g['rvol']:.1f}× volume")
+        lines.append("   " + " · ".join(f"{x['sym']} {x['pct']:+.1f}% ({x['last']:,.2f})" for x in g["leaders"]))
+    g = groups[0]
+    title = f"Sector surge: {g['group']} {g['pct']:+.1f}%" + (f" +{len(groups) - 1} more" if len(groups) > 1 else "")
+    ALERTS.notify("sector", title, "\n".join(lines), url="/#retest")
 
 
 def klb_alert(rows):
@@ -2203,7 +2217,8 @@ def main():
     threading.Thread(target=quick_loop, daemon=True).start()
     global MOVERS
     MOVERS = Movers(D, INST, now, lambda: BOT.hist if BOT else {}, lambda: SETTINGS.get("liquidity"), QUOTES,
-                    klb_opts_fn=lambda: SETTINGS.get("klb") or {}, on_klb=klb_alert, on_retest=retest_alert)
+                    klb_opts_fn=lambda: SETTINGS.get("klb") or {}, on_klb=klb_alert, on_retest=retest_alert,
+                    on_surge=surge_alert)
     threading.Thread(target=MOVERS.loop, args=(lambda: D.ready and bool(INST.by_key),), daemon=True).start()
     if KITE:
         STREAM = kitestream.KiteStream("ws://127.0.0.1:3094/" if DEMO else KITE_FEED,

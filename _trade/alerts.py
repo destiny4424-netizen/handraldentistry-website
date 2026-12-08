@@ -5,6 +5,7 @@
   bot       the auto-trader buys, sells, stops itself or has a problem
   rules     an order waiting for confirmation is sent, expires or is dropped
   routine   9:00 AM the day's plan, 3:45 PM the journal (if not written yet), on weekdays
+  klb, retest, sector   from the 15-minute scan of every F&O stock (movers.py)
 
 Everything sent is also kept in a list shown in the app (Account → Notifications).
 """
@@ -16,7 +17,8 @@ import traceback
 KINDS = {"orders": "Orders filled or rejected", "pnl": "Loss steps and the daily loss limit",
          "bot": "Auto-trader trades and problems", "rules": "Orders waiting for confirmation",
          "routine": "9 AM plan and 3:45 PM journal reminders", "klb": "HTF-KLB signals (15m, all F&O stocks)",
-         "retest": "Breakouts / golden crosses confirmed by a retest (15m)"}
+         "retest": "Breakouts / golden crosses confirmed by a retest (15m)",
+         "sector": "Sector surges: a whole group (e.g. defence) moving together on heavy volume"}
 DEFAULTS = {"kinds": list(KINDS), "loss_step": 5000}
 
 
@@ -40,7 +42,7 @@ class Alerts:
             self.s.setdefault(k, v)
         st = self.s["settings"]
         if "kinds" in st and "known" not in st:        # saved before 8 Dec 2026: retest alerts (2 Dec) weren't
-            st["known"] = [k for k in KINDS if k != "retest"]   # in the list yet, so they were silently off
+            st["known"] = ["orders", "pnl", "bot", "rules", "routine", "klb"]   # in the list yet: they were silently off
         self.primed = False
 
     def cfg(self):

@@ -576,3 +576,14 @@ retesting now, confirming now (with entry, stop and target), failing now — is 
 "This candle (closes HH:MM)". It isn't final until that candle closes. A confirmation there sends a phone
 alert, "Retest confirming now" (once a stock a day, marked not final); the usual "Retest confirmed" alert
 follows when the candle closes that way.
+
+## Sector surge alert (8 Dec 2026)
+
+After each 15-minute scan, `surge.py` looks for a whole group of F&O stocks moving strongly together:
+the average move from yesterday's close at least 1.5% either way, at least 70% of the group's stocks moving
+that way (at least 3 stocks), and today's volume so far at least 1.5× the usual by this time of day.
+Groups are the scanner's sectors plus themes that cut across them (Defence, Railways, PSU Banks), so a
+defence rally is seen even when the rest of Capital Goods is quiet; a sector carried only by a surging
+theme's stocks isn't sent twice. One phone alert per group and direction a day ("Sector surge: Defence
++3.4%") with its three leaders; the Retest tab's sector box shows the same, and a leader opens its chart.
+It's the "sector" kind in Account → Notifications, on unless switched off.

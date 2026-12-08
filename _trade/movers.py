@@ -26,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 from picks import sector_of                               # the scanner's sector list
 import klb                                                 # the owner's HTF Key Level Breakout indicator
 import retest                                              # breakouts / golden crosses confirmed by a retest
+import surge                                               # whole groups of stocks moving together on heavy volume
 
 IST = timezone(timedelta(hours=5, minutes=30))
 INDICES = ["NIFTY", "BANKNIFTY", "SENSEX"]        # the cards above the watchlist (owner: no FIN NIFTY, MIDCAP, VIX)
@@ -279,7 +280,8 @@ def first_touch(closed, i, side, risk):
 
 class Movers:
     def __init__(self, dhan, instruments, now_fn, daily_fn, liq_fn=lambda: {}, quotes=None,
-                 klb_opts_fn=lambda: {}, on_klb=lambda rows: None, on_retest=lambda rows: None):
+                 klb_opts_fn=lambda: {}, on_klb=lambda rows: None, on_retest=lambda rows: None,
+                 on_surge=lambda rows: None):
         """daily_fn(): {symbol: daily candles (oldest first, completed days)} - the auto-trader's cache.
         liq_fn(): saved changes to LIQ_DEFAULTS."""
         self.D, self.INST, self.now, self.daily_fn, self.liq_fn = dhan, instruments, now_fn, daily_fn, liq_fn
@@ -290,6 +292,7 @@ class Movers:
         self.lock = threading.Lock()
         self.job = ""
         self.klb_opts_fn, self.on_klb, self.on_retest = klb_opts_fn, on_klb, on_retest
+        self.on_surge, self.surge_seen = on_surge, set()   # surges already alerted (group, side, day)
         self.retest = {"rows": [], "at": None, "day": ""}
         self.sectors = {"table": [], "picks": [], "at": None}
         self.retest_seen = set()                        # confirmations already alerted (symbol, day)
@@ -617,7 +620,18 @@ class Movers:
                               "entry": r.get("entry"), "sl": r.get("sl"), "tgt": r.get("tgt")})
             else:
                 picks.append({"sector": sec["name"], "pct": sec["pct"], "side": side, "src": None})
-        self.sectors = {"table": table, "picks": picks, "at": self.now().strftime("%H:%M")}
+        try:
+            surges = surge.find(self.c15, sector_of)
+        except Exception:
+            traceback.print_exc()
+            surges = []
+        self.sectors = {"table": table, "picks": picks, "surges": surges, "at": self.now().strftime("%H:%M")}
+        if alert:
+            new = [g for g in surges if (g["group"], g["side"], g["day"]) not in self.surge_seen]
+            for g in surges:
+                self.surge_seen.add((g["group"], g["side"], g["day"]))   # once a group and direction a day
+            if new:
+                self.on_surge(new)
         self.retest = {"rows": rt_rows, "at": self.now().strftime("%H:%M"), "day": rt_day,
                        "counts": {s: sum(1 for r in rt_rows if r["status"] == s) for s in retest.RANK}}
         if alert:

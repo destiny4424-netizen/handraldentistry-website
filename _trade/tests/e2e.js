@@ -618,6 +618,15 @@ function check(ok, what) {
     && !document.querySelector('#rtScanNow[disabled]'), null, {timeout: 120000, polling: 1000}).then(() => true, () => false);
   check(rtNow, 'screener: Retest "Scan now" checks the candle still forming');
   await shot('33b-screener-retest-now');
+  // Sector surge: a whole group moving together on heavy volume, its leaders open their chart
+  await page.evaluate(() => { S.retest.sectors = Object.assign({table: [{name: 'IT', pct: 0.4, n: 3, up: 2}], picks: []}, S.retest.sectors || {},
+    {surges: [{group: 'Defence', side: 'BUY', pct: 3.4, n: 6, with: 5, rvol: 2.1, leaders: [{sym: 'SBIN', key: 'NSE_EQ:3045', pct: 5.2, rvol: 2.4, last: 812.5}]}]});
+    renderScreener(); });
+  check(/Sector surge\s*🚀\s*Defence \+3\.4%\s*5 of 6 up · 2\.1× volume\s*SBIN \+5\.2%/.test(await page.textContent('#scBody')), 'screener: Sector surge shows the group and its leaders');
+  await page.click('#scBody [data-sgi="0"]');
+  check(await page.waitForSelector('#tf button.on', {timeout: 15000}).then(() => true, () => false), 'screener: a surge leader opens its chart');
+  await shot('33c-sector-surge');
+  await page.click('.sh-close');
   await page.click('#scSeg button[data-v="intraday"]');
 
   // Check a stock: the scanner's rules on any stock, right away

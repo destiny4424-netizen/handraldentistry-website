@@ -38,6 +38,7 @@ class Kinds(unittest.TestCase):
     def test_saved_before_retest_existed(self):
         a, p = self.make({"kinds": ["orders", "pnl", "bot", "rules", "routine", "klb"], "loss_step": 5000})
         self.assertIn("retest", a.cfg()["kinds"])
+        self.assertIn("sector", a.cfg()["kinds"])
         a.notify("retest", "Retest confirmed: HAL", "x")
         self.assertEqual(p.sent, ["Retest confirmed: HAL"])
 
