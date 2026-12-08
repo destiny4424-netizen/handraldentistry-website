@@ -38,15 +38,23 @@ class Alerts:
         for k, v in (("settings", {}), ("seen_orders", {}), ("history", []), ("day", {}), ("seen_bot", []),
                      ("seen_rules", [])):
             self.s.setdefault(k, v)
+        st = self.s["settings"]
+        if "kinds" in st and "known" not in st:        # saved before 8 Dec 2026: retest alerts (2 Dec) weren't
+            st["known"] = [k for k in KINDS if k != "retest"]   # in the list yet, so they were silently off
         self.primed = False
 
     def cfg(self):
-        return dict(DEFAULTS, **self.s["settings"])
+        """The saved choices; a kind of alert added after they were saved is on until it's switched off."""
+        c = dict(DEFAULTS, **self.s["settings"])
+        known = c.pop("known", list(KINDS))
+        c["kinds"] = [k for k in KINDS if k in c["kinds"] or k not in known]
+        return c
 
     def update_settings(self, b):
         c = {}
         if "kinds" in b:
             c["kinds"] = [k for k in b["kinds"] if k in KINDS]
+            c["known"] = list(KINDS)                     # every kind there is now was shown and chosen
         if b.get("loss_step") not in (None, ""):
             v = float(b["loss_step"])
             if not 500 <= v <= 1e7:
