@@ -46,7 +46,7 @@ import webwatch                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "8 Dec 2026 · Retest: Scan now, checks the 15-minute candle still forming"
+VERSION = "8 Dec 2026 · Retest: Scan now, checks the forming candle and alerts a confirmation"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -994,9 +994,14 @@ def retest_alert(rows):
     """A breakout (or golden / death cross) that broke, came back to the level, held and moved on: one alert."""
     if not ALERTS:
         return
-    lines = [f"✅ {r['sym']} {'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} · {r['name']} {r['level']:,.2f} broke, retested, held · "
-             f"entry {r['entry']:,.2f} · SL {r['sl']:,.2f} · T {r['tgt']:,.2f} (1:{r['rr']:.1f})" for r in rows[:6]]
-    title = f"Retest confirmed: {rows[0]['sym']}" + (f" +{len(rows) - 1} more" if len(rows) > 1 else "")
+    live = bool(rows[0].get("live"))                  # Scan now: the candle hasn't closed yet
+    lines = [f"✅ {r['sym']} {'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} · {r['name']} {r['level']:,.2f} broke, retested, "
+             f"{'holding' if live else 'held'} · entry {r['entry']:,.2f} · SL {r['sl']:,.2f} · T {r['tgt']:,.2f} (1:{r['rr']:.1f})"
+             for r in rows[:6]]
+    if live:
+        lines.append(f"Not final: the candle closes at {rows[0].get('closes') or 'the next 15 minutes'}.")
+    title = (f"Retest confirming now: {rows[0]['sym']}" if live else f"Retest confirmed: {rows[0]['sym']}") + \
+        (f" +{len(rows) - 1} more" if len(rows) > 1 else "")
     ALERTS.notify("retest", title, "\n".join(lines), url="/#retest")
 
 

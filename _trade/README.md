@@ -573,4 +573,6 @@ between: it fetches today's 1-minute candles for the good-volume F&O stocks (one
 15-minute candles from them, takes in any candle that closed since the last scan (the usual list and alerts),
 and checks the candle still forming as if it closed now. What that candle shows — breaking out now,
 retesting now, confirming now (with entry, stop and target), failing now — is listed on its own under
-"This candle (closes HH:MM)". It isn't final until that candle closes, so it sends no alert.
+"This candle (closes HH:MM)". It isn't final until that candle closes. A confirmation there sends a phone
+alert, "Retest confirming now" (once a stock a day, marked not final); the usual "Retest confirmed" alert
+follows when the candle closes that way.

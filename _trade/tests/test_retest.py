@@ -137,7 +137,7 @@ class InTheScan(unittest.TestCase):
 
     def test_scan_now_checks_the_candle_still_forming(self):
         """Retest "Scan now" (8 Dec 2026): candles that closed since the last scan are taken in as usual, and the
-        candle still forming is checked as if it closed now, kept apart and never alerted."""
+        candle still forming is checked as if it closed now and kept apart; a confirmation on it alerts once."""
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "_scanner"))
         import movers
         bars = history() + today({5: (100.4, 101.3, 100.3, 101.2), 6: (101.1, 101.1, 100.55, 100.8),
@@ -172,8 +172,10 @@ class InTheScan(unittest.TestCase):
         live = m.live["rows"]
         self.assertEqual([(r["sym"], r["status"], r["live"]) for r in live], [("GOOD", "confirmed", True)])
         self.assertEqual((live[0]["entry"], m.live["closes"]), (101.4, "11:15"))
-        self.assertEqual(got, [])                                            # not final: no alert
+        self.assertEqual([[(r["sym"], r["live"], r["closes"]) for r in x] for x in got], [[("GOOD", True, "11:15")]])
         self.assertEqual(m.job, "")
+        self.assertTrue(m.scan_now())
+        self.assertEqual(len(got), 1)                                        # "confirming now": once a stock a day
         m.scan_lock.acquire()
         self.assertFalse(m.scan_now())                                       # one scan at a time
         m.scan_lock.release()
