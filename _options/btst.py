@@ -16,7 +16,8 @@ per bar, exactly what the live watcher and the backtest have). Every check must 
 Trade: one strike in the money (delta ~0.55) of an expiry ≥ 5 days away, bought at the 15:20 price.
 Size: the premium lost if the index gaps one overnight standard deviation (0.6 × the day's move) against it.
 Next day, the owner's rule for every trade: a fixed stop, no target, and the trade read after entry:
-  - any 5-minute close back through yesterday's entry close -> sell ("stop"); this stop never moves
+  - a 5-minute close more than half an overnight standard deviation back through yesterday's entry close -> sell
+    ("stop"; a stop right on the entry close was hit by ordinary morning swings); this stop never moves
   - each 5-minute candle is read (exitread.py): a broken higher low (lower high), a sharp reversal candle or the
     option writers building against it -> sell on that candle
   - otherwise sold at 15:15 ("15:15"), like the intraday trades.
@@ -35,6 +36,7 @@ TIME_EXIT = bt.SQUARE_OFF      # next day's 15:15, like the intraday trades (no 
 NEAR = 5                       # strikes each side of the money for the open-interest check
 MIN_DAYS = 5                   # expiry at least this many calendar days away
 IV_EDGE_MAX = 1.0              # ATM IV may be at most this many points above realised volatility
+STOP_GAP = 0.5                 # the stop: half an overnight standard deviation beyond the entry close (not on it)
 GAP_SHARE = 0.6                # one overnight standard deviation ≈ 0.6 × one trading day's
 SETUPS = {"btst": "BTST: strong close (buy call)", "stbt": "STBT: weak close (buy put)"}
 
@@ -145,7 +147,17 @@ def plan(kind, spot, iv, expiry_days, lot, step=ol.STEP, px=None, sd=None):
     worse = ol.price(spot - gap if kind == "CE" else spot + gap, k, t1, iv, kind)
     risk = max(px - worse, 0.05 * px)
     return {"kind": kind, "strike": k, "px_in": round(px, 2), "index_in": round(spot, 2),
-            "risk_pts": round(risk, 2), "risk_lot": round(risk * lot), "iv": iv, "gap": round(gap, 2)}
+            "risk_pts": round(risk, 2), "risk_lot": round(risk * lot), "iv": iv, "gap": round(gap, 2),
+            "stop": round(spot - STOP_GAP * gap if kind == "CE" else spot + STOP_GAP * gap, 1)}
+
+
+def stop_level(pos):
+    """The fixed stop in index points: half an overnight standard deviation beyond the entry close (older positions,
+    saved before this rule, get the same from 0.3% of the index)."""
+    if pos.get("stop") is not None:
+        return pos["stop"]
+    gap = pos.get("gap") or 0.003 * pos["index_in"]
+    return round(pos["index_in"] - STOP_GAP * gap if pos["kind"] == "CE" else pos["index_in"] + STOP_GAP * gap, 1)
 
 
 def exit_check(pos, minute, spot, px, first, closes=None, oi=None):
@@ -154,7 +166,8 @@ def exit_check(pos, minute, spot, px, first, closes=None, oi=None):
     closes from the entry close (closes[0]) to now; oi: near-the-money (call, put) OI for each. A reading's
     explanation is left in pos["read"]. first: kept for callers."""
     up = pos["kind"] == "CE"
-    if (spot < pos["index_in"]) if up else (spot > pos["index_in"]):
+    st = stop_level(pos)
+    if (spot < st) if up else (spot > st):
         return "stop"
     if minute >= TIME_EXIT:
         return "15:15"
@@ -175,7 +188,7 @@ def record(pos, day_in, day_out, m_out, spot_out, px_out, why, lot):
     return {"date": day_in, "out_date": day_out, "setup": "btst" if pos["kind"] == "CE" else "stbt",
             "leg": f"BUY {int(pos['strike'])} {pos['kind']}", "in": hhmm(DECIDE), "m_in": DECIDE,
             "out": hhmm(m_out), "m_out": m_out, "nifty_in": pos["index_in"], "nifty_out": round(spot_out, 1),
-            "px_in": pos["px_in"], "px_out": round(px_out, 2), "sl": round(pos["index_in"]), "target": None,
+            "px_in": pos["px_in"], "px_out": round(px_out, 2), "sl": round(stop_level(pos)), "target": None,
             "why": why, "net": round(net), "r": round((px_out - pos["px_in"]) / pos["risk_pts"], 2),
             "risk_lot": pos["risk_lot"], "expiry": pos.get("expiry"), **({"read": pos["read"]} if pos.get("read") else {})}
 

@@ -284,8 +284,9 @@ def _strike_for(entry_x, kind, step=ol.STEP):
     return k
 
 
-def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(), open_target=False, reading=False):
-    """Trades of the four wall setups on one day. open_target: the stop stays where it was set and there is no target.
+def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(), open_target=False, reading=False,
+                calm=False):
+    """Trades of the four wall setups on one day. calm (the live rule): the volatility guard (see calm_entry). open_target: the stop stays where it was set and there is no target.
     reading (with open_target: the owner's live rule): after entry each 5-minute candle is read (exitread.py: higher low
     broken, sharp reversal candle, rejected at the wall, option writers building against it) and the trade exits on
     the first sign, else at its fixed stop or 15:15. blocked: [(first, last)] candle minutes with no new entry
@@ -303,12 +304,27 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
     for key, L in setups.items():
         up = L["kind"] == "CE"
         wall = lv["dpw"] if key in ("bounce", "breakdown") else lv["dcw"]
-        armed, pos = False, None
+        armed, pos, waiting = False, None, False
         prev = s0
+        hist = [s0]
         for m, s, ch in bars[at + 1:]:
+            hist.append(s)
             if pos is None:
                 if m > LAST_ENTRY:
                     break
+                sl = L["sl"]
+                if waiting:                                   # calm: the candle after the trigger must hold beyond entry
+                    waiting = False
+                    held = (s > L["entry"]) if up else (s < L["entry"])
+                    if any(lo <= m <= hi for lo, hi in blocked):
+                        held = False                          # the confirming candle is inside an announcement window
+                    g = calm_entry(hist, s, L, lv, m) if held else None
+                    if g and g["ok"]:
+                        pos = _open(day, m, s, ch, L, g["sl"], lv, expiry, step, up)
+                        if pos is None:
+                            break
+                    prev = s
+                    continue
                 fire = False
                 if key == "bounce":
                     if wall - L["buf"] <= s <= wall + L["buf"]:
@@ -331,16 +347,13 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
                 prev = s
                 if fire and any(lo <= m <= hi for lo, hi in blocked):
                     fire = False                              # a scheduled announcement: no new entry now
+                if fire and calm:
+                    waiting = m >= EARLIEST - 5               # the confirming candle closes 9:45 at the earliest
+                    continue
                 if fire:
-                    k = _strike_for(s, L["kind"], step)
-                    px = _px(ch, k, L["kind"])
-                    if px is None:
+                    pos = _open(day, m, s, ch, L, sl, lv, expiry, step, up)
+                    if pos is None:
                         break
-                    iv = (ch[k][L["kind"]].get("iv") or lv["iv"])
-                    ty = t_years(day, m, expiry)
-                    sl_px = ol.price(L["sl"], k, max(ty - 1.5 / (ol.YEAR * 24), 1e-5), iv, L["kind"])
-                    pos = {"m": m, "s": s, "k": k, "px": px, "risk": max(px - sl_px, 0.5), "iv": iv, "last": px,
-                           "closes": [s], "oi": [exitread.near_oi(ch, k, step)]}
                 continue
             px = _px(ch, pos["k"], L["kind"])
             if px is None:                                    # strike drifted out of Dhan's ±10 window
@@ -349,7 +362,7 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
             pos["closes"].append(s)
             pos["oi"].append(exitread.near_oi(ch, pos["k"], step))
             why = None
-            if (s < L["sl"]) if up else (s > L["sl"]):
+            if (s < pos["sl"]) if up else (s > pos["sl"]):
                 why = "stop"
             elif not open_target and ((s >= L["target"]) if up else (s <= L["target"])):
                 why = "target"
@@ -377,7 +390,7 @@ def _close(day, key, L, lv, pos, m, s, px, why, lot):
     return {"date": day.isoformat(), "setup": key, "leg": f"BUY {int(pos['k'])} {L['kind']}",
             "in": f"{pos['m'] // 60:02d}:{pos['m'] % 60:02d}", "out": f"{m // 60:02d}:{m % 60:02d}",
             "nifty_in": round(pos["s"], 1), "nifty_out": round(s, 1), "px_in": round(pos["px"], 2), "px_out": round(px, 2),
-            "sl": round(L["sl"]), "target": round(L["target"]), "wall_c": lv["dcw"], "wall_p": lv["dpw"],
+            "sl": round(pos["sl"]), "target": round(L["target"]), "wall_c": lv["dcw"], "wall_p": lv["dpw"],
             "why": why, "net": round(net), "r": round((px - pos["px"]) / pos["risk"], 2), "mins": m - pos["m"],
             "risk_lot": round(pos["risk"] * lot), "m_in": pos["m"], "m_out": m, **({"read": pos["read"]} if pos.get("read") else {})}
 
@@ -388,7 +401,56 @@ def read_trade(pos, L, lv, up):
     wall = lv["dcw"] if up else lv["dpw"]
     if wall is None or (wall - pos["s"]) * side <= L["buf"]:
         wall = None                                           # already through it: nothing in the way
-    return exitread.read(pos["closes"], side, abs(pos["s"] - L["sl"]), oi=pos["oi"], wall=wall, buf=L["buf"])
+    return exitread.read(pos["closes"], side, abs(pos["s"] - pos["sl"]), oi=pos["oi"], wall=wall, buf=L["buf"])
+
+
+# ── The volatility guard (calm=True: the live rule) ──
+EARLIEST = 9 * 60 + 45        # no entry on a candle closing before 9:50: the opening swings settle first
+NOISE_N = 6                   # the last 6 five-minute closes (30 minutes) measure how jumpy NIFTY is now
+STOP_NOISE = 2.5              # the stop is at least 2.5 × that noise from the entry
+WILD = 2.5                    # noise ≥ 2.5 × normal for the day: no new entry at all
+
+
+def noise(hist, n=NOISE_N):
+    """Average size of the last n close-to-close moves."""
+    d = [abs(hist[i] - hist[i - 1]) for i in range(max(1, len(hist) - n), len(hist))]
+    return sum(d) / len(d) if d else 0.0
+
+
+def calm_entry(hist, s, L, lv, m):
+    """The guard on a confirmed trigger: {"ok", "sl", "ratio", "why"}.
+    - entries only from the candle closing 9:50 (the open's swings are not a signal)
+    - the trigger needs a second 5-minute close beyond the entry level (the caller checks that)
+    - normal noise = the day's expected move (lv["day"], 6 hours) per 5-minute candle; when the last 30 minutes move
+      2.5× that or more, nothing new is taken
+    - the stop goes no nearer than 2.5 × the current noise (the wall's stop if that is further); the paper account
+      sizes on the stop, so a wider stop means fewer lots and the same rupee risk"""
+    if m < EARLIEST:
+        return {"ok": False, "why": "the first 30 minutes are too jumpy to trust a signal"}
+    nz = noise(hist)
+    normal = 0.8 * lv["day"] / math.sqrt(72) if lv.get("day") else None
+    ratio = nz / normal if normal else 1.0
+    if ratio >= WILD:
+        return {"ok": False, "ratio": round(ratio, 2), "why": f"too volatile: NIFTY moving {ratio:.1f}× its normal 5-minute swing"}
+    up = L["kind"] == "CE"
+    sl = L["sl"]
+    far = STOP_NOISE * nz
+    if abs(s - sl) < far:
+        sl = s - far if up else s + far
+    return {"ok": True, "sl": round(sl, 1), "ratio": round(ratio, 2)}
+
+
+def _open(day, m, s, ch, L, sl, lv, expiry, step, up):
+    """Buy the option at this candle's close, with the stop at index level `sl`."""
+    k = _strike_for(s, L["kind"], step)
+    px = _px(ch, k, L["kind"])
+    if px is None:
+        return None
+    iv = (ch[k][L["kind"]].get("iv") or lv["iv"])
+    ty = t_years(day, m, expiry)
+    sl_px = ol.price(sl, k, max(ty - 1.5 / (ol.YEAR * 24), 1e-5), iv, L["kind"])
+    return {"m": m, "s": s, "k": k, "px": px, "risk": max(px - sl_px, 0.5), "iv": iv, "last": px, "sl": sl,
+            "closes": [s], "oi": [exitread.near_oi(ch, k, step)]}
 
 
 # ── Replaying the spreads ─────────────────────────────────────────────────────────────────────
@@ -452,7 +514,7 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
     """days: assemble() output. Returns the report shown on the Backtest tab."""
     all_days = sorted(days)[-sessions:]
     trading = sorted(days)
-    buys = {"base": [], "time": [], "open": [], "read": []}
+    buys = {"base": [], "time": [], "open": [], "read": [], "calm": []}
     spreads, held = [], []
     skipped = 0
     for i, d in enumerate(all_days):
@@ -468,6 +530,8 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
         buys["time"] += replay_buys(d, days[d], exp, lot, time_stop=True, step=step, blocked=blocked)[0]
         buys["open"] += replay_buys(d, days[d], exp, lot, step=step, blocked=blocked, open_target=True)[0]
         buys["read"] += replay_buys(d, days[d], exp, lot, step=step, blocked=blocked, open_target=True, reading=True)[0]
+        buys["calm"] += replay_buys(d, days[d], exp, lot, step=step, blocked=blocked, open_target=True, reading=True,
+                                    calm=True)[0]
         spreads += replay_spreads(days, d, exp, lv, lot, step=step)
         held += replay_spreads(days, d, exp, lv, lot, manage=False, step=step)
     rep = {"from": all_days[0].isoformat() if all_days else None, "to": all_days[-1].isoformat() if all_days else None,
@@ -477,7 +541,8 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
            "spreads_hold": summarise(held, ("condor", "bullput", "bearcall")),
            "trades": sorted(buys["base"] + spreads, key=lambda t: (t["date"], t.get("in", "")))[-600:],
            "trades_time": buys["time"][-400:], "trades_open": buys["open"][-400:],
-           "trades_read": buys["read"][-400:]}
+           "trades_read": buys["read"][-400:],
+           "trades_calm": buys["calm"][-400:]}
     import btst                                            # BTST / STBT: the overnight setup, same days
     rep["btst"] = btst.run(days, lot, step, cycle, sessions)
     rep["verdict"] = verdict(rep)
@@ -512,7 +577,8 @@ def summarise(trades, keys):
 def verdict(rep):
     lines = []
     for label, rows in (("Buys", rep["buys"]["base"]), ("Buys with the 20-minute time stop", rep["buys"]["time"]),
-                        ("Buys, fixed stop and the trade read after entry (the live rule)", rep["buys"]["read"]),
+                        ("Buys with the volatility guard, read after entry (the live rule)", rep["buys"]["calm"]),
+                        ("Buys read after entry, no volatility guard", rep["buys"]["read"]),
                         ("Buys, fixed stop and open target to 15:15", rep["buys"]["open"]),
                         ("Hedged sells (managed)", rep["spreads"]), ("Hedged sells held to expiry", rep["spreads_hold"])):
         good = [r for r in rows if r["key"] != "all" and r["trades"] >= 15 and r["net"] > 0 and (r["pf"] or 0) >= 1.2]

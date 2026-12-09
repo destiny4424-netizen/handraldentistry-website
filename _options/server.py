@@ -1063,13 +1063,13 @@ def chain_quote(name, expiry, strike, kind):
 def btst_entry_alert(name, pos):
     label, up = optionlab.display(name), pos["kind"] == "CE"
     t = {"date": pos["date"], "setup": "btst" if up else "stbt", "in": btst.hhmm(btst.DECIDE), "m_in": btst.DECIDE,
-         "leg": f"BUY {int(pos['strike'])} {pos['kind']}", "px_in": pos["px_in"], "sl": round(pos["index_in"]),
+         "leg": f"BUY {int(pos['strike'])} {pos['kind']}", "px_in": pos["px_in"], "sl": round(btst.stop_level(pos)),
          "target": None, "risk_lot": pos["risk_lot"]}
     exp = datetime.strptime(pos["expiry"], "%Y-%m-%d").strftime("%d %b")
     return {"kind": "entry", "trade": t,
             "title": f"{label} · {'BTST' if up else 'STBT'} · {t['leg']} @ ₹{pos['px_in']:.1f}",
             "body": f"{'Strong' if up else 'Weak'} close at {pos['index_in']:,.0f}, the option sellers backing it. Held overnight "
-                    f"(expiry {exp}). Fixed stop: a 5-min close {'below' if up else 'above'} {pos['index_in']:,.0f}. "
+                    f"(expiry {exp}). Fixed stop: a 5-min close {'below' if up else 'above'} {btst.stop_level(pos):,.0f}. "
                     f"Target open: otherwise held to 15:15 tomorrow. "
                     f"Risk on a normal overnight gap about ₹{pos['risk_lot']:,} a lot."}
 

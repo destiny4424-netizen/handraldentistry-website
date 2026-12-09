@@ -440,7 +440,8 @@
         a fake-out, and a move with no pullback is not chased. Then every check must pass: NIFTY agrees, VWAP, volume, score, no
         results / event / headline against it, the option chain leaves room, and there is room in the book (3 open, 2 a sector, stop
         after 2 losses). Each trade goes into two accounts: <b>shares</b> (intraday) and the stock's <b>option</b>, each with a third
-        of the day's risk and capital. Fixed stop just past the pullback (never moved), no target: each new 15-minute candle is read and
+        of the day's risk and capital. Fixed stop just past the pullback and at least one 15-minute ATR away (never moved); no
+        entry when the last hour's candles are twice their usual size; no target: each new 15-minute candle is read and
         the trade is closed as soon as the move looks over (higher low broken, sharp reversal candle, pushed back from the option
         wall, option writers building against it); else at the stop or 15:15.</p>
       <div id="skCands" class="sub">Loading…</div>
@@ -865,7 +866,7 @@ function renderPlans() {
         <div class="stat"><div class="l">Reward / lot</div><div class="v pos">${rs(p.reward_lot)}</div></div>
         <div class="stat"><div class="l">Reward : risk</div><div class="v">1 : ${fmt(p.rr, 1)}</div></div>
         <div class="stat"><div class="l">Lots (loss/day ÷ stop, 50% cap)</div><div class="v">${lots > 0 ? lots : "0 (too big)"}</div></div>
-        <div class="stat"><div class="l">Live exit</div><div class="v">Fixed stop · out when the chart or OI turns</div></div>
+        <div class="stat"><div class="l">Live exit</div><div class="v">From 9:50, a 2nd close to confirm, stop outside the noise; out when the chart or OI turns</div></div>
         <div class="stat"><div class="l">Win-rate needed</div><div class="v">${p.p_need}%</div></div>
         <div class="stat"><div class="l">No-edge win-rate</div><div class="v ${edgeOk ? "pos" : "neg"}">${p.p_win}%</div></div>
         <div class="stat"><div class="l">Delta · θ per hour</div><div class="v">${fmt(p.delta, 2)} · ${fmt(p.theta_hour, 1)}</div></div>
@@ -953,7 +954,7 @@ setInterval(pollQuotes, 5000);
 function parseLegs(strs) { return strs.map(s => { const m = s.match(/(BUY|SELL) (\d+) (CE|PE) @ ([\d.]+)/); return {side: m[1] === "BUY" ? 1 : -1, k: +m[2], kind: m[3], lots: 1, px: +m[4]}; }); }
 
 // ── Backtest ──────────────────────────────────────────────────────────────────────────────────
-let BT = null, btPoll = null, btVar = {buys: "read", spreads: "spreads"}, btFilter = "all";
+let BT = null, btPoll = null, btVar = {buys: "calm", spreads: "spreads"}, btFilter = "all";
 async function btLoad() {
   try {
     const ix = IX, r = await fetch(`/api/backtest?index=${ix}`, {credentials: "same-origin"}); if (!r.ok) return;
@@ -1113,17 +1114,19 @@ function btRender() {
   const R = BT, buys = R.buys[btVar.buys], sp = R[btVar.spreads];
   const list = (btVar.buys === "time" ? R.trades_time.concat(R.trades.filter(t => t.legs))
     : btVar.buys === "open" ? (R.trades_open || []).concat(R.trades.filter(t => t.legs))
-    : btVar.buys === "read" ? (R.trades_read || []).concat(R.trades.filter(t => t.legs)) : R.trades)
+    : btVar.buys === "read" ? (R.trades_read || []).concat(R.trades.filter(t => t.legs))
+    : btVar.buys === "calm" ? (R.trades_calm || []).concat(R.trades.filter(t => t.legs)) : R.trades)
     .filter(t => btFilter === "all" || t.setup === btFilter).slice().reverse().slice(0, 300);
   $("btOut").innerHTML = `
     <div class="panel" style="margin-top:14px"><h2>Result ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
       <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}${R.skipped ? ` (${R.skipped} skipped: no usable chain at 9:30)` : ""}. Lot ${R.lot}. Run ${esc(R.at)}.</p>
       <ul class="summary">${R.verdict.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div>
     <div class="panel" style="margin-top:14px"><h2>Buy an option, stop behind the wall</h2>
-      <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-bv="read">Read after entry (live rule)</button>
+      <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-bv="calm">Volatility guard + read (live rule)</button>
+        <button class="ghost sm" data-bv="read">Read, no guard</button>
         <button class="ghost sm" data-bv="open">Open target to 15:15</button>
         <button class="ghost sm" data-bv="base">With the planned target</button>
-        <button class="ghost sm" data-bv="time">With 20-minute time stop</button><span class="mut" style="font-size:12px">Showing: ${btVar.buys === "read" ? "fixed stop, out when the chart or OI turns" : btVar.buys === "open" ? "fixed stop, open target to 15:15" : btVar.buys === "base" ? "with the planned target" : "with time stop"}</span></div>
+        <button class="ghost sm" data-bv="time">With 20-minute time stop</button><span class="mut" style="font-size:12px">Showing: ${btVar.buys === "calm" ? "later, confirmed entries, stop outside the noise, read after entry" : btVar.buys === "read" ? "read after entry, no volatility guard" : btVar.buys === "open" ? "fixed stop, open target to 15:15" : btVar.buys === "base" ? "with the planned target" : "with time stop"}</span></div>
       ${buys ? btTable(buys) : '<p class="sub">Run the backtest again to see this one.</p>'}<div id="btEqB" style="margin-top:12px"></div></div>
     <div class="panel" style="margin-top:14px"><h2>Sell with the sellers, hedged</h2>
       <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-sv="spreads">Managed (exit past sold strike or at 65%)</button>
@@ -1477,7 +1480,7 @@ function renderBtst(d) {
   const o = d.open;
   if (o) h += `<div class="livepx" style="margin-top:0"><span class="tag">HOLDING</span><span class="big">BUY ${fmt(o.strike)} ${o.kind}</span>
       <span class="note">since ${o.date} 15:20 at ₹${fmt(o.px_in, 1)} (expiry ${o.expiry}) · fixed stop: a 5-min close
-      ${o.kind === "CE" ? "below" : "above"} ${fmt(o.index_in)}; out early if the chart or OI turns, else at 15:15 · risk about ${rs(o.risk_lot)} a lot</span></div>`;
+      ${o.kind === "CE" ? "below" : "above"} ${fmt(o.stop ?? o.index_in)}; out early if the chart or OI turns, else at 15:15 · risk about ${rs(o.risk_lot)} a lot</span></div>`;
   const p = d.plan;
   if (ev && ev.signal && p && !o) h += `<div class="livepx" style="margin-top:0"><span class="tag">${ev.signal === "CE" ? "BTST" : "STBT"} SIGNAL</span>
       <span class="big">BUY ${fmt(p.strike)} ${p.kind} @ ${fmt(p.px_in, 1)}</span><span class="note">${ev.at} close at ${fmt(ev.spot)} ·

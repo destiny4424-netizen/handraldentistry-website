@@ -31,7 +31,7 @@ def day_with_trades(days, name, step, cycle):
     trading = sorted(days)
     for d in trading:
         exp = bt.expiry_for(d, trading, cycle)
-        full, _ = bt.replay_buys(d, days[d], exp, 35, step=step, open_target=True, reading=True)
+        full, _ = bt.replay_buys(d, days[d], exp, 35, step=step, open_target=True, reading=True, calm=True)
         if len(full) >= 2:
             return d, exp, full
     raise AssertionError("no demo day with two trades")
@@ -49,7 +49,7 @@ class WatcherMatchesBacktest(unittest.TestCase):
                         w = lw.Watcher(name, tmp, step)        # server restart mid-morning
                     alerts += w.on_bar(d, m, s, ch, exp.isoformat(), 35)
                 alerts += w.on_bar(d, days[d][-1][0], 0, {}, exp.isoformat(), 35)   # a repeated candle adds nothing
-                full, _ = bt.replay_buys(d, days[d], exp, 35, step=step, open_target=True, reading=True)
+                full, _ = bt.replay_buys(d, days[d], exp, 35, step=step, open_target=True, reading=True, calm=True)
                 self.assertEqual(sorted((a["trade"]["setup"], a["trade"]["in"]) for a in alerts if a["kind"] == "entry"),
                                  sorted((t["setup"], t["in"]) for t in full))
                 exits = {(a["trade"]["setup"], a["trade"]["in"]): a["trade"] for a in alerts if a["kind"] == "exit"}
@@ -155,7 +155,12 @@ class AlertsReachThePhone(unittest.TestCase):
                                                            for kind, o in side.items()} for k, side in ch.items()}}
                       for _, sp, ch in days[d])
         s.expiries = lambda n: [exp.isoformat()]
-        s.chain_call = lambda path, body: {"data": next(chains)}
+        last = {}
+
+        def chain_call(path, body):                           # one chain per candle; extra reads (BTST) get the last one
+            last["c"] = next(chains, last.get("c"))
+            return {"data": last["c"]}
+        s.chain_call = chain_call
         for m, _, _ in days[d]:
             s.snapshot(name, d, m)
         return full
@@ -199,13 +204,18 @@ class AlertsReachThePhone(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(GOT, [])
         hist_n = [h for h in s.alert_history() if h["index"] == "NIFTY"]
-        self.assertEqual(len(hist_n), 2 * len(full_n))
+        intraday = [h for h in hist_n if "BTST" not in h["detail"] and "STBT" not in h["detail"]]   # (a 15:20 BTST may fire too)
+        self.assertEqual(len(intraday), 2 * len(full_n))
         self.assertFalse(any(h["sent"] for h in hist_n))
 
         r = s.PAPER.report()                                  # the paper account traded both indices
-        self.assertEqual(r["trades"] + len(s.PAPER.s["skipped"]), len(full) + len(full_n))   # every entry: taken or skipped
-        self.assertEqual(r["open"], [])
-        self.assertAlmostEqual(r["equity"], r["capital"] + sum(c["pnl"] for c in r["closed"]), delta=len(r["closed"]))
+        night = ("btst", "stbt")                              # a 15:20 BTST may be bought and held overnight
+        taken_i = [c for c in r["closed"] if c["setup"] not in night]
+        skipped_i = [x for x in s.PAPER.s["skipped"] if x["setup"] not in night]
+        self.assertEqual(len(taken_i) + len(skipped_i), len(full) + len(full_n))   # every entry: taken or skipped
+        self.assertEqual([p for p in r["open"] if p["setup"] not in night], [])
+        self.assertAlmostEqual(r["equity"], r["capital"] + sum(c["pnl"] for c in r["closed"]) + sum(p["upnl"] for p in r["open"]),
+                               delta=len(r["closed"]) + 1)
 
 
 if __name__ == "__main__":
