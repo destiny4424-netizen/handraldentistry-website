@@ -634,6 +634,15 @@ function check(ok, what) {
   const nwText = await page.textContent('#scBody');
   check(nwOk && /SBIN\s*\+9/.test(nwText) && /Guidance cut/.test(nwText) && nwText.indexOf('SBIN') < nwText.indexOf('INFY'),
     'screener: News lists the stocks in the news, strongest first, with their score and the story');
+  // each stock in the news: how big the news is for the company and, if worth it, the levels
+  const npOk = await page.waitForFunction(() => /No trade/.test((document.querySelector('#scBody [data-nwi="0"]') || {}).textContent || ''),
+    null, {timeout: 15000, polling: 500}).then(() => true, () => false);
+  check(npOk && /0\.3% of the company's value/.test(await page.textContent('#scBody [data-nwi="0"]')),
+    'screener: News sizes an order against the company (₹2,500 cr on SBIN: too small, no trade)');
+  const rel = await page.textContent('#scBody [data-nwi="1"]');
+  check(/RELIANCE/.test(rel) && /medium news/.test(rel) && /Strong results, news score \+5/.test(rel) &&
+    (/No trade/.test(rel) || (/(Trade on the breakout only|Wait|Trade)\s*· BUY/.test(rel) && /Stock\s*Entry\s*[\d,.]+\s*SL/.test(rel))),
+    'screener: a medium-sized story gets a verdict, and levels (entry, stop-loss, targets) unless it says no trade');
   await shot('33d-news');
   await page.click('#scBody [data-nwi="0"] .nw-top');
   check(await page.waitForSelector('#tf button.on', {timeout: 15000}).then(() => true, () => false), 'screener: a stock in the news opens its chart');

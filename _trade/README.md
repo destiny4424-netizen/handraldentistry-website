@@ -607,3 +607,21 @@ count once), full for a day and half for the two days after.
   stories (type, amount, age, source, headline linking to it); tap for the chart.
 - Phone alerts ("news" kind): a story weighing 6 or more either way (big order, results, SEBI…) when it's
   found, once; nothing between 10 PM and 7 AM; and at 8:45 AM on weekdays a summary of the stocks in the news.
+
+### News: is it big, and at what levels (9 Dec 2026)
+
+- Sorting fixes: an order counts for a stock only when the stock is the one that won it, named before the verb
+  ("Tata Projects wins POWERGRID contract" is not POWERGRID's order); "upgrade" counts only as a broker /
+  rating upgrade (not "project to upgrade the grid"); a bank's customer fraud case or a borrower fraud it
+  reports isn't the bank's own fraud. Stored stories are sorted again when the rules change (`RULES_V`).
+- `newsplan.py`, for each stock with a news score of 5 or more either way:
+  - size: an order, deal, buyback or project against the company's market value (NSE: shares × price, read
+    once a day): 3%+ big, 1–3% medium, under 1% too small; a story without an amount goes by its weight.
+  - levels, the news' way (buy for good news, sell for bad): before the open, yesterday's high (low); from
+    9:30 the first 15-minute candle's breakout, stop at its other side (0.6–1.5 ATR), T1 1.5R, T2 the next
+    key level 2–4R away or 2.5R; status waiting / triggered / ran away (pullback only) / failed / done.
+  - verdict: ✅ trade (big), ⚠️ trade on the breakout only (medium), ⏳ wait (ran away), ⛔ no trade
+    (too small, or the price says the news isn't holding).
+- The News card shows the verdict, why, the stock and option levels and Buy/Sell buttons. A ✅ or ⚠️ plan
+  that's waiting or triggered also goes to ★ Best as a candidate (source "news"), where every other check
+  still applies.

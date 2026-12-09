@@ -25,7 +25,9 @@ USD_INR = 88.0
 
 # (type, label, weight, pattern) - the first that matches a story is its type
 RULES = [
-    ("fraud", "SEBI / probe / fraud", -7, r"\b(sebi (order|bars|bans|penalty|probe|notice|show.?cause)|probe|raid|raids|fraud|"
+    ("fraud", "SEBI / probe / fraud", -7, r"\b(sebi (order|bars|bans|penalty|probe|notice|show.?cause)|probe|raid|raids|"
+                                          r"(accounting|financial|alleged|corporate|promoter|loan) fraud|fraud (case|probe|charges?|"
+                                          r"allegations?) (against|at)|"
                                           r"enforcement directorate|\bed\b (raid|searches)|income.?tax (raid|search)|forensic audit|"
                                           r"default(s|ed)? on|insolvency|nclt admits)"),
     ("fda_bad", "USFDA warning / import alert", -6, r"(warning letter|import alert|form 483|483 observations|oai status)"),
@@ -40,22 +42,28 @@ RULES = [
                                                         r"\bofs\b|offer for sale|pledge"),
     ("disruption", "Plant shutdown / fire / strike", -4, r"(plant|factory|unit|facility).{0,30}(shut|fire|blast|halt)|"
                                                          r"\b(fire|blast|explosion) at\b|\bstrike\b.{0,20}(workers|plant)"),
-    ("order", "Order win", 6, r"(bag(s|ged|ging)?|win(s|ning)?|won|secure[sd]?|securing|receive[sd]?|receiving|gets?|bags?|"
-                              r"lands?|clinch(es|ed)?|award(ed)?)\b.{0,60}\b(orders?|contracts?|deal|project)\b|"
-                              r"letter of (award|intent|acceptance)|\bloa\b|order (worth|of|inflow|book)|"
+    ("order", "Order win", 6, r"\b(bag(s|ged|ging)?|win(s|ning)?|won|secure[sd]?|securing|receive[sd]?|receiving|gets?|"
+                              r"lands|landed|clinch(es|ed)?|award(ed)?|signs?|signed|inks?|inked)\b.{0,60}\b(orders?|contracts?|"
+                              r"deal|project)\b|"
+                              r"\b(big|major|large|fresh|new|mega|huge|repeat) (export )?orders?\b|letter of (award|intent|acceptance)|\bloa\b|order (worth|of|inflow|book)|"
                               r"orders?/contracts?"),
     ("results_good", "Strong results", 5, r"(profit|earnings|ebitda|pat|revenue)\s+(jumps?|rises?|surges?|soars?|climbs?|grows?|"
                                           r"up|beats?|doubles?|zooms?|spurts?|jumped|rose|surged)|beats? (street |analyst )?"
                                           r"estimates|record (quarterly )?(profit|revenue)"),
     ("guidance_up", "Guidance raised", 4, r"(raises?|ups?|hikes?|lifts?) (its )?(fy\d* )?(revenue |growth |margin )?guidance"),
-    ("upgrade", "Upgrade / target raised", 4, r"\bupgrade[sd]?\b|target (price )?(raised|hiked|increased)|raises? (the )?target"),
+    ("upgrade", "Upgrade / target raised", 4, r"\bupgrade[sd]?\b.{0,40}\b(to (buy|add|accumulate|outperform|overweight|neutral|"
+                                              r"hold)|rating|stock|shares)\b|rating upgrade|upgraded by|(brokerage|analysts?|jefferies|"
+                                              r"morgan stanley|goldman|clsa|nomura|citi|jp ?morgan|ubs|macquarie|bernstein|motilal|"
+                                              r"kotak|nuvama|emkay|hsbc|bofa)\b.{0,40}\bupgrade|target (price )?(raised|hiked|increased)|"
+                                              r"raises? (the |its )?target"),
     ("buyback", "Buyback", 4, r"buy.?back"),
     ("approval", "Approval", 3, r"(usfda|fda|dcgi|regulatory|government|cabinet|cci|rbi|sebi|nod|final) (approval|nod|clearance)|"
                                 r"gets? (the )?(nod|approval|clearance)|approval for"),
     ("stake_buy", "Promoter / big holder buying", 3, r"(promoter|founder|parent).{0,40}\b(buys?|raises?|hikes?|increases?|ups?)\b"
                                                      r".{0,15}stake|(buys?|picks? up|acquires?) (\S+ ){0,3}stake in (the )?company"),
     ("bonus", "Bonus / split", 3, r"\bbonus (issue|shares?)\b|stock split|sub.?division of (equity )?shares"),
-    ("expansion", "Capacity / expansion", 2, r"(capacity|expansion|commission(s|ed|ing)?|new plant|capex|greenfield|brownfield)"),
+    ("expansion", "Capacity / expansion / capex", 2, r"(capacity|expansion|commission(s|ed|ing)?|new plant|capex|greenfield|"
+                                                       r"brownfield|approves? .{0,40}(project|investment))"),
     ("deal", "Acquisition / merger", 2, r"\b(acquire[sd]?|acquisition|takeover|merger|amalgamation|demerger|joint venture|\bjv\b)"),
     ("dividend", "Dividend", 1, r"\b(special |interim |final )?dividend\b"),
     ("fundraise", "Fund raising (dilution)", -1, r"\b(qip|fund.?rais|rights issue|preferential (issue|allotment)|ncd)"),
@@ -63,6 +71,10 @@ RULES = [
 LABEL = {t: l for t, l, _w, _p in RULES}
 _RX = [(t, w, re.compile(p, re.I)) for t, _l, w, p in RULES]
 _AMT = re.compile(r"(rs\.?|₹|inr|\$|usd|us\$)\s*([\d,]+(?:\.\d+)?)\s*(lakh crore|lakh cr|crores?|cr\b|billion|bn\b|million|mn\b)?", re.I)
+RULES_V = 2                                             # bump when the rules change: stored stories are sorted again
+_TRIVIAL = re.compile(r"cyber.?fraud|customer|consumer (forum|commission)|refund|compensation|as fraud|borrower|"
+                      r"\bfraudsters?\b|online fraud|phishing|(flags|reports|declares|classifies|tags) .{0,40}fraud", re.I)           # a bank's customer case isn't the bank's fraud
+_VERB = re.compile(r"\b(bag|win|won|secur|receiv|get|land|clinch|award|sign|ink)", re.I)
 _BIG_WORDS = re.compile(r"\b(largest|biggest|mega|record|single largest)\b.{0,20}\b(order|contract|deal)", re.I)
 
 
@@ -91,12 +103,20 @@ def amount_cr(text):
     return round(best, 1) if best else None
 
 
-def classify(text):
-    """(type, weight, crore) of one story, or (None, 0, crore) when it's none of the types that move a stock."""
+def classify(text, sym=None, name=None, own=False):
+    """(type, weight, crore) of one story, or (None, 0, crore) when it's none of the types that move a stock.
+    With sym (and name): an order counts only when this company is the one that won it, named before the
+    verb ("Tata Projects wins POWERGRID contract" is Tata Projects' order, not POWERGRID's). own: the
+    company's own filing, which is always about itself."""
     t = " ".join((text or "").split())
     cr = amount_cr(t)
     for typ, w, rx in _RX:
-        if rx.search(t):
+        m = rx.search(t)
+        if m:
+            if typ == "fraud" and _TRIVIAL.search(t):
+                continue
+            if typ == "order" and sym and not own and _VERB.match(m.group(0)) and not mentions(t[:m.start()], sym, name):
+                continue
             if typ == "order" and ((cr and cr >= BIG_ORDER_CR) or _BIG_WORDS.search(t)):
                 w = 9                                   # a big order
             return typ, w, cr
@@ -123,6 +143,15 @@ class Radar:
         self.s.setdefault("alerted", [])                # story ids already sent to the phone
         self.s.setdefault("swept", {})                  # sym -> last Google News check (epoch)
         self.s.setdefault("digest", "")                 # the day the pre-market summary went out
+        if self.s.get("v") != RULES_V:                   # sorted by older rules: sort again, drop what isn't news now
+            for sym, rows in list(self.s["items"].items()):
+                keep = []
+                for r in rows:
+                    typ, w, cr = classify(f"{r['title']} {r.get('text') or ''}", sym, r.get("name"), r.get("own", r.get("source") == "NSE filing"))
+                    if typ:
+                        keep.append(dict(r, type=typ, label=LABEL[typ], w=w, cr=cr))
+                self.s["items"][sym] = keep
+            self.s["v"] = RULES_V
 
     def save(self):
         with self.lock:
@@ -131,9 +160,9 @@ class Radar:
                 json.dump(self.s, f)
             os.replace(tmp, self.path)
 
-    def add(self, sym, title, ts, source, link="", text=""):
+    def add(self, sym, title, ts, source, link="", text="", name=None, own=False):
         """Keep a story if it's new and one of the types that move a stock; True when added."""
-        typ, w, cr = classify(f"{title} {text}")
+        typ, w, cr = classify(f"{title} {text}", sym, name, own)
         if not typ or time.time() - ts > KEEP_H * 3600:
             return False
         k = _key(title)
@@ -142,7 +171,8 @@ class Radar:
             if any(r["key"] == k for r in rows):
                 return False
             rows.append({"id": f"{sym}:{k}", "key": k, "type": typ, "label": LABEL[typ], "w": w, "cr": cr,
-                         "title": (title or "")[:200], "ts": int(ts), "source": source, "link": link})
+                         "title": (title or "")[:200], "ts": int(ts), "source": source, "link": link,
+                         "text": (text or "")[:400], "name": name, "own": own})
         return True
 
     def prune(self):

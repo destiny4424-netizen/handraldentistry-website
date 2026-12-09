@@ -96,7 +96,7 @@ def _t2(entry, t1):
     return round(t1 + 0.5 * (t1 - entry), 2)
 
 
-def candidates(view, klb, retest_rows):
+def candidates(view, klb, retest_rows, news_trades=()):
     """Intraday and swing candidates from every source, as {(sym, side): candidate}."""
     intra, swing = {}, {}
 
@@ -128,6 +128,12 @@ def candidates(view, klb, retest_rows):
         if r.get("status") == "confirmed" and r.get("entry"):
             add(intra, {"sym": r["sym"], "key": r.get("key"), "side": r["side"], "entry": r["entry"], "sl": r["sl"],
                         "t1": r["tgt"], "t2": _t2(r["entry"], r["tgt"]), "src": ["retest"], "base": 70})
+    for n in news_trades or []:                                   # a stock in the news, big enough, at its levels
+        p = n.get("levels")
+        if n.get("verdict") in ("trade", "confirm") and p and p.get("status") in ("waiting", "triggered"):
+            add(intra, {"sym": n["sym"], "key": n.get("key"), "side": n["side"], "entry": p["entry"], "sl": p["sl"],
+                        "t1": p["t1"], "t2": p["t2"], "src": ["news"], "base": 70 if n["verdict"] == "trade" else 60,
+                        "opt": n.get("opt")})
     weak = []                                                     # HTF-KLB score bands losing lately (1R vs -1R)
     try:
         from movers import BANDS
@@ -240,9 +246,10 @@ def judge_swing(c, bars):
     return round(_common(c, side, sc)), None
 
 
-def build(view, klb, retest_rows, c15, sectors_table, ban, ltp_of, now, option_for=None, sector_of=None, news_of=None):
+def build(view, klb, retest_rows, c15, sectors_table, ban, ltp_of, now, option_for=None, sector_of=None, news_of=None,
+          news_trades=()):
     """{"intraday": [...], "swing": [...], "at", "checked", "dropped": {reason: n}}."""
-    intra, swing = candidates(view, klb, retest_rows)
+    intra, swing = candidates(view, klb, retest_rows, news_trades)
     market = now.weekday() < 5 and (9, 15) <= (now.hour, now.minute) < (15, 15)
     if not market:                                    # intraday trades only while there is a session left to trade
         intra = {}
