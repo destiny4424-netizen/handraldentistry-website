@@ -644,6 +644,9 @@ function check(ok, what) {
     (/No trade/.test(rel) || (/(Trade on the breakout only|Wait|Trade)\s*· BUY/.test(rel) && /Stock\s*Entry\s*[\d,.]+\s*SL/.test(rel))),
     'screener: a medium-sized story gets a verdict, and levels (entry, stop-loss, targets) unless it says no trade');
   await shot('33d-news');
+  const st = await page.evaluate(async () => { const x = await api('/api/status'); return {build: x.build, same: S.version === x.version + '|' + x.build}; });
+  check(/^[0-9a-f]{12}$/.test(st.build || '') && st.same,
+    'the app knows the server\'s build, so it reloads itself when the screens change');
   await page.click('#scBody [data-nwi="0"] .nw-top');
   check(await page.waitForSelector('#tf button.on', {timeout: 15000}).then(() => true, () => false), 'screener: a stock in the news opens its chart');
   await page.click('.sh-close');

@@ -42,6 +42,8 @@ RULES = [
                                                         r"\bofs\b|offer for sale|pledge"),
     ("disruption", "Plant shutdown / fire / strike", -4, r"(plant|factory|unit|facility).{0,30}(shut|fire|blast|halt)|"
                                                          r"\b(fire|blast|explosion) at\b|\bstrike\b.{0,20}(workers|plant)"),
+    ("tax", "Tax demand / penalty", -2, r"\b(gst|tax|income.?tax|customs|excise|penalty|demand)\b.{0,25}\b(notice|order|demand|"
+                                        r"penalty)s?\b|penalty of|show.?cause notice|assessment order"),
     ("order", "Order win", 6, r"\b(bag(s|ged|ging)?|win(s|ning)?|won|secure[sd]?|securing|receive[sd]?|receiving|gets?|"
                               r"lands|landed|clinch(es|ed)?|award(ed)?|signs?|signed|inks?|inked)\b.{0,60}\b(orders?|contracts?|"
                               r"deal|project)\b|"
@@ -70,8 +72,8 @@ RULES = [
 ]
 LABEL = {t: l for t, l, _w, _p in RULES}
 _RX = [(t, w, re.compile(p, re.I)) for t, _l, w, p in RULES]
-_AMT = re.compile(r"(rs\.?|₹|inr|\$|usd|us\$)\s*([\d,]+(?:\.\d+)?)\s*(lakh crore|lakh cr|crores?|cr\b|billion|bn\b|million|mn\b)?", re.I)
-RULES_V = 2                                             # bump when the rules change: stored stories are sorted again
+_AMT = re.compile(r"(rs\.?|₹|inr|\$|usd|us\$)\s*([\d,]+(?:\.\d+)?)\s*-?\s*(lakh crore|lakh cr|crores?|cr\b|billion|bn\b|million|mn\b)?", re.I)
+RULES_V = 3                                             # bump when the rules change: stored stories are sorted again
 _TRIVIAL = re.compile(r"cyber.?fraud|customer|consumer (forum|commission)|refund|compensation|as fraud|borrower|"
                       r"\bfraudsters?\b|online fraud|phishing|(flags|reports|declares|classifies|tags) .{0,40}fraud", re.I)           # a bank's customer case isn't the bank's fraud
 _VERB = re.compile(r"\b(bag|win|won|secur|receiv|get|land|clinch|award|sign|ink)", re.I)

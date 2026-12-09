@@ -48,7 +48,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "8 Dec 2026 · News radar: every F&O stock's news sorted into what moves it, in Best, a News list and alerts"
+VERSION = "9 Dec 2026 · News: verdict and levels on every stock in the news; GST penalty orders aren't order wins"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1288,6 +1288,23 @@ def ban_list():
     return BAN["syms"]
 
 
+_BUILD = {}
+
+
+def build_id():
+    """A fingerprint of the app's screen files: when any of them changes, the open app reloads itself
+    (it compares this every 15 seconds), even if VERSION wasn't changed."""
+    import hashlib
+    files = sorted((HERE / "static").glob("*.*"))
+    stamp = tuple((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files)
+    if _BUILD.get("stamp") != stamp:
+        h = hashlib.sha1()
+        for f in files:
+            h.update(f.read_bytes())
+        _BUILD.update(stamp=stamp, id=h.hexdigest()[:12])
+    return _BUILD["id"]
+
+
 def best_option(sym, side, c):
     """A call (buy) or put (sell) near the money for a setup with no option plan yet, priced from the live chain,
     plus the option wall (biggest call OI above a buy, put OI below a sell). Cached 10 minutes."""
@@ -1693,7 +1710,7 @@ def status():
         kite = {"kite_keys": bool(key and secret), "kite_key": mask(key), "kite_user_name": SETTINGS.get("kite_user_name"),
                 "kite_redirect": (PUBLIC_URL or "https://<this address>") + "/kite/callback",
                 "kite_keys_from_env": bool(os.environ.get("MT_KITE_API_KEY")), "super_note": D.sup_note}
-    return {**kite, "screener": SCANNER_ON, "broker": BROKER, "broker_name": BROKER_NAME, "version": VERSION, "demo": DEMO, "connected": D.ready, "client": mask(D.client_id),
+    return {**kite, "screener": SCANNER_ON, "broker": BROKER, "broker_name": BROKER_NAME, "version": VERSION, "build": build_id(), "demo": DEMO, "connected": D.ready, "client": mask(D.client_id),
             "token_source": STATUS["token_source"], "token_note": STATUS["token_note"],
             "token_expires": datetime.fromtimestamp(exp, IST).strftime("%d %b %H:%M") if exp else None,
             "ip": PUBLIC_IP, "limits": limits(), "instruments": len(INST.by_key), "inst_error": INST.error,

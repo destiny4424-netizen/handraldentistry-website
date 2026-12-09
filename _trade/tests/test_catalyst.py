@@ -28,12 +28,24 @@ class Classify(unittest.TestCase):
             "Dr Reddy's gets USFDA warning letter for Hyderabad unit": ("fda_bad", -6, None),
             "Promoter sells 2% stake via block deal": ("stake_sell", -3, None),
             "TCS board approves buyback of ₹18,000 crore": ("buyback", 4, 18000),
+            "Mankind Pharma Receives GST Penalty Order for FY2020-21": ("tax", -2, None),
+            "Mankind Pharma receives Rs 2.05-crore GST penalty notice; to appeal order": ("tax", -2, 2.0),
             "In order to grow, company plans hiring": (None, 0, None),
             "Nifty ends higher; IT stocks gain": (None, 0, None),
         }
         for text, want in cases.items():
             with self.subTest(text):
                 self.assertEqual(catalyst.classify(text), want)
+
+    def test_whose_order_it_is(self):
+        self.assertEqual(catalyst.classify("Tata Projects Wins Rs 40 Billion POWERGRID Contract", "POWERGRID",
+                                           "Power Grid Corporation of India Ltd")[0], None)
+        self.assertEqual(catalyst.classify("Power Grid Approves ₹373.86 Crore OPGW Fibre Project to Upgrade Northern Region Grid",
+                                           "POWERGRID", "Power Grid Corporation of India Ltd")[:2], ("expansion", 2))
+        self.assertEqual(catalyst.classify("Malappuram shop loses ₹10 lakh to cyber fraud; PNB told to refund money",
+                                           "PNB", "Punjab National Bank")[0], None)
+        self.assertEqual(catalyst.classify("Bagging/Receiving of orders/contracts: secured orders worth Rs 572 crore",
+                                           "BEL", "Bharat Electronics Ltd", own=True), ("order", 6, 572))
 
     def test_mentions_keeps_other_companies_out(self):
         self.assertTrue(catalyst.mentions("HAL bags AMCA contract", "HAL", "Hindustan Aeronautics Ltd"))
