@@ -245,7 +245,7 @@ function visibleKeys() {
   if (S.ticket?.key) keys.add(S.ticket.key);
   if (S.tab === 'quick' && S.qk?.key) keys.add(S.qk.key);
   if (S.tab === 'screener' && S.scSeg === 'best') (S.bestList || []).forEach(x => { if (x.key) keys.add(x.key); if (x.opt?.key) keys.add(x.opt.key); });
-  if (S.tab === 'screener' && S.scSeg === 'news') (S.nwList || []).slice(0, 30).forEach(x => { if (x.key) keys.add(x.key); });
+  if (S.tab === 'screener' && S.scSeg === 'news') (S.nwList || []).slice(0, 30).forEach(x => { if (x.key) keys.add(x.key); if (x.plan?.opt?.key) keys.add(x.plan.opt.key); });
   return [...keys];
 }
 let quoteBusy = false;
@@ -1955,6 +1955,20 @@ function renderRadar(el) {
   if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
   const rows = v.rows || [];
   S.nwList = rows;
+  const VERD = {trade: ['✅', 'Trade'], confirm: ['⚠️', 'Trade on the breakout only'], wait: ['⏳', 'Wait'], no: ['⛔', 'No trade']};
+  const planHtml = (x, i) => {
+    const p = x.plan; if (!p) return '';
+    const [ic, word] = VERD[p.verdict] || ['', ''];
+    const lv = p.levels, show = lv && p.verdict !== 'no';
+    const x2 = show ? Object.assign({}, lv, {sym: x.sym, key: x.key, opt: p.opt}) : null;
+    return `<div class="np np-${p.verdict}">
+      <div class="np-v"><b>${ic} ${word}${show ? ` · ${lv.side === 'BUY' ? 'BUY' : 'SELL'}` : ''}</b> <span class="muted small">${esc(p.size)} news</span></div>
+      <div class="small">${esc(p.why)}.</div><div class="small">${esc(p.say)}</div>
+      ${show ? bxLevels('Stock', x2) + (p.opt ? bxLevels(esc(p.opt.label) + (p.opt.lot ? ` <span class="muted">· lot ${p.opt.lot}</span>` : ''), p.opt, p.opt.key) : '') +
+        `<div class="bx-btns">${x.key ? `<button class="${lv.side === 'BUY' ? 'b-buy' : 'b-sell'}" data-nps="${i}">${lv.side === 'BUY' ? 'Buy' : 'Sell'} stock</button>` : ''}
+        ${p.opt && p.opt.key ? `<button class="b-buy" data-npo="${i}">Buy ${esc(p.opt.label.split(' ').slice(-2).join(' '))}</button>` : ''}</div>` : ''}
+    </div>`;
+  };
   const story = r => `<div class="nw-st"><span class="pill ${r.w > 0 ? 'klb-strong' : 'sell'}">${esc(r.label)}${r.cr ? ` ₹${Math.round(r.cr).toLocaleString('en-IN')} cr` : ''}</span>
       <span class="muted small">${ago(r.ts)} · ${esc(r.source)}</span>
       <div class="nw-t">${r.link && r.link !== '#' ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}</div></div>`;
@@ -1962,8 +1976,9 @@ function renderRadar(el) {
     ${rows.length ? `<div class="list">${rows.map((x, i) => `<div class="item nw" data-nwi="${i}">
       <div class="nw-top"><b class="bx-sym">${esc(x.sym)}</b><span class="nw-sc ${x.score > 0 ? 'up' : 'down'}">${x.score > 0 ? '+' : ''}${x.score}</span>
         <b class="bx-px" ${x.key ? `data-q="${esc(x.key)}"` : ''}>${px(S.quotes[x.key]?.ltp)}</b></div>
+      ${planHtml(x, i)}
       ${x.items.slice(0, 2).map(story).join('')}</div>`).join('')}</div>` : '<div class="muted bx-empty">No F&amp;O stock has news that moves a stock right now.</div>'}
-    <div class="muted small sc-day">News score: order wins, strong results, upgrades, buybacks add; weak results, SEBI or USFDA action, downgrades, promoter selling take off. Full for a day, half for two more. ★ Best adds it to a setup the same way, or takes it off one against it.</div>`;
+    <div class="muted small sc-day">News score: order wins, strong results, upgrades, buybacks add; weak results, SEBI or USFDA action, downgrades, promoter selling take off. Full for a day, half for two more. ★ Best adds it to a setup the same way, or takes it off one against it. Size: an order or deal against the company's value (3%+ big, 1–3% medium, under 1% too small to trade). Levels: before the open, yesterday's high (low for bad news); from 9:30 the first 15-minute candle's breakout.</div>`;
 }
 function renderScreener() {
   const v = S.sc, seg = S.scSeg, el = $('#scBody');
@@ -2099,8 +2114,17 @@ $('#scBody').onclick = async e => {
     if (x.key) return openInstrument(x.key, '15');
     return;
   }
+  const nps = e.target.closest('[data-nps]'), npo = e.target.closest('[data-npo]');
+  if (nps || npo) {                                         // News: trade the stock or its option at the plan's levels
+    const x = (S.nwList || [])[+(nps || npo).dataset[nps ? 'nps' : 'npo']], p = x && x.plan, lv = p && p.levels; if (!lv) return;
+    if (nps) return openTicket(x.key, lv.side, {sl: String(lv.sl), target: String(lv.t1),
+      note: `${x.sym} (news): ${lv.side === 'BUY' ? 'buy above' : 'sell below'} ₹${px(lv.entry)} · SL ₹${px(lv.sl)} · targets ₹${px(lv.t1)} / ₹${px(lv.t2)}.`});
+    if (p.opt) return openTicket(p.opt.key, 'BUY', {sl: String(p.opt.sl), target: String(p.opt.t1),
+      note: `${p.opt.label}: buy ~₹${px(p.opt.entry)} · SL ₹${px(p.opt.sl)} · targets ₹${px(p.opt.t1)} / ₹${px(p.opt.t2)} (when ${x.sym} is at ₹${px(lv.entry)}).`});
+    return;
+  }
   const nw = e.target.closest('[data-nwi]');
-  if (nw && !e.target.closest('a')) { const x = (S.nwList || [])[+nw.dataset.nwi]; if (x && x.key) openInstrument(x.key, '15'); return; }
+  if (nw && !e.target.closest('a, button')) { const x = (S.nwList || [])[+nw.dataset.nwi]; if (x && x.key) openInstrument(x.key, '15'); return; }
   const sgl = e.target.closest('[data-sgi]');
   if (sgl) { const x = (S.sgLeads || [])[+sgl.dataset.sgi]; if (x && x.key) openInstrument(x.key, '15'); return; }
   const sxp = e.target.closest('[data-sxi]');

@@ -44,6 +44,7 @@ import odds                                             # noqa: E402
 import best                                             # noqa: E402
 import webwatch                                         # noqa: E402
 import catalyst                                         # noqa: E402
+import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
@@ -1337,7 +1338,8 @@ def best_once():
     BEST = best.build(view, m.klb if m else {}, (m.retest or {}).get("rows") if m else [], m.c15 if m else {},
                       (m.sectors or {}).get("table") if m else [], ban_list(),
                       lambda k: float((QUOTES.get(k) or {}).get("ltp") or 0) or None, now(),
-                      option_for=best_option, sector_of=sector_of, news_of=RADAR.score if RADAR else None)
+                      option_for=best_option, sector_of=sector_of, news_of=RADAR.score if RADAR else None,
+                      news_trades=list(news_plans().values()) if RADAR else [])
     want([r["key"] for x in ("intraday", "swing") for r in BEST[x] if r.get("key")] +
          [r["opt"]["key"] for x in ("intraday", "swing") for r in BEST[x] if r.get("opt") and r["opt"].get("key")])
     return BEST
@@ -1394,6 +1396,57 @@ def radar_digest():
                       "\n".join(catalyst.one_line(r["sym"], r["top"]) for r in rows), url="/#news")
 
 
+def radar_mcap(sym, fetch=None):
+    """The company's market value in crore (NSE: shares issued x last price), cached a day; None if unknown."""
+    day = now().strftime("%Y-%m-%d")
+    hit = RADAR.s.setdefault("mcap", {}).get(sym)
+    if hit and hit[0] == day:
+        return hit[1]
+    if DEMO or fetch is None:
+        return hit[1] if hit else None
+    try:
+        q = fetch(f"https://www.nseindia.com/api/quote-equity?symbol={sym}")
+        cr = round(float(q["securityInfo"]["issuedSize"]) * float(q["priceInfo"]["lastPrice"]) / 1e7)
+    except Exception:
+        return hit[1] if hit else None
+    RADAR.s["mcap"][sym] = [day, cr]
+    return cr
+
+
+NEWS_PLANS = {"at": 0, "rows": {}}
+
+
+def news_plans():
+    """{sym: plan} for the stocks in the news (score 5+ either way): how big the news is for the company and the
+    levels to trade it the news' way. Recomputed at most once a minute."""
+    if time.time() - NEWS_PLANS["at"] < 60:
+        return NEWS_PLANS["rows"]
+    out, t = {}, now()
+    bars_of = {sym: cl for sym, (_k, cl) in (MOVERS.c15 if MOVERS else {}).items()}
+    for row in RADAR.table(key_of=stock_key)[:20] if RADAR else []:
+        if abs(row["score"]) < 5:
+            continue
+        sym, top, side = row["sym"], row["top"], "BUY" if row["score"] > 0 else "SELL"
+        if (top["w"] > 0) != (side == "BUY"):          # the strongest story pulls the other way: the first that agrees
+            top = next((r for r in sorted(row["items"], key=lambda r: -abs(r["w"])) if (r["w"] > 0) == (side == "BUY")), top)
+        word, why = newsplan.size(top, row["score"], radar_mcap(sym))
+        ltp = float((QUOTES.get(row["key"]) or {}).get("ltp") or 0) or None if row.get("key") else None
+        p = newsplan.plan(side, bars_of.get(sym) or [], t, ltp)
+        v, say = newsplan.verdict(word, p)
+        out[sym] = {"sym": sym, "key": row.get("key"), "side": side, "size": word, "why": why, "verdict": v, "say": say,
+                    "levels": p, "opt": None}
+    for x in [x for x in out.values() if x["verdict"] in ("trade", "confirm") and x["levels"]][:6]:
+        try:                                           # an option for the ones worth trading (the chain is slow)
+            o = best_option(x["sym"], x["side"], x["levels"])
+            if o:
+                o.pop("wall", None)
+                x["opt"] = {k: o.get(k) for k in ("label", "key", "entry", "sl", "t1", "t2", "lot")}
+        except Exception:
+            pass
+    NEWS_PLANS.update(at=time.time(), rows=out)
+    return out
+
+
 def radar_names():
     """{symbol: company name} of the F&O stocks."""
     out = {}
@@ -1419,7 +1472,7 @@ def news_loop():
                 last_nse = time.time()
                 for sym, title, ts, link, text in catalyst.fetch_nse():
                     if not names or sym in names:
-                        RADAR.add(sym, title, ts, "NSE filing", link, text)
+                        RADAR.add(sym, title, ts, "NSE filing", link, text, name=names.get(sym), own=True)
                 RADAR_STATE["nse_at"] = now().strftime("%d %b %H:%M")
                 RADAR.prune()
                 RADAR.save()
@@ -1432,7 +1485,8 @@ def news_loop():
                     try:
                         for it in events.stock_news(names[sym], sym, n=8, days=3):
                             if catalyst.mentions(it.get("title"), sym, names[sym]):
-                                RADAR.add(sym, it["title"], it.get("ts") or 0, it.get("source") or "News", it.get("link") or "")
+                                RADAR.add(sym, it["title"], it.get("ts") or 0, it.get("source") or "News", it.get("link") or "",
+                                          name=names[sym])
                     except Exception:
                         pass
                     RADAR.s["swept"][sym] = time.time()
@@ -1446,6 +1500,9 @@ def news_loop():
                 RADAR.prune()
                 RADAR.save()
                 radar_alerts()
+            for row in RADAR.table()[:20]:              # company values for sizing the news (one NSE request each, daily)
+                if row["top"].get("cr"):
+                    radar_mcap(row["sym"], catalyst.nse_json)
             radar_digest()
         except Exception:
             traceback.print_exc()
@@ -1462,6 +1519,7 @@ def radar_demo():
                           ("TCS", "(demo) TCS board approves buyback", 30)):
         RADAR.add(sym, title, t - h * 3600, "Demo", "#")
     RADAR_STATE.update(nse_at="demo", sweep_at="demo")
+    RADAR.s["mcap"] = {"SBIN": ["", 790000], "RELIANCE": ["", 1750000], "INFY": ["", 660000], "TCS": ["", 1250000]}
 
 
 def web_watch_loop():
@@ -1882,7 +1940,10 @@ class Handler(BaseHTTPRequestHandler):
             if not RADAR:
                 return self.send(200, {"rows": []})
             rows = RADAR.table(key_of=stock_key)
-            want([r["key"] for r in rows[:30] if r.get("key")])
+            plans = news_plans()
+            for r in rows:
+                r["plan"] = plans.get(r["sym"])
+            want([r["key"] for r in rows[:30] if r.get("key")] + [p["opt"]["key"] for p in plans.values() if p.get("opt") and p["opt"].get("key")])
             return self.send(200, dict(RADAR_STATE, rows=rows[:60]))
         if path == "/api/retest":
             if not MOVERS:

@@ -479,3 +479,8 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .nw-st { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
 .nw-t { width: 100%; font-size: 15px; line-height: 1.35; }
 .nw-t a { color: inherit; }
+
+.np { margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--upbg); }
+.np-no { background: var(--downbg); }
+.np-wait, .np-confirm { background: var(--warnbg); }
+.np-v { font-size: 17px; margin-bottom: 4px; }
