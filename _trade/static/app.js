@@ -181,8 +181,9 @@ async function loadStatus() {
   try {
     const s = await api('/api/status');
     S.status = s;
-    if (!S.version) S.version = s.version;
-    else if (s.version !== S.version) {                        // the server was updated: load the new screens
+    const ver = s.version + '|' + (s.build || '');              // the version and a fingerprint of the screen files
+    if (!S.version) S.version = ver;
+    else if (ver !== S.version) {                              // the server was updated: load the new screens
       if ($('#sheet').classList.contains('hidden') && !lockShown) location.reload();
       else S.reloadPending = true;
     }
