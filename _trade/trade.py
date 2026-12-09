@@ -48,7 +48,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "9 Dec 2026 · News: verdict and levels on every stock in the news; GST penalty orders aren't order wins"
+VERSION = "9 Dec 2026 · News: no alert for the news itself; alert only after its break and retest hold"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1368,6 +1368,7 @@ def best_loop():
         try:
             if D.ready and (SCANNER or MOVERS):
                 best_once()
+                news_retest_alerts()
         except Exception:
             traceback.print_exc()
         t = now()
@@ -1379,38 +1380,30 @@ RADAR = None
 RADAR_STATE = {"nse_at": None, "sweep_at": None, "swept": 0, "of": 0, "sweeping": False}
 
 
-def _quiet_hours(t):
-    return t.hour >= 22 or t.hour < 7
-
-
-def radar_alerts():
-    """Big new stories to the phone. Overnight they wait for the 8:45 summary instead of waking anyone."""
-    t = now()
-    if not RADAR or not ALERTS or _quiet_hours(t):
+def news_retest_alerts():
+    """The only alert for a stock in the news: its retest held (owner, 9 Dec 2026). Once a stock a day, shared with
+    the Retest tab's alerts so one confirmation isn't sent twice."""
+    if not (RADAR and ALERTS and MOVERS):
         return
-    new = RADAR.to_alert()
+    t, fresh = now(), time.time() - 20 * 60
+    day = t.strftime("%Y-%m-%d")
+    new = [x for x in news_plans().values() if x["verdict"] == "trade" and (x["levels"].get("confirm_t") or 0) + 900 >= fresh
+           and (x["sym"], day) not in MOVERS.retest_seen]
     if not new:
         return
-    RADAR.save()
-    top = new[0]
-    title = (f"News: {top['sym']} {top['label'].lower()}" + (f" ₹{top['cr']:,.0f} cr" if top.get("cr") else "") +
-             (f" +{len(new) - 1} more" if len(new) > 1 else ""))
-    ALERTS.notify("news", title, "\n".join(catalyst.one_line(r["sym"], r) for r in new[:6]), url="/#news")
-
-
-def radar_digest():
-    """Weekdays 8:45-9:15: the stocks in the news before the market opens, in one alert (once a day)."""
-    t = now()
-    day = t.strftime("%Y-%m-%d")
-    if t.weekday() >= 5 or not (8, 45) <= (t.hour, t.minute) < (9, 15) or RADAR.s.get("digest") == day:
-        return
-    RADAR.s["digest"] = day
-    rows = RADAR.table()[:8]
-    RADAR.to_alert()                                   # what's in the summary isn't sent again on its own
-    RADAR.save()
-    if rows and ALERTS:
-        ALERTS.notify("news", f"In the news before the open: {', '.join(r['sym'] for r in rows[:4])}",
-                      "\n".join(catalyst.one_line(r["sym"], r["top"]) for r in rows), url="/#news")
+    for x in new:
+        MOVERS.retest_seen.add((x["sym"], day))
+    lines = []
+    for x in new[:6]:
+        lv = x["levels"]
+        lines.append(f"✅ {x['sym']} {'▲ BUY' if x['side'] == 'BUY' else '▼ SELL'} · news: {x['why']} · broke "
+                     f"{x['watch']['level']:,.2f}, retested, held · entry {lv['entry']:,.2f} · SL {lv['sl']:,.2f} · "
+                     f"T {lv['t1']:,.2f} / {lv['t2']:,.2f}")
+        if x.get("opt"):
+            o = x["opt"]
+            lines.append(f"   {o['label']}: buy ~{o['entry']:,.2f} · SL {o['sl']:,.2f} · T {o['t1']:,.2f}")
+    ALERTS.notify("retest", f"Retest confirmed (news): {new[0]['sym']}" + (f" +{len(new) - 1} more" if len(new) > 1 else ""),
+                  "\n".join(lines), url="/#news")
 
 
 def radar_mcap(sym, fetch=None):
@@ -1448,11 +1441,30 @@ def news_plans():
             top = next((r for r in sorted(row["items"], key=lambda r: -abs(r["w"])) if (r["w"] > 0) == (side == "BUY")), top)
         word, why = newsplan.size(top, row["score"], radar_mcap(sym))
         ltp = float((QUOTES.get(row["key"]) or {}).get("ltp") or 0) or None if row.get("key") else None
-        p = newsplan.plan(side, bars_of.get(sym) or [], t, ltp)
-        v, say = newsplan.verdict(word, p)
+        bars = bars_of.get(sym) or []
+        p = newsplan.plan(side, bars, t, ltp)
+        today_in = p and "first 15-min" in p.get("basis", "")
+        w = newsplan.retest_watch(side, bars, t, p["entry"]) if today_in else None
+        if word == "small":
+            v, say, lv = "no", "Too small for this company to move it. No trade on the news.", None
+        elif not p:
+            v, say, lv = "wait", "Levels come after the desk's first scan of the day.", None
+        elif not w:
+            v, lv = "watch", None
+            say = (f"Before the open. From 9:30 the desk watches the first 15-minute candle's {'high' if side == 'BUY' else 'low'}"
+                   f" (now {'above' if side == 'BUY' else 'below'} {p['entry']:,.2f} = yesterday's {'high' if side == 'BUY' else 'low'}):"
+                   " a break, a retest that holds, then the alert.") if t.weekday() < 5 and t.hour < 10 else \
+                "Outside market hours: the desk watches for the break and retest in the next session."
+        elif w["status"] == "confirmed":
+            v, say = "trade", newsplan.retest_say(side, w)
+            lv = {"side": side, "entry": w["entry"], "sl": w["sl"], "t1": w["tgt"], "t2": w["t2"], "confirm_t": w["confirm_t"]}
+        elif w["status"] in ("fake-out", "ran away"):
+            v, say, lv = "no", newsplan.retest_say(side, w), None
+        else:
+            v, say, lv = "watch", newsplan.retest_say(side, w), None
         out[sym] = {"sym": sym, "key": row.get("key"), "side": side, "size": word, "why": why, "verdict": v, "say": say,
-                    "levels": p, "opt": None}
-    for x in [x for x in out.values() if x["verdict"] in ("trade", "confirm") and x["levels"]][:6]:
+                    "levels": lv, "watch": w, "opt": None}
+    for x in [x for x in out.values() if x["verdict"] == "trade" and x["levels"]][:6]:
         try:                                           # an option for the ones worth trading (the chain is slow)
             o = best_option(x["sym"], x["side"], x["levels"])
             if o:
@@ -1493,7 +1505,6 @@ def news_loop():
                 RADAR_STATE["nse_at"] = now().strftime("%d %b %H:%M")
                 RADAR.prune()
                 RADAR.save()
-                radar_alerts()
             due = [s for s in names if time.time() - RADAR.s["swept"].get(s, 0) > 3 * 3600]
             RADAR_STATE.update(of=len(names), swept=len(names) - len(due))
             if due:
@@ -1516,11 +1527,9 @@ def news_loop():
                     RADAR_STATE["sweep_at"] = now().strftime("%d %b %H:%M")
                 RADAR.prune()
                 RADAR.save()
-                radar_alerts()
             for row in RADAR.table()[:20]:              # company values for sizing the news (one NSE request each, daily)
                 if row["top"].get("cr"):
                     radar_mcap(row["sym"], catalyst.nse_json)
-            radar_digest()
         except Exception:
             traceback.print_exc()
             RADAR_STATE["sweeping"] = False

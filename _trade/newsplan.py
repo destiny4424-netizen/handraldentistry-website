@@ -115,3 +115,52 @@ def verdict(size_word, p):
     if size_word == "big":
         return "trade", p["note"]
     return "confirm", "Medium news: trade only on the breakout. " + p["note"]
+
+
+def retest_watch(side, bars, now, level):
+    """The news trade, only after a retest (owner, 9 Dec 2026): a 15-minute candle closes past `level` (the
+    plan's entry), price comes back to it within 2 hours and no candle closes back through it, then a candle
+    closes past the retest candle: confirmed, with entry, stop (past the retest) and target. Same rules as the
+    Retest tab (retest.follow). A fake-out doesn't end it: a later clean break counts again.
+    {"status": "watching" | "waiting" | "retesting" | "confirmed" | "fake-out" | "ran away", ...}"""
+    s = 1 if side == "BUY" else -1
+    today = now.date()
+    first = next((i for i, b in enumerate(bars) if _day(b["t"]) == today), None)
+    if first is None or first == 0 or len(bars) < 30:
+        return {"status": "watching", "level": round(level, 2)}
+    A = retest.atr(bars)
+    daily = retest.daily_from(bars[:first])
+    session = (today - datetime(1970, 1, 1).date()).days
+    beyond = [lv["price"] for lv in breakout.htf_levels(daily, session) if (lv["price"] - level) * s > 0]
+    ev, i = None, first
+    while i < len(bars):
+        prev, b = bars[i - 1], bars[i]
+        if (b["c"] - level) * s > 0 and (prev["c"] - level) * s <= 0:
+            a = A[i] or abs(b["h"] - b["l"]) or 1e-9
+            ev = retest.follow(bars, i, s, lambda j: level, lambda j: level, a, beyond, "news", "News level")
+            if ev["status"] != "fake-out":
+                break
+            i = ev["fail_i"]
+        i += 1
+    if not ev:
+        return {"status": "watching", "level": round(level, 2)}
+    out = {k: ev.get(k) for k in ("status", "entry", "sl", "tgt", "rr", "break_t", "retest_t", "confirm_t")}
+    out["level"] = round(level, 2)
+    fmt = lambda t: datetime.fromtimestamp(t + 900, IST).strftime("%H:%M") if t else None
+    out.update(broke=fmt(ev.get("break_t")), retested=fmt(ev.get("retest_t")), confirmed=fmt(ev.get("confirm_t")))
+    if ev["status"] == "confirmed":
+        risk = abs(ev["entry"] - ev["sl"])
+        out["t2"] = round(max(ev["tgt"], ev["entry"] + s * 2.5 * risk) if s == 1 else min(ev["tgt"], ev["entry"] + s * 2.5 * risk), 2)
+    return out
+
+
+def retest_say(side, w):
+    """One plain line for the News card."""
+    lv, st = f"{w['level']:,.2f}", w["status"]
+    word = "above" if side == "BUY" else "below"
+    return {"watching": f"Watching {lv}: needs a 15-minute close {word} it, then a retest that holds. You'll get an alert then.",
+            "waiting": f"Broke {lv} at {w.get('broke')}: waiting for the retest (within 2 hours). Alert when it holds.",
+            "retesting": f"Retesting {lv} now (broke {w.get('broke')}). Alert when it holds and moves on.",
+            "confirmed": f"Retest held: broke {w.get('broke')}, retested {w.get('retested')}, confirmed {w.get('confirmed')}.",
+            "fake-out": f"Broke {lv} but closed back through it: fake-out. No trade unless it breaks cleanly again.",
+            "ran away": f"Broke {lv} and ran without a retest: not chased."}.get(st, "")

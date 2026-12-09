@@ -79,6 +79,33 @@ class Levels(unittest.TestCase):
         self.assertEqual(f["status"], "failed")
         self.assertEqual(newsplan.verdict("big", f)[0], "no")
 
+    def test_retest_after_the_news(self):
+        """Break of the first candle's high, back to it within 2 hours without closing below, then on: confirmed."""
+        orc = (101, 101.8, 100.9, 101.5)
+        bars = history() + today(orc, (101.5, 102.3, 101.4, 102.1),          # breaks 101.8 (closes 102.1)
+                                 (102.1, 102.2, 101.75, 101.9),             # back to 101.8, holds
+                                 (101.9, 102.6, 101.85, 102.5))             # closes past the retest high: confirmed
+        p = newsplan.plan("BUY", bars, TODAY.replace(hour=10, minute=16))
+        self.assertEqual(p["entry"], 101.8)
+        w = newsplan.retest_watch("BUY", bars, TODAY.replace(hour=10, minute=16), p["entry"])
+        self.assertEqual(w["status"], "confirmed")
+        self.assertEqual((w["entry"], w["broke"], w["retested"], w["confirmed"]), (102.5, "09:45", "10:00", "10:15"))
+        self.assertLess(w["sl"], 101.75)                                     # past the retest low and the level
+        self.assertGreater(w["t2"], w["tgt"] - 1e-9)
+        self.assertIn("Retest held", newsplan.retest_say("BUY", w))
+
+    def test_watching_waiting_and_fake_out(self):
+        orc = (101, 101.8, 100.9, 101.5)
+        at = TODAY.replace(hour=9, minute=46)
+        w = newsplan.retest_watch("BUY", history() + today(orc, (101.5, 101.7, 101.2, 101.6)), at, 101.8)
+        self.assertEqual(w["status"], "watching")                            # no close above yet
+        self.assertIn("You'll get an alert", newsplan.retest_say("BUY", w))
+        w = newsplan.retest_watch("BUY", history() + today(orc, (101.5, 102.6, 101.9, 102.5)), at, 101.8)
+        self.assertEqual(w["status"], "waiting")                             # broke, no retest yet: no trade yet
+        w = newsplan.retest_watch("BUY", history() + today(orc, (101.5, 102.3, 101.4, 102.1), (102.1, 102.2, 101.0, 101.2)),
+                                  at.replace(minute=59), 101.8)
+        self.assertEqual(w["status"], "fake-out")                            # closed back below
+
     def test_too_little_history(self):
         self.assertIsNone(newsplan.plan("BUY", history()[:20], TODAY))
 

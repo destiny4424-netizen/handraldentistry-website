@@ -625,3 +625,14 @@ count once), full for a day and half for the two days after.
 - The News card shows the verdict, why, the stock and option levels and Buy/Sell buttons. A ✅ or ⚠️ plan
   that's waiting or triggered also goes to ★ Best as a candidate (source "news"), where every other check
   still applies.
+
+### News: alert only after the retest (9 Dec 2026)
+
+- No phone alert for the news itself any more, and no 8:45 AM summary (the "news" alert kind is gone).
+- A news stock big or medium enough to matter is watched with the Retest tab's rules (`newsplan.retest_watch`,
+  same `retest.follow`): level = the first 15-minute candle's high (low for bad news); a 15-minute close past
+  it, a pull back to the level that holds, then a confirming close. A fake-out doesn't end the watch; a later
+  break is followed again.
+- News card: 👀 watching for the retest (no levels yet), ✅ retest held: trade (entry, stop-loss, targets,
+  option and Buy/Sell buttons), ⛔ no trade (too small, fake-out at the close, or ran away).
+- Only a ✅ stock goes to ★ Best, and it sends one "Retest confirmed (news)" alert (kind "retest") that day.

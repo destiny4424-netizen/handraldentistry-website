@@ -130,9 +130,9 @@ def candidates(view, klb, retest_rows, news_trades=()):
                         "t1": r["tgt"], "t2": _t2(r["entry"], r["tgt"]), "src": ["retest"], "base": 70})
     for n in news_trades or []:                                   # a stock in the news, big enough, at its levels
         p = n.get("levels")
-        if n.get("verdict") in ("trade", "confirm") and p and p.get("status") in ("waiting", "triggered"):
+        if n.get("verdict") == "trade" and p:                    # only once its break and retest held
             add(intra, {"sym": n["sym"], "key": n.get("key"), "side": n["side"], "entry": p["entry"], "sl": p["sl"],
-                        "t1": p["t1"], "t2": p["t2"], "src": ["news"], "base": 70 if n["verdict"] == "trade" else 60,
+                        "t1": p["t1"], "t2": p["t2"], "src": ["news"], "base": 75 if n.get("size") == "big" else 65,
                         "opt": n.get("opt")})
     weak = []                                                     # HTF-KLB score bands losing lately (1R vs -1R)
     try:

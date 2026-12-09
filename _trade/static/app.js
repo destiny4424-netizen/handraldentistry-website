@@ -1956,14 +1956,14 @@ function renderRadar(el) {
   if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
   const rows = v.rows || [];
   S.nwList = rows;
-  const VERD = {trade: ['✅', 'Trade'], confirm: ['⚠️', 'Trade on the breakout only'], wait: ['⏳', 'Wait'], no: ['⛔', 'No trade']};
+  const VERD = {trade: ['✅', 'Retest held: trade'], watch: ['👀', 'Watching for the retest'], wait: ['⏳', 'Wait'], no: ['⛔', 'No trade']};
   const planHtml = (x, i) => {
     const p = x.plan; if (!p) return '';
     const [ic, word] = VERD[p.verdict] || ['', ''];
-    const lv = p.levels, show = lv && p.verdict !== 'no';
+    const lv = p.levels, show = lv && p.verdict === 'trade';
     const x2 = show ? Object.assign({}, lv, {sym: x.sym, key: x.key, opt: p.opt}) : null;
     return `<div class="np np-${p.verdict}">
-      <div class="np-v"><b>${ic} ${word}${show ? ` · ${lv.side === 'BUY' ? 'BUY' : 'SELL'}` : ''}</b> <span class="muted small">${esc(p.size)} news</span></div>
+      <div class="np-v"><b>${ic} ${word} · ${p.side === 'BUY' ? 'BUY' : 'SELL'}</b> <span class="muted small">${esc(p.size)} news</span></div>
       <div class="small">${esc(p.why)}.</div><div class="small">${esc(p.say)}</div>
       ${show ? bxLevels('Stock', x2) + (p.opt ? bxLevels(esc(p.opt.label) + (p.opt.lot ? ` <span class="muted">· lot ${p.opt.lot}</span>` : ''), p.opt, p.opt.key) : '') +
         `<div class="bx-btns">${x.key ? `<button class="${lv.side === 'BUY' ? 'b-buy' : 'b-sell'}" data-nps="${i}">${lv.side === 'BUY' ? 'Buy' : 'Sell'} stock</button>` : ''}
@@ -1979,7 +1979,7 @@ function renderRadar(el) {
         <b class="bx-px" ${x.key ? `data-q="${esc(x.key)}"` : ''}>${px(S.quotes[x.key]?.ltp)}</b></div>
       ${planHtml(x, i)}
       ${x.items.slice(0, 2).map(story).join('')}</div>`).join('')}</div>` : '<div class="muted bx-empty">No F&amp;O stock has news that moves a stock right now.</div>'}
-    <div class="muted small sc-day">News score: order wins, strong results, upgrades, buybacks add; weak results, SEBI or USFDA action, downgrades, promoter selling take off. Full for a day, half for two more. ★ Best adds it to a setup the same way, or takes it off one against it. Size: an order or deal against the company's value (3%+ big, 1–3% medium, under 1% too small to trade). Levels: before the open, yesterday's high (low for bad news); from 9:30 the first 15-minute candle's breakout.</div>`;
+    <div class="muted small sc-day">News score: order wins, strong results, upgrades, buybacks add; weak results, SEBI or USFDA action, downgrades, promoter selling take off. Full for a day, half for two more. ★ Best adds it to a setup the same way, or takes it off one against it. Size: an order or deal against the company's value (3%+ big, 1–3% medium, under 1% too small to trade). Trade: from 9:30 the first 15-minute candle's high (low for bad news) must break, be retested and hold, like the Retest tab; only then the levels and the alert.</div>`;
 }
 function renderScreener() {
   const v = S.sc, seg = S.scSeg, el = $('#scBody');

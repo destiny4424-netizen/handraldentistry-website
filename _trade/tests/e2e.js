@@ -641,8 +641,9 @@ function check(ok, what) {
     'screener: News sizes an order against the company (₹2,500 cr on SBIN: too small, no trade)');
   const rel = await page.textContent('#scBody [data-nwi="1"]');
   check(/RELIANCE/.test(rel) && /medium news/.test(rel) && /Strong results, news score \+5/.test(rel) &&
-    (/No trade/.test(rel) || (/(Trade on the breakout only|Wait|Trade)\s*· BUY/.test(rel) && /Stock\s*Entry\s*[\d,.]+\s*SL/.test(rel))),
-    'screener: a medium-sized story gets a verdict, and levels (entry, stop-loss, targets) unless it says no trade');
+    (/No trade · BUY/.test(rel) || (/Watching for the retest · BUY/.test(rel) && !/Stock\s*Entry/.test(rel)) ||
+     (/Retest held: trade · BUY/.test(rel) && /Stock\s*Entry\s*[\d,.]+\s*SL/.test(rel))),
+    'screener: a stock in the news is watched for its retest; levels (entry, stop-loss, targets) only once it holds');
   await shot('33d-news');
   const st = await page.evaluate(async () => { const x = await api('/api/status'); return {build: x.build, same: S.version === x.version + '|' + x.build}; });
   check(/^[0-9a-f]{12}$/.test(st.build || '') && st.same,
