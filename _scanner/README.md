@@ -35,6 +35,12 @@ your Dhan account, and ranks the strongest bullish and bearish setups.
 - **Ranked lists:** the top 20 bullish and top 20 bearish stocks, strongest first.
 - **Strength map:** how many stocks are choppy and how many are strong, on each side.
 - **Chart:** recent candles with the order block zone, support, resistance and the liquidity level.
+- **Pivots & trend (on every chart, tick box above the chart):** the pivot levels **P, R1–R5 and S1–S5** from the
+  previous day's high, low and close (on daily charts: the previous week's), shown when they are near the price; a
+  **trend line** (Supertrend, ATR 10 × 3) that is green under price in an uptrend and red over it in a downtrend; and a
+  **Trend up / Trend down** marker on the candle where the trend turns. The line above the chart says which way the
+  trend is, since when, and where the price is among the pivots ("between R1 and R2"). The tick box is remembered.
+  Code: `pivots.py` (tests: `tests/test_pivots.py`).
 - **HTF Key Level Breakouts (15 min):** a second tab lists stocks whose 15-minute candle has closed
   through a higher-timeframe level. The levels are the previous day high/low, the previous week high/low,
   and daily swing highs/lows from the last 60 days.

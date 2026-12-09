@@ -53,6 +53,7 @@ import market
 import options
 import orb
 import picks
+import pivots
 import risk
 import trades
 
@@ -1795,8 +1796,9 @@ def bullion_payload(symbol):
         m = next((x for x in (STATE.get("bullion") or {}).get("metals", []) if x["symbol"] == symbol), None)
     if not candles or not m:
         return None
+    view = candles[-180:]
     return {"symbol": symbol, "price": m["price"], "pct": m["pct"], "side": "bull", "bullion": m,
-            "candles": [{k: x[k] for k in "tohlcv"} for x in candles[-180:]]}
+            "candles": [{k: x[k] for k in "tohlcv"} for x in view], "ind": pivots.indicator(candles, view[0]["t"])}
 
 
 BACKTEST = {"status": "idle", "message": ""}
@@ -3009,7 +3011,7 @@ def chart_payload(symbol, side):
     view = candles[-90:]
     offset = len(candles) - len(view)
     return {"symbol": symbol, "price": res["price"], "pct": res["pct"], "side": ob["side"],
-            "candles": view,
+            "candles": view, "ind": pivots.indicator(candles, view[0]["t"]),
             "zone": {"top": ob["top"], "bottom": ob["bottom"], "start": max(0, ob["index"] - offset)},
             "support": ob["support"], "resistance": ob["resistance"], "liquidity": ob["liquidity"],
             "score": ob["score"], "tests": ob["tests"]}
@@ -3023,7 +3025,7 @@ def pick_payload(symbol, book=None):
     c, candles = item
     view = candles[-90:]
     return {"symbol": symbol, "price": c["price"], "pct": c["pct"], "side": c["side"], "pick": c,
-            "candles": [{k: x[k] for k in "tohlcv"} for x in view]}
+            "candles": [{k: x[k] for k in "tohlcv"} for x in view], "ind": pivots.indicator(candles, view[0]["t"])}
 
 
 def breakout_payload(symbol):
@@ -3037,7 +3039,7 @@ def breakout_payload(symbol):
     span = hi - lo
     near = [l for l in levels if lo - span * .5 <= l["price"] <= hi + span * .5]
     return {"symbol": symbol, "price": res["price"], "pct": res["pct"], "side": st["side"],
-            "candles": [{k: c[k] for k in "tohlcv"} for c in view],
+            "candles": [{k: c[k] for k in "tohlcv"} for c in view], "ind": pivots.indicator(c15, view[0]["t"]),
             "breakout_index": st["index"] - (len(c15) - len(view)) if st["index"] >= len(c15) - len(view) else None,
             "level": st["level"], "level_price": st["level_price"], "status": st["status"],
             "stop": st["stop"], "target": st["target"], "vol_ratio": st["vol_ratio"],

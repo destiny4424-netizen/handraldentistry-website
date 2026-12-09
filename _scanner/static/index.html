@@ -349,6 +349,9 @@
   .detail .dhead { padding: 10px 12px 4px; margin: 0; }
   .detail .levels { padding: 0 12px 12px; }
   .ohlc { padding: 0 12px 6px; font: 12px var(--mono); color: var(--muted); min-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .indbar { padding: 0 12px 6px; font: 12px var(--mono); color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+  .indbar label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; color: var(--text); }
+  .indbar input { width: 14px; height: 14px; margin: 0; } .indbar .up { color: var(--bull); } .indbar .dn { color: var(--bear); }
   .ohlc b { color: var(--text); font-weight: 600; margin-right: 8px; } .ohlc .up { color: var(--bull); } .ohlc .dn { color: var(--bear); }
   .chartwrap { position: relative; background: var(--bg); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   #chart { height: 470px; background: var(--bg); }
@@ -720,6 +723,7 @@
       <a class="tvbtn" id="tvLink" target="_blank" rel="noopener" onclick="tvCopy(event)" hidden>Open in TradingView ↗</a>
     </div>
     <div class="ohlc" id="ohlc"></div>
+    <div class="indbar"><label><input type="checkbox" id="indOn" checked> Pivots &amp; trend</label><span id="indInfo"></span></div>
     <div class="chartwrap"><div id="lwc"></div><canvas id="chart"></canvas><canvas id="chartOv"></canvas></div>
     <div class="levels">
       <div><span id="n1">Order block</span><b id="lZone">—</b></div>
@@ -1225,7 +1229,10 @@ $("chartOv").addEventListener("touchstart", crosshair, { passive: true });
 $("chartOv").addEventListener("mouseleave", () => { const [ctx, w, h] = setupCanvas($("chartOv")); ctx.clearRect(0, 0, w, h); if (chartGeom) showOhlc(chartGeom.c.length - 1); });
 
 // ---------- TradingView Lightweight Charts ----------
-let lwc = null, lwcSeries = null, lwcLines = [], lwcData = [];
+let lwc = null, lwcSeries = null, lwcLines = [], lwcData = [], lwcUp = null, lwcDn = null, lastChart = null;
+const indOn = v => { try { if (v !== undefined) localStorage.setItem("indOn", v ? "1" : "0"); return localStorage.getItem("indOn") !== "0"; } catch (e) { return true; } };
+$("indOn").checked = indOn();
+$("indOn").onchange = () => { indOn($("indOn").checked); lwcShow(lastChart); };
 const IST_OFF = 19800;                                 // the chart shows times as given: shift UTC to IST
 function lwcInit() {
   if (lwc || !window.LightweightCharts) return;
@@ -1242,6 +1249,9 @@ function lwcInit() {
   });
   lwcSeries = lwc.addCandlestickSeries({ upColor: "#2fa37d", downColor: "#d9534f", borderVisible: false,
                                          wickUpColor: "#2fa37d", wickDownColor: "#d9534f" });
+  const trendOpts = { lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
+  lwcUp = lwc.addLineSeries({ ...trendOpts, color: "#2fa37d", title: "" });
+  lwcDn = lwc.addLineSeries({ ...trendOpts, color: "#d9534f", title: "" });
   lwc.subscribeCrosshairMove(p => {
     const k = p && p.time && p.seriesData ? p.seriesData.get(lwcSeries) : null;
     lwcLegend(k ? { t: p.time, o: k.open, h: k.high, l: k.low, c: k.close } : null);
@@ -1275,6 +1285,7 @@ function tvSettings() { $("tvModeTxt").textContent = { app: "opens the TradingVi
 tvSettings(); $("tvHint").hidden = !isIOS;
 function lwcShow(d) {
   lwcInit();
+  lastChart = d;
   const tv = $("tvLink");
   if (d) {
     const sym = d.bullion ? `MCX:${d.symbol}1!` : "NSE:" + d.symbol.replace(/[&-]/g, "_"), web = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(sym)}`;
@@ -1290,7 +1301,7 @@ function lwcShow(d) {
   else tv.hidden = true;
   if (!lwc) return;
   lwcLines.forEach(l => lwcSeries.removePriceLine(l)); lwcLines = [];
-  if (!d) { lwcSeries.setData([]); lwcSeries.setMarkers([]); lwcData = []; $("ohlc").innerHTML = ""; return; }
+  if (!d) { lwcSeries.setData([]); lwcSeries.setMarkers([]); lwcUp.setData([]); lwcDn.setData([]); lwcData = []; $("ohlc").innerHTML = ""; $("indInfo").innerHTML = ""; return; }
   lwcData = d.candles.map(k => ({ time: k.t + IST_OFF, open: k.o, high: k.h, low: k.l, close: k.c }));
   lwcSeries.setData(lwcData);
   const line = (price, color, title, style = 2, width = 1) => {
@@ -1325,9 +1336,40 @@ function lwcShow(d) {
     line(d.zone.top, col, "OB top", 0); line(d.zone.bottom, col, "OB bottom", 0);
     line(d.support, "#8d8a83", "Support"); line(d.resistance, "#8d8a83", "Resistance"); line(d.liquidity, "#c9a45c", "Liquidity");
   }
+  lwcIndicator(d, line, marks);
+  marks.sort((a, b) => a.time - b.time);
   lwcSeries.setMarkers(marks);
   lwc.timeScale().fitContent();
   lwcLegend(null);
+}
+
+// Pivot levels (P, R1-R5, S1-S5 from the previous day, or week on daily charts) and the trend line
+// (Supertrend 10, 3) with a marker on each candle where the trend turns. Server side: pivots.py.
+function lwcIndicator(d, line, marks) {
+  const ind = d.ind, on = indOn();
+  const empty = () => { lwcUp.setData([]); lwcDn.setData([]); };
+  if (!ind || !on) { empty(); $("indInfo").innerHTML = ""; return; }
+  const daily = ind.basis === "Week", when = t => daily ? istDay(t) : istHM(t);
+  // Only the levels near the candles, so the chart doesn't shrink to fit far-away levels.
+  const lo = Math.min(...d.candles.map(k => k.l)), hi = Math.max(...d.candles.map(k => k.h)), pad = (hi - lo) * .15;
+  const px = d.candles[d.candles.length - 1].c, sorted = [...ind.pivots].sort((a, b) => a.price - b.price);
+  const above = sorted.find(p => p.price > px), below = [...sorted].reverse().find(p => p.price <= px);
+  const near = ind.pivots.filter(p => p.name === "P" || p === above || p === below || (p.price >= lo - pad && p.price <= hi + pad));
+  near.forEach(p => line(p.price, p.name === "P" ? "#c9a45c" : p.name[0] === "R" ? "rgba(224,106,102,.75)" : "rgba(87,196,154,.75)", p.name, 1, 1));
+  const up = [], dn = [];
+  ind.trend.forEach(x => {
+    const t = x.t + IST_OFF;
+    (x.up ? up : dn).push({ time: t, value: x.v });
+    (x.up ? dn : up).push({ time: t });                // a gap in the other colour
+  });
+  lwcUp.setData(up); lwcDn.setData(dn);
+  ind.flips.forEach(f => marks.push({ time: f.t + IST_OFF, position: f.up ? "belowBar" : "aboveBar",
+    color: f.up ? "#2fa37d" : "#d9534f", shape: "circle", text: f.up ? "Trend up" : "Trend down" }));
+  const s = ind.state, bits = [];
+  if (s) bits.push(`Trend <span class="${s.up ? "up" : "dn"}">${s.up ? "▲ up" : "▼ down"}</span> since ${when(s.since)} · line ${fmt(s.line)}`);
+  const P = ind.pivots.find(p => p.name === "P");
+  if (P) bits.push(`${ind.basis} pivot ${fmt(P.price)} · price ${ind.where}`);
+  $("indInfo").innerHTML = bits.join(" &nbsp;·&nbsp; ");
 }
 
 // ---------- Performance ----------
