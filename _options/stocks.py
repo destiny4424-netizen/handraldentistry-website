@@ -44,7 +44,7 @@ import retest
 
 IST = timezone(timedelta(hours=5, minutes=30))
 SETTINGS = {"min_score": 60, "min_rvol": 1.5, "max_open": 3, "max_sector": 2, "max_losses": 2,
-            "late_min": 15, "room_r": 1.5, "last_entry": 14 * 60 + 45, "square_off": 15 * 60 + 15}
+            "late_min": 15, "room_r": 1.5, "stop_atr": 1.0, "wild_x": 2.0, "last_entry": 14 * 60 + 45, "square_off": 15 * 60 + 15}
 TRIGGERED = ("Triggered", "T1 hit")
 
 
@@ -61,6 +61,27 @@ def equity_costs(buy, sell, qty):
 
 def hhmm_ts(ts):
     return datetime.fromtimestamp(ts, IST).strftime("%H:%M")
+
+
+def calm_stop(bars, ev, side, cfg=SETTINGS):
+    """The volatility guard on a confirmed retest: {"ok", "sl", "why"}.
+    - the last 4 fifteen-minute candles average `wild_x` (2) × the stock's ATR(14) or more: too wild, not taken
+    - the stop goes no nearer than `stop_atr` (1) × ATR from the entry (the retest's stop if that is further), so one
+      ordinary candle can't take it out; the books size on the stop, so the rupee risk stays the same"""
+    sl = ev["sl"]
+    a = [x for x in retest.atr(bars or []) if x] if bars else []
+    if not a:
+        return {"ok": True, "sl": sl}
+    atr = a[-1]
+    usual = a[-5] if len(a) >= 5 else atr                    # the ATR before the last hour (it rises with wild candles)
+    recent = [b["h"] - b["l"] for b in bars[-4:]]
+    size = sum(recent) / len(recent)
+    if size >= cfg["wild_x"] * usual:
+        return {"ok": False, "why": f"too volatile: the last hour's candles are {size / usual:.1f}× their usual size"}
+    far = cfg["stop_atr"] * atr
+    if abs(ev["entry"] - sl) < far:
+        sl = ev["entry"] - side * far
+    return {"ok": True, "sl": round(sl, 2), "atr": round(atr, 2)}
 
 
 def chain_view(data, spot, near=5):
@@ -227,8 +248,12 @@ class Engine:
         if now_ts - done > self.cfg["late_min"] * 60:
             v.update(decision="skipped", why=f"retest confirmed at {hhmm_ts(done)}, too long before it was seen to chase")
             return []
-        risk = abs(ev["entry"] - ev["sl"])
-        plan = dict(row, entry=ev["entry"], sl=ev["sl"], t1=round(ev["entry"] + side * self.cfg["room_r"] * risk, 2))
+        g = calm_stop(bars, ev, side, self.cfg)
+        if not g["ok"]:
+            v.update(decision="skipped", why=f"retest confirmed, but {g['why']}")
+            return []
+        risk = abs(ev["entry"] - g["sl"])
+        plan = dict(row, entry=ev["entry"], sl=g["sl"], t1=round(ev["entry"] + side * self.cfg["room_r"] * risk, 2))
         v["checks"] = checks(plan, chain_of(row), self._book(), self.cfg)
         failed = [c["name"] for c in v["checks"] if not c["ok"]]
         if failed:

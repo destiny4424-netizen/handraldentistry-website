@@ -35,6 +35,9 @@ class Calendar(unittest.TestCase):
         self.assertEqual(events.on(date(2026, 12, 9))[0]["when"], "12:30 AM IST (after midnight)")   # US winter time
 
 
+LIVE = {"open_target": True, "reading": True, "calm": True}     # the rules the live watcher uses
+
+
 class EntriesPause(unittest.TestCase):
     def test_no_entry_inside_the_window_in_backtest_and_live(self):
         days = bt.demo_days(40, spot=59000.0, step=100, cycle="MONTH", seed=21)
@@ -42,12 +45,12 @@ class EntriesPause(unittest.TestCase):
         found = False
         for d in trading:
             exp = bt.expiry_for(d, trading, "MONTH")
-            free, _ = bt.replay_buys(d, days[d], exp, 35, step=100)
+            free, _ = bt.replay_buys(d, days[d], exp, 35, step=100, **LIVE)
             if not free:
                 continue
             t = free[0]
             win = [(t["m_in"] - 10, t["m_in"] + 10)]          # an "announcement" right on that entry
-            held, _ = bt.replay_buys(d, days[d], exp, 35, step=100, blocked=win)
+            held, _ = bt.replay_buys(d, days[d], exp, 35, step=100, blocked=win, **LIVE)
             self.assertFalse(any(win[0][0] <= x["m_in"] <= win[0][1] for x in held))
             w = lw.Watcher("BANKNIFTY", None, 100, blocked=lambda day: win)
             alerts = []

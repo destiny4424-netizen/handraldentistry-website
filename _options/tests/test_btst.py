@@ -105,7 +105,9 @@ class PlanAndExits(unittest.TestCase):
         self.assertIsNone(btst.exit_check(pos, btst.FIRST, 26350, 260, True))           # in profit: held, target open
         self.assertIsNone(btst.exit_check(pos, btst.FIRST, 26260, 195, True))
         self.assertIsNone(btst.exit_check(pos, 12 * 60, 26400, 300, False))             # still running at noon
-        self.assertEqual(btst.exit_check(pos, 9 * 60 + 25, 26240, 190, False), "stop")  # back below the entry close
+        self.assertIsNone(btst.exit_check(pos, 9 * 60 + 25, 26240, 190, False))         # a small dip under the entry close: held
+        self.assertEqual(btst.stop_level(pos), 26210.6)                                 # half of a 0.3% overnight move below it
+        self.assertEqual(btst.exit_check(pos, 9 * 60 + 25, 26200, 170, False), "stop")
         self.assertEqual(btst.exit_check(pos, btst.TIME_EXIT, 26270, 205, False), "15:15")
         # read on each candle: up one gap-width, a higher low, then a close below it -> out at once
         pos = dict(pos, gap=100.0)
@@ -114,7 +116,8 @@ class PlanAndExits(unittest.TestCase):
         self.assertIn("26,340", pos["read"])
         self.assertIsNone(btst.exit_check(dict(pos), 10 * 60, 26400, 260, False, closes[:5]))   # trend intact: held
         put = {"kind": "PE", "px_in": 200.0, "index_in": 25750}
-        self.assertEqual(btst.exit_check(put, 9 * 60 + 20, 25760, 190, False), "stop")
+        self.assertIsNone(btst.exit_check(put, 9 * 60 + 20, 25760, 190, False))
+        self.assertEqual(btst.exit_check(put, 9 * 60 + 20, 25800, 170, False), "stop")
 
 
 class Backtest(unittest.TestCase):
@@ -166,7 +169,8 @@ class LiveTwoDays(unittest.TestCase):
         self.assertTrue(st["today"]["NIFTY"]["final"])
         entry = next(h for h in s.alert_history() if h["title"].startswith("BOUGHT") and "26250 CE" in h["title"])
         self.assertIn("BTST", entry["detail"])
-        self.assertEqual(entry["body"], "Stop NIFTY 26,250 (fixed) · Target open")
+        self.assertEqual(entry["body"], f"Stop NIFTY {round(btst.stop_level(pos)):,} (fixed) · Target open")
+        self.assertLess(btst.stop_level(pos), 26250)                                   # below the entry close, not on it
         # the owner's rule (fixed stop, open target) has no reward:risk gate, so the paper account buys it too
         self.assertEqual(len([p for p in s.PAPER.report()["open"] if p["setup"] == "btst"]), 1)
 

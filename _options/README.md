@@ -89,7 +89,8 @@ A sixth setup, in `btst.py`, shown on Trade plans ("Overnight") and replayed in 
   at least 5 days away (NIFTY on Monday: next week's; BANK NIFTY in the final week: next month's). Why 5 days: holding
   overnight costs about 30% of an ATM premium with one day left, 11% with five, 7% with eight, and up to 23% over a weekend.
 - **Size:** the premium lost if the index gaps one overnight standard deviation against the trade.
-- **Next day:** sold at once on a 5-minute close back through the entry close (the fixed stop), or when the reading
+- **Next day:** sold at once on a 5-minute close more than half an overnight standard deviation back through the
+  entry close (the fixed stop), or when the reading
   of next day's candles says the move is over (see Exits below), otherwise at 15:15.
 - **Alerts and paper account:** an entry alert at about 15:20 and an exit alert the next day. The paper account takes both,
   and its stale-position rule leaves overnight trades alone.
@@ -131,6 +132,18 @@ per account (Paper account and Stocks tabs).
     (walls and near-the-money OI); the stop and 15:15 are checked on live prices every 30 seconds.
   - **BTST/STBT:** on next day's 5-minute candles and chain (no wall rule); stop = a close back through the entry close.
   - The exit notification says why, e.g. `Trend broken: closed 26,105, below the last higher low 26,120`.
+- **Volatility guard (entries and stops):** entering on the first touch with a tight stop got stopped out by ordinary
+  swings when the market was jumpy, so:
+  - **Index options** (`calm_entry` in `optionbacktest.py`): no entry on a candle closing before 9:50; a trigger needs a
+    second 5-minute close still beyond the entry level (the entry is that close); "noise" = the average 5-minute move of
+    the last 30 minutes, "normal" = the day's expected move per 5-minute candle; at 2.5× normal or more nothing new is
+    taken; the stop is at least 2.5 × the noise from the entry (the wall's stop if that is further).
+  - **Stocks** (`calm_stop` in `stocks.py`): no entry when the last hour's 15-minute candles average 2× the stock's
+    usual ATR or more; the stop is at least 1 × ATR(14) from the entry (the retest's stop if that is further).
+  - **BTST/STBT:** the stop is half an overnight standard deviation beyond the entry close, not on it.
+  - Sizing is from the stop, so a wider stop means fewer lots (shares) and the same rupee risk.
+  - The Backtest tab shows "Volatility guard + read (live rule)" first, next to "Read, no guard", so the two can be
+    compared on real data.
 - **Skipped trades** are listed with the reason. "Today's risk" on each account shows the loss limit, the day's P&L, the
   risk in open trades, what's left, and the capital in use.
 
