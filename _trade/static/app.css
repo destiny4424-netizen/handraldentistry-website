@@ -484,3 +484,4 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .np-no { background: var(--downbg); }
 .np-wait, .np-confirm { background: var(--warnbg); }
 .np-v { font-size: 17px; margin-bottom: 4px; }
+.np-watch { background: var(--warnbg); }
