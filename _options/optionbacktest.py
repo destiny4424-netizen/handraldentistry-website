@@ -289,8 +289,10 @@ def _strike_for(entry_x, kind, step=ol.STEP):
 
 
 def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(), open_target=False, reading=False,
-                calm=False):
-    """Trades of the four wall setups on one day. calm (the live rule): the volatility guard (see calm_entry). open_target: the stop stays where it was set and there is no target.
+                calm=False, trend=False):
+    """Trades of the four wall setups on one day. trend (the live rule): the day's trend (day_trend) blocks the wall
+    setups that fight it, a trade with the trend is only given up on a close back across the day's average, and the
+    trend's own pullback setup runs too (replay_pullbacks: sell on rise / buy on dip). calm (the live rule): the volatility guard (see calm_entry). open_target: the stop stays where it was set and there is no target.
     reading (with open_target: the owner's live rule): after entry each 5-minute candle is read (exitread.py: higher low
     broken, sharp reversal candle, rejected at the wall, option writers building against it) and the trade exits on
     the first sign, else at its fixed stop or 15:15. blocked: [(first, last)] candle minutes with no new entry
@@ -305,6 +307,7 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
     setups = ol.buy_setups(s0, lv["dcw"], lv["dpw"], lv["pain"], lv["move"], lv["dcws"], lv["dpws"], reach=lv["day"],
                            step=step)
     trades = []
+    allc = [b[1] for b in bars]                               # every close from 9:15: the day's trend and average
     for key, L in setups.items():
         up = L["kind"] == "CE"
         wall = lv["dpw"] if key in ("bounce", "breakdown") else lv["dcw"]
@@ -313,8 +316,10 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
         last_entry = EXPIRY_LAST if zero else LAST_ENTRY
         prev = s0
         hist = [s0]
-        for m, s, ch in bars[at + 1:]:
+        for j, (m, s, ch) in enumerate(bars[at + 1:], at + 1):
             hist.append(s)
+            tr = day_trend(allc[:j + 1]) if trend else None
+            against = tr == ("down" if up else "up")          # this setup would fight the day's trend
             if pos is None:
                 if m > last_entry:
                     break
@@ -324,11 +329,12 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
                     held = (s > L["entry"]) if up else (s < L["entry"])
                     if any(lo <= m <= hi for lo, hi in blocked):
                         held = False                          # the confirming candle is inside an announcement window
-                    g = calm_entry(hist, s, L, lv, m) if held else None
+                    g = calm_entry(hist, s, L, lv, m) if held and not against else None
                     if g and g["ok"]:
                         pos = _open(day, m, s, ch, L, g["sl"], lv, expiry, step, up)
                         if pos is None:
                             break
+                        pos["with"] = tr == ("up" if up else "down")
                     prev = s
                     continue
                 fire = False
@@ -353,6 +359,8 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
                 prev = s
                 if fire and any(lo <= m <= hi for lo, hi in blocked):
                     fire = False                              # a scheduled announcement: no new entry now
+                if fire and against:
+                    fire = False                              # e.g. buying calls off the put wall on a falling day
                 if fire and calm:
                     waiting = m >= EARLIEST - 5               # the confirming candle closes 9:45 at the earliest
                     continue
@@ -372,7 +380,8 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
                 why = "stop"
             elif not open_target and ((s >= L["target"]) if up else (s <= L["target"])):
                 why = "target"
-            elif reading and m < SQUARE_OFF and (r := read_trade(pos, L, lv, up)):
+            elif reading and m < SQUARE_OFF and (r := read_trade(pos, L, lv, up,
+                                                                  avg=_avg(allc[:j + 1]) if pos.get("with") else None)):
                 why, pos["read"] = r["why"], r["text"]
             elif time_stop and m - pos["m"] >= 20 and ((s - pos["s"]) if up else (pos["s"] - s)) < L["buf"]:
                 why = "time stop"
@@ -386,6 +395,8 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
                 break
         if pos:                                               # data ended before 15:15
             trades.append(_close(day, key, L, lv, pos, bars[-1][0], bars[-1][1], pos["last"], "day end", lot))
+    if trend:
+        trades += replay_pullbacks(day, bars, expiry, lot, at, lv, step, blocked, calm, reading)
     for t in trades:
         t["expiry_day"] = expiry == day
         if open_target:
@@ -399,18 +410,128 @@ def _close(day, key, L, lv, pos, m, s, px, why, lot):
     return {"date": day.isoformat(), "setup": key, "leg": f"BUY {int(pos['k'])} {L['kind']}",
             "in": f"{pos['m'] // 60:02d}:{pos['m'] % 60:02d}", "out": f"{m // 60:02d}:{m % 60:02d}",
             "nifty_in": round(pos["s"], 1), "nifty_out": round(s, 1), "px_in": round(pos["px"], 2), "px_out": round(px, 2),
-            "sl": round(pos["sl"]), "target": round(L["target"]), "wall_c": lv["dcw"], "wall_p": lv["dpw"],
+            "sl": round(pos["sl"]), "target": round(L["target"]) if L.get("target") is not None else None, "wall_c": lv["dcw"], "wall_p": lv["dpw"],
             "why": why, "net": round(net), "r": round((px - pos["px"]) / pos["risk"], 2), "mins": m - pos["m"],
             "risk_lot": round(pos["risk"] * lot), "m_in": pos["m"], "m_out": m, **({"read": pos["read"]} if pos.get("read") else {})}
 
 
-def read_trade(pos, L, lv, up):
-    """exitread.read() on an open index trade: closes and near-the-money OI since entry; the wall still ahead of it."""
+def read_trade(pos, L, lv, up, avg=None):
+    """exitread.read() on an open index trade: closes and near-the-money OI since entry; the wall still ahead of it.
+    avg: the day's average now, for a trade with the day's trend (exits on a close back across it, not on a rally)."""
     side = 1 if up else -1
     wall = lv["dcw"] if up else lv["dpw"]
     if wall is None or (wall - pos["s"]) * side <= L["buf"]:
         wall = None                                           # already through it: nothing in the way
-    return exitread.read(pos["closes"], side, abs(pos["s"] - pos["sl"]), oi=pos["oi"], wall=wall, buf=L["buf"])
+    return exitread.read(pos["closes"], side, abs(pos["s"] - pos["sl"]), oi=pos["oi"], wall=wall, buf=L["buf"], avg=avg)
+
+
+# ── The day's trend, and its pullback setup (trend=True: the live rule) ──
+OPEN_BARS = 6                 # the opening range: the first six 5-minute closes (9:20 … 9:45)
+PULL_MAX = 2                  # at most two pullback trades a day in the trend's direction
+
+
+def _avg(closes):
+    return sum(closes) / len(closes)
+
+
+def day_trend(closes):
+    """"down", "up" or None (a range day), from the 5-minute closes since 9:15:
+    down = the day's average (TWAP of closes) is falling over the last 30 minutes, the day has closed below its
+    opening range, and price hasn't taken back the opening range's high. Up is the mirror."""
+    if len(closes) <= OPEN_BARS + 1:
+        return None
+    avg, avg_then = _avg(closes), _avg(closes[:-6] or closes[:1])
+    hi, lo = max(closes[:OPEN_BARS]), min(closes[:OPEN_BARS])
+    later, last = closes[OPEN_BARS:], closes[-1]
+    if avg < avg_then and min(later) < lo and last < hi:
+        return "down"
+    if avg > avg_then and max(later) > hi and last > lo:
+        return "up"
+    return None
+
+
+def replay_pullbacks(day, bars, expiry, lot, at, lv, step, blocked=(), calm=True, reading=True):
+    """Sell on rise (a down day) and buy on dip (an up day), on 5-minute closes:
+      1. the day's trend is set (day_trend)
+      2. a pullback against it of at least one buffer, reaching the day's average (within a buffer)
+      3. a close that turns back with the trend, back on the trend's side of the average -> trigger (with calm: the next
+         close must keep going) -> buy the put (call) at that close
+      stop: one buffer past the pullback's extreme (the volatility guard can only move it further); exits: the fixed stop,
+      a close back across the day's average (trend over), a sharp reversal, the option writers, expiry-day idle, 15:15.
+    A pullback that runs more than two buffers past the average resets. At most PULL_MAX trades a side a day."""
+    allc = [b[1] for b in bars]
+    buf = ol.buffer_pts(lv["day"], step)
+    zero = calm and expiry == day
+    last_entry = EXPIRY_LAST if zero else LAST_ENTRY
+    out = []
+    for d, kind, key in ((-1, "PE", "sor"), (1, "CE", "bod")):
+        want = "down" if d < 0 else "up"
+        ext = peak = trig = None
+        armed, n, pos = False, 0, None
+        L = {"kind": kind, "target": None, "buf": buf}
+        for j in range(at + 1, len(bars)):
+            m, s, ch = bars[j]
+            avg = _avg(allc[:j + 1])
+            y, ya = -d * s, -d * avg                          # y rises on a pullback, falls with the trend
+            if pos is not None:
+                px = _px(ch, pos["k"], kind) or ol.price(s, pos["k"], t_years(day, m, expiry), pos["iv"], kind)
+                pos["last"] = px
+                pos["closes"].append(s)
+                pos["oi"].append(exitread.near_oi(ch, pos["k"], step))
+                why = None
+                if (s < pos["sl"]) if d > 0 else (s > pos["sl"]):
+                    why = "stop"
+                elif reading and m < SQUARE_OFF and (r := read_trade(pos, L, {"dcw": None, "dpw": None}, d > 0, avg=avg)):
+                    why, pos["read"] = r["why"], r["text"]
+                elif zero and m - pos["m"] >= EXPIRY_IDLE and (s - pos["s"]) * d < buf:
+                    why = "expiry time stop"
+                elif m >= SQUARE_OFF:
+                    why = "15:15"
+                if why:
+                    out.append(_close(day, key, L, lv, pos, m, s, px, why, lot))
+                    pos, ext, armed, n = None, None, False, n + 1
+                continue
+            if n >= PULL_MAX or m > last_entry:
+                if m > last_entry:
+                    break
+                continue
+            if trig is not None:                              # calm: the candle after the trigger must keep going
+                go = y <= trig["y"] and not any(lo <= m <= hi for lo, hi in blocked)
+                g = calm_entry(allc[:j + 1], s, dict(L, sl=trig["sl"]), lv, m) if go else None
+                trig = None
+                if g and g["ok"]:
+                    pos = _open(day, m, s, ch, L, g["sl"], lv, expiry, step, d > 0)
+                    if pos is None:
+                        break
+                continue
+            if day_trend(allc[:j + 1]) != want:
+                ext, armed = None, False
+                continue
+            if ext is None or y < ext:
+                ext, peak, armed = y, y, False                # a new extreme with the trend: wait for a pullback
+                continue
+            peak = max(peak, y)
+            if peak - ya > 2 * buf:
+                ext, armed = y, False                         # pulled back too far past the average: start again
+                continue
+            if peak - ext >= buf and peak >= ya - buf:
+                armed = True                                  # a real pullback that reached the day's average
+            prev_y = -d * allc[j - 1]
+            if armed and y < prev_y and y <= peak - 0.4 * buf and y < ya:
+                if any(lo <= m <= hi for lo, hi in blocked):
+                    continue
+                sl = -d * (peak + buf)                        # one buffer past the pullback's extreme
+                if calm:
+                    if m >= EARLIEST - 5:
+                        trig = {"y": y, "sl": sl}
+                else:
+                    pos = _open(day, m, s, ch, L, sl, lv, expiry, step, d > 0)
+                    if pos is None:
+                        break
+                armed = False
+        if pos:
+            out.append(_close(day, key, L, lv, pos, bars[-1][0], bars[-1][1], pos["last"], "day end", lot))
+    return out
 
 
 # ── The volatility guard (calm=True: the live rule) ──
@@ -523,7 +644,7 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
     """days: assemble() output. Returns the report shown on the Backtest tab."""
     all_days = sorted(days)[-sessions:]
     trading = sorted(days)
-    buys = {"base": [], "time": [], "open": [], "read": [], "calm": []}
+    buys = {"base": [], "time": [], "open": [], "read": [], "calm": [], "trend": []}
     spreads, held = [], []
     skipped = 0
     for i, d in enumerate(all_days):
@@ -541,20 +662,24 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
         buys["read"] += replay_buys(d, days[d], exp, lot, step=step, blocked=blocked, open_target=True, reading=True)[0]
         buys["calm"] += replay_buys(d, days[d], exp, lot, step=step, blocked=blocked, open_target=True, reading=True,
                                     calm=True)[0]
+        buys["trend"] += replay_buys(d, days[d], exp, lot, step=step, blocked=blocked, open_target=True, reading=True,
+                                     calm=True, trend=True)[0]
         spreads += replay_spreads(days, d, exp, lv, lot, step=step)
         held += replay_spreads(days, d, exp, lv, lot, manage=False, step=step)
     rep = {"from": all_days[0].isoformat() if all_days else None, "to": all_days[-1].isoformat() if all_days else None,
            "sessions": len(all_days), "skipped": skipped, "lot": lot,
-           "buys": {v: summarise(buys[v], ("bounce", "reject", "breakout", "breakdown")) for v in buys},
+           "buys": {v: summarise(buys[v], ("bounce", "reject", "breakout", "breakdown") + (("sor", "bod") if v == "trend" else ()))
+                    for v in buys},
            "spreads": summarise(spreads, ("condor", "bullput", "bearcall")),
            "spreads_hold": summarise(held, ("condor", "bullput", "bearcall")),
            "trades": sorted(buys["base"] + spreads, key=lambda t: (t["date"], t.get("in", "")))[-600:],
            "trades_time": buys["time"][-400:], "trades_open": buys["open"][-400:],
            "trades_read": buys["read"][-400:],
-           "trades_calm": buys["calm"][-400:]}
+           "trades_calm": buys["calm"][-400:],
+           "trades_trend": buys["trend"][-400:]}
     import btst                                            # BTST / STBT: the overnight setup, same days
     rep["btst"] = btst.run(days, lot, step, cycle, sessions)
-    calm = buys["calm"]
+    calm = buys["trend"]
     rep["expiry_split"] = {"expiry": summarise([t for t in calm if t.get("expiry_day")], ()),
                            "other": summarise([t for t in calm if not t.get("expiry_day")], ())}
     rep["verdict"] = verdict(rep)
@@ -589,7 +714,8 @@ def summarise(trades, keys):
 def verdict(rep):
     lines = []
     for label, rows in (("Buys", rep["buys"]["base"]), ("Buys with the 20-minute time stop", rep["buys"]["time"]),
-                        ("Buys with the volatility guard, read after entry (the live rule)", rep["buys"]["calm"]),
+                        ("Trend rule: with the day's trend only, plus sell on rise / buy on dip (the live rule)", rep["buys"]["trend"]),
+                        ("Buys with the volatility guard, read after entry, no trend filter", rep["buys"]["calm"]),
                         ("Buys read after entry, no volatility guard", rep["buys"]["read"]),
                         ("Buys, fixed stop and open target to 15:15", rep["buys"]["open"]),
                         ("Hedged sells (managed)", rep["spreads"]), ("Hedged sells held to expiry", rep["spreads_hold"])):

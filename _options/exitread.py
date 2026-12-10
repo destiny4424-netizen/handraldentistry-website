@@ -26,22 +26,28 @@ OI_SHARE = 0.08
 
 WORDS = {"higher low broken": "Trend broken", "lower high broken": "Trend broken", "reversal candle": "Sharp reversal",
          "rejected at the wall": "Rejected at the wall", "call writers building": "Sellers against it",
-         "put writers building": "Sellers against it"}
+         "put writers building": "Sellers against it", "trend over": "Trend over"}
 
 
 def _fmt(x):
     return f"{x:,.2f}" if abs(x) < 10000 else f"{x:,.0f}"
 
 
-def read(closes, side, risk, oi=None, wall=None, buf=None, sizes=None):
+def read(closes, side, risk, oi=None, wall=None, buf=None, sizes=None, avg=None):
+    """avg: the day's average price now, for a trade WITH the day's trend. Then the higher-low rule (which cuts a trend
+    trade on every ordinary rally) is replaced by: out only on a close back across the day's average by more than
+    `buf` ("trend over")."""
     n = len(closes)
     if n < 2 or not risk or risk <= 0:
         return None
     entry, last = closes[0], closes[-1]
     gain = [(c - entry) * side for c in closes]
     best = max(gain)
-    # 1. structure: the last higher low (lower high for a sell) after the move got going
-    if best >= ARM_R * risk:
+    # 1. structure: the trend's own line (with the trend), else the last higher low (lower high for a sell)
+    if avg is not None:
+        if (last - avg) * side < -(buf or 0):
+            return {"why": "trend over", "text": f"closed {_fmt(last)}, back {'below' if side > 0 else 'above'} the day's average {_fmt(avg)}"}
+    elif best >= ARM_R * risk:
         armed_at = next(i for i, g in enumerate(gain) if g >= ARM_R * risk)
         pivot = None
         for i in range(max(1, armed_at), n - 1):

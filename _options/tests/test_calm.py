@@ -71,7 +71,7 @@ class ExpiryDay(unittest.TestCase):
     def test_backtest_reports_expiry_days_apart(self):
         rep = bt.run(bt.demo_days(30, spot=24500.0, step=50, seed=5), 75, 30, step=50)
         sp = rep["expiry_split"]
-        self.assertEqual(sp["expiry"][-1]["trades"] + sp["other"][-1]["trades"], rep["buys"]["calm"][-1]["trades"])
+        self.assertEqual(sp["expiry"][-1]["trades"] + sp["other"][-1]["trades"], rep["buys"]["trend"][-1]["trades"])
         self.assertTrue(any(l.startswith("Live rule on expiry days") for l in rep["verdict"]))
 
 
