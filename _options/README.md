@@ -59,6 +59,31 @@ half hour; liquidity sweep; order-block pullback), per futures lot after costs. 
 trades, profit factor 1.3+, no losing year; then four weeks on the paper account before any real money. Demo data is a
 random walk and correctly shows no edge.
 
+## Option selling (`optionsell.py`): short strangle on range days
+A second index paper account, **Option selling** (Paper account tab → Option selling; ₹10 lakh to start), sells options
+with the rules below. Positions shows its legs as SELL; the phone says `SOLD SHORT 1 lot NIFTY 26300 CE @ ₹40.00` and
+`BOUGHT BACK … · +₹1,350`.
+- **Why it can work:** options usually price in a bigger move than the index then makes (IV above realised volatility).
+  **How it goes wrong:** many small wins, then a day that runs through the stops. The rules pick the days, cut the
+  losing side early and size for the bad day.
+- **When:** not on expiry day, RBI or Budget days; only when the at-the-money IV is above the last 20 days' realised
+  volatility; the open within one normal day's move of yesterday's close; and at 9:45 the index still inside the day's
+  noise area (`daysetup.py`).
+- **Entry (9:45 close):** sell one call and one put of the nearest expiry, each the first strike out with delta 0.17 or
+  less and at least the rest of the day's 1σ move away.
+- **Exits:** a leg is bought back when its premium closes at 2× the sale price, or when the index closes outside the
+  noise area on its side (a trend day: the day setup's buy is the seller's exit); both legs if together they have lost
+  the whole credit; the rest at 15:15. Never overnight. Stop exits are charged 5% extra in the backtest (a fast market).
+- **Size:** margin, estimated at 10% of the contract value a lot, counts as capital in use (75% allowed); each leg gets
+  half the daily loss allowance at its stop; and lots are capped so that a jump of 3 normal days' moves through both legs
+  costs at most 10% of the account (else it is skipped as too big for the stress test).
+- **Backtest:** Backtest tab → "Option selling". It replays the setup on Dhan's expired options (the same download as
+  the main backtest) beside the common 9:20 straddle (25% stop per leg), the setup without the breakout exit, and the
+  setup hedged with options 4 strikes further out. Per lot after costs, counted per day: worst day, worst week, worst
+  ten days, by quarter, stops that filled past their price, and why days were skipped. Bar set before testing: 60+ days,
+  profit factor 1.3+, worst day per lot inside the daily loss limit, no losing quarter. 5-minute candles hide spikes
+  inside the candle, so real stops will fill worse than this.
+
 ## YouTube strategy test (`videotest.py`)
 At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' video "My High Accuracy Gold Trading Strategy"
 (the part from 33:30) on NIFTY's 5-minute index candles from Dhan (`/charts/intraday`, 85 days a request, kept in
@@ -127,7 +152,7 @@ A sixth setup, in `btst.py`, replayed in the Backtest tab (no longer traded live
 ## Risk rules (every paper account)
 The owner's rules, in `paper.py`, for the index options, shares and stock options accounts alike. Each can be changed
 per account (Paper account and Stocks tabs).
-- **Capital:** at most 50% of the account's equity is tied up in open positions: the premium paid for options, the full
+- **Capital:** at most 75% of the account's equity (50% until Dec 2026, raised at the owner's request) is tied up in open positions: the premium paid for options, the full
   value for shares. There is no intraday leverage.
 - **Daily loss:** the day's limit is 2% of the equity at the start of the day. When the day's P&L (booked + open, at
   live prices, checked every 30 seconds in market hours and after every 5-minute candle) reaches it:
@@ -312,6 +337,7 @@ Nothing is sent to Dhan.
 - `optionlab.py`: pricing, greeks, IV, probabilities, walls, money flow, plans (strike step and index are parameters).
 - `optionbacktest.py`: fetch, cache and replay of the expired-options candles.
 - `events.py`: RBI / Budget / Fed dates (from Meridian's calendar) and what they pause.
+- `optionsell.py`: option selling (short strangle on range days), its backtest and the live desk for the selling account.
 - `daysetup.py`: the index day setup (noise-area breakout), its variants and backtest, and the live desk that trades it.
 - `btst.py`: the BTST / STBT overnight setup (checklist, sizing, morning exits, backtest).
 - `stocks.py`: intraday stocks (Meridian's picks, the retest entry, the checklist, trade management, both books).

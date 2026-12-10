@@ -42,6 +42,7 @@ from urllib.parse import parse_qs, urlparse
 
 import btst
 import daysetup
+import optionsell
 import events
 import exitread
 import gex
@@ -588,6 +589,61 @@ def daysetup_state(name):
     return out
 
 
+# ── Backtest of option selling (optionsell.py) on Dhan's expired options ─────────────────────────
+SELLT = {n: {"running": False, "step": "", "done": 0, "total": 0, "error": None, "report": None} for n in INDICES}
+
+
+def sell_file(name):
+    return DATA / f"selltest-{name}.json"
+
+
+def selltest_job(name, sessions):
+    st, spec = SELLT[name], INDICES[name]
+
+    def prog(i, n, step):
+        st.update(done=i, total=n, step=step)
+    try:
+        if demo():
+            st.update(step="Making demo history")
+            days = optionbacktest.demo_days(sessions + 25, spot=spec["demo_spot"], step=spec["step"], cycle=spec["cycle"],
+                                            iv_range=spec["demo_iv"])
+        else:
+            failed = []
+
+            def post(body):
+                time.sleep(0.25)
+                return dhan_post("/charts/rollingoption", body)
+            rows = optionbacktest.fetch(post, spec["sid"], sessions + 25, datetime.now(IST).date(), DATA / "history" / name,
+                                        prog, cycle=spec["cycle"], failed=failed)
+            days = optionbacktest.assemble(rows)
+            if not days:
+                raise ValueError("Dhan returned no expired-options candles for these dates.")
+        rep = optionsell.run(days, lot(name), sessions, spec["step"], spec["cycle"], events.entry_block, prog,
+                             optionlab.display(name), PAPER_SELL.s["capital"], PAPER_SELL.s["day_loss_pct"])
+        rep.update(demo=demo(), at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
+        st["report"] = rep
+        try:
+            sell_file(name).write_text(json.dumps(rep))
+        except OSError as e:
+            print("Selling test save:", e, flush=True)
+    except optionbacktest.FormatError as e:
+        st["error"] = f"Dhan's expired-options reply wasn't in the expected shape ({e}). Nothing was tested."
+    except Exception as e:                                    # noqa: BLE001
+        st["error"] = f"Test stopped: {e}"
+    finally:
+        st.update(running=False, step="")
+
+
+def selltest_state(name):
+    st = SELLT[name]
+    if st["report"] is None and sell_file(name).exists():
+        try:
+            st["report"] = json.loads(sell_file(name).read_text())
+        except (OSError, ValueError):
+            pass
+    return {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
+
+
 def videotest_state():
     if VT["report"] is None and VT_FILE.exists():
         try:
@@ -689,7 +745,7 @@ def stock_chain(row):
     return view
 
 
-BOOK_LABEL = {"index": "Index options", "shares": "Shares", "options": "Stock options"}
+BOOK_LABEL = {"index": "Index options", "selling": "Option selling", "shares": "Shares", "options": "Stock options"}
 
 
 def risk_check():
@@ -769,8 +825,15 @@ def positions_view():
         return {"positions": cards, "total": sum(c["upnl"] for c in cards), "at": datetime.now(IST).strftime("%H:%M:%S"), "live": False,
                 "day": day_book(demo_books, v["engine"], v["books"]["shares"]["today"])}
     cards = []
-    with PAPER.lock:
-        idx = list(PAPER.s["open"].items())
+    for book_key, BK in (("index", PAPER), ("selling", PAPER_SELL)):
+        cards += _index_cards(book_key, BK)
+    return _stock_cards(cards)
+
+
+def _index_cards(book_key, BK):
+    cards = []
+    with BK.lock:
+        idx = list(BK.s["open"].items())
     st = btst_load()
     for name in INDICES:
         mine = [(k, p) for k, p in idx if p["index"] == name]
@@ -791,12 +854,16 @@ def positions_view():
             for k, p in items:
                 strike, kind = _leg(p["leg"])
                 live = (q.get(f"{int(strike)}{kind}") or {}).get("ltp") if strike else None
-                with PAPER.lock:
+                with BK.lock:
                     if live:
-                        PAPER.s["marks"][k] = live
-                    now = PAPER.s["marks"].get(k, p["px_in"])
-                label = "BTST overnight" if p.get("setup") in ("btst", "stbt") else "Index options"
-                cards.append(_card("index", label, "paper", k, p, now, optionlab.display(name)))
+                        BK.s["marks"][k] = live
+                    now = BK.s["marks"].get(k, p["px_in"])
+                label = "BTST overnight" if p.get("setup") in ("btst", "stbt") else BOOK_LABEL[book_key]
+                cards.append(_card(book_key, label, "paper", k, p, now, optionlab.display(name)))
+    return cards
+
+
+def _stock_cards(cards):
     with STOCK.lock:
         taken = [v for v in STOCK.s["seen"].values() if v.get("decision") == "taken" and not v.get("closed")]
     items = []
@@ -834,7 +901,7 @@ def positions_view():
 
 def day_book(books, engine_view, today):
     """Today across every book, for the Positions tab: P&L, trades closed today, and what wasn't taken and why."""
-    label = {"index": "Index options", "shares": "Shares", "options": "Stock options"}
+    label = BOOK_LABEL
     sums, closed, skipped = [], [], []
     for key, rep in books.items():
         booked = sum(c["pnl"] for c in rep["closed"] if c.get("closed_on", c["date"]) == today)
@@ -848,7 +915,7 @@ def day_book(books, engine_view, today):
                            "qty": f"{c['qty']:,} shares" if key == "shares" else f"{c['lots']} lot{'s' if c['lots'] > 1 else ''} ({c['qty']:,})",
                            "px_in": c["px_in"], "px_out": c["px_out"], "pnl": c["pnl"], "why": c["why"],
                            "in": c.get("in"), "out": c.get("out")})
-        if key == "index":
+        if key in ("index", "selling"):
             skipped += [{"what": f"{optionlab.display(x['index'])} {x['leg'].replace('BUY ', '')}", "at": x.get("at"),
                          "why": x["why"], "book_label": label[key]} for x in rep["skipped"] if x.get("date") == today]
     for c in (engine_view or {}).get("candidates") or []:
@@ -960,10 +1027,18 @@ PAPER_EQ = paper.Paper(str(DATA / "paper-shares.json"), defaults={"capital": 100
                        slots=stocks.SETTINGS["max_open"])
 PAPER_SO = paper.Paper(str(DATA / "paper-stock-options.json"), defaults={"capital": 1000000.0, "max_lots": 10, "indices": []},
                        accept_all=True, slots=stocks.SETTINGS["max_open"])
-BOOKS = {"index": PAPER, "shares": PAPER_EQ, "options": PAPER_SO}
+PAPER_SELL = paper.Paper(str(DATA / "paper-selling.json"), defaults={"capital": 1000000.0, "max_lots": 10, "deploy_pct": 75.0},
+                         margin=True, slots=2)            # sold options: margin, not premium; each leg gets half the day's risk
+BOOKS = {"index": PAPER, "selling": PAPER_SELL, "shares": PAPER_EQ, "options": PAPER_SO}
 if not load_settings().get("index_topup_2026_12"):          # the owner asked for more paper money: +₹5,00,000 once
     PAPER.deposit(500000, "Added ₹5,00,000 (more paper money)")
     save_settings(index_topup_2026_12=True)
+if not load_settings().get("fresh_start_2026_12_selling"):   # the owner: start both index accounts again at ₹10 lakh,
+    PAPER.reset(1000000.0)                                   # with up to 75% of the money in use (daily loss stays 2%)
+    PAPER_SELL.reset(1000000.0)
+    for _b in BOOKS.values():
+        _b.settings(deploy_pct=75.0)
+    save_settings(fresh_start_2026_12_selling=True, index_topup_2026_12=True)
 STOCK = stocks.Engine(str(DATA / "stocks.json"), PAPER_EQ, PAPER_SO)
 ALERT_FILE = DATA / "alerts.json"
 ALERT_LOCK = threading.Lock()
@@ -1006,21 +1081,28 @@ def snapshot(name, day, minute):
     if not spot or not chain.get("oc"):
         raise ValueError(f"no option chain for {name} {exps[0]}")
     PAPER.close_stale(day.isoformat())
+    PAPER_SELL.close_stale(day.isoformat())
     alerts = WATCH[name].on_bar(day, minute, spot, livewatch.slim_chain(chain, spot, spec["step"]), exps[0], lot(name))
     if LEGACY_INDEX:                                          # the old wall / trend setups (kept for their tests only)
         for a in alerts:
             emit(name, a)
         PAPER.mark(name, WATCH[name].trades)
     try:
-        day_step(name, day, minute, exps, chain)              # the index day setup (daysetup.py): the only one traded
+        day_step(name, day, minute, exps, chain)              # the index day setup (daysetup.py): option buying
     except Exception as e:                                    # noqa: BLE001 - never stop the watcher
         WATCH_STATE["error"] = f"{datetime.now(IST):%H:%M} {name} setup: {e}"
         print("Day setup:", e, flush=True)
-    line = PAPER.enforce_day_limit()                          # the 2% daily loss rule, on the fresh marks
-    if line:
-        title, body = "Index options: daily loss limit hit", "Everything closed. No new trades today."
-        PUSH.send(title, body, tag="daylimit-index", url="/?tab=pos")
-        record_alert(name, {"kind": "limit", "title": title, "body": body, "detail": line}, bool(PUSH.subs))
+    try:
+        sell_step(name, day, minute)                          # the short strangle (optionsell.py): option selling
+    except Exception as e:                                    # noqa: BLE001
+        WATCH_STATE["error"] = f"{datetime.now(IST):%H:%M} {name} selling: {e}"
+        print("Selling:", e, flush=True)
+    for key, BK in (("index", PAPER), ("selling", PAPER_SELL)):
+        line = BK.enforce_day_limit()                         # the 2% daily loss rule, on the fresh marks
+        if line:
+            title, body = f"{BOOK_LABEL[key]}: daily loss limit hit", "Everything closed. No new trades today."
+            PUSH.send(title, body, tag=f"daylimit-{key}", url="/?tab=pos")
+            record_alert(name, {"kind": "limit", "title": title, "body": body, "detail": line}, bool(PUSH.subs))
     try:
         btst_step(name, day, minute)                          # the overnight setup: checklist, entry at 15:20, exit next morning
     except Exception as e:                                    # noqa: BLE001 - never stop the intraday alerts
@@ -1080,11 +1162,42 @@ def day_step(name, day, minute, exps, chain=None):
     PAPER.mark(name, marks)
 
 
+SELL_DESK = {n: optionsell.Desk(n, str(DATA / "live"), s["step"]) for n, s in INDICES.items()}
+
+
+def sell_context(name, day, minute):
+    """The selling rules' inputs: the noise area from a month of index candles, yesterday's close, realised volatility."""
+    days = index_candles(name, day, minute)
+    hist, prev_close, bars = daysetup.split(days, day)
+    if not bars:
+        return None
+    return optionsell.context(hist, prev_close, bars[0][1], optionlab.realised_vol(daily_closes(name)), events.entry_block(day))
+
+
+def sell_step(name, day, minute):
+    """After each 5-minute candle: the short strangle on today's bars and chains, on the selling paper account."""
+    if demo():
+        return
+    w = WATCH[name]
+    with w.lock:
+        bars, exp = list(w.bars), w.expiry
+    if not bars or not exp or bars[-1][0] != minute:
+        return
+    ctx = sell_context(name, day, minute)
+    if not ctx:
+        return
+    alerts, marks = SELL_DESK[name].on_bar(day, bars, exp, lot(name), ctx, optionlab.display(name), PAPER_SELL.equity())
+    for a in alerts:
+        emit(name, a)
+    PAPER_SELL.mark(name, marks)
+
+
 def emit(name, a):
     """One alert: the paper account takes it, the phones get it, the history keeps it."""
     t = a["trade"]
-    line = PAPER.on_alert(name, a, lot(name))                # the pretend account takes the same trade
-    did = PAPER.last
+    BK = PAPER_SELL if a.get("book") == "selling" else PAPER
+    line = BK.on_alert(name, a, lot(name))                   # the pretend account takes the same trade
+    did = BK.last
     detail = f"{a['title']}. {a['body']}" + (f" {line}" if line else "")
     if not did:                                               # the account didn't trade it: kept in the history, no ping
         record_alert(name, dict(a, title=f"Not taken: {a['title']}", body=line or "", detail=detail), False)
@@ -1092,7 +1205,9 @@ def emit(name, a):
         return
     t, label = a["trade"], optionlab.display(name)
     title = paper.action_text(did, label)
-    if a["kind"] == "entry":
+    if a["kind"] == "entry" and BK is PAPER_SELL:
+        body = f"Stop: premium ₹{t['sl']:,.1f} or a breakout · Target open (15:15)"
+    elif a["kind"] == "entry":
         body = f"Stop {label} {t['sl']:,} (fixed) · Target open"
     else:
         body = a["title"].rsplit(": ", 1)[-1].capitalize()        # "Stopped out", "Trend broken", "Closed at 15:15"
@@ -1431,7 +1546,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"quotes": quotes(name, exp, legs), "live": not demo(), "market": market_now(),
                             "at": datetime.now(IST).strftime("%H:%M:%S")})
         elif url.path == "/api/paper":
-            self.send(200, dict(PAPER.report(), live=not demo(), market=market_now(), watch=watch_summary()))
+            bk = (q.get("book") or ["index"])[0]
+            BK = PAPER_SELL if bk == "selling" else PAPER
+            self.send(200, dict(BK.report(), book="selling" if BK is PAPER_SELL else "index", live=not demo(),
+                                market=market_now(), watch=watch_summary(),
+                                selling={n: SELL_DESK[n].state(datetime.now(IST).date()) for n in INDICES} if BK is PAPER_SELL else None))
+        elif url.path == "/api/selltest":
+            self.send(200, selltest_state(name))
         elif url.path == "/api/positions":
             v = positions_view()
             if "day" not in v:
@@ -1466,18 +1587,29 @@ class Handler(BaseHTTPRequestHandler):
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values())):
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())):
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(20, min(int(body.get("sessions") or 200), 400))
                 BT[name].update(running=True, error=None, done=0, total=0, step="Starting")
             threading.Thread(target=backtest_job, args=(name, sessions), daemon=True).start()
+            return self.send(200, {"ok": True})
+        if path == "/api/selltest":
+            name = str(body.get("index") or "NIFTY").upper()
+            if name not in INDICES:
+                return self.send(400, {"error": "Unknown index."})
+            with _bt_lock:
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())):
+                    return self.send(409, {"error": "A backtest is already running."})
+                sessions = max(40, min(int(body.get("sessions") or 250), 400))
+                SELLT[name].update(running=True, error=None, done=0, total=0, step="Starting")
+            threading.Thread(target=selltest_job, args=(name, sessions), daemon=True).start()
             return self.send(200, {"ok": True})
         if path == "/api/daysetup":
             name = str(body.get("index") or "NIFTY").upper()
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values())):
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())):
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(60, min(int(body.get("sessions") or 500), 1200))
                 DS[name].update(running=True, error=None, done=0, total=0, step="Starting")
@@ -1485,7 +1617,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True})
         if path == "/api/videotest":
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values())):
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())):
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(60, min(int(body.get("sessions") or 500), 1200))
                 VT.update(running=True, error=None, done=0, total=0, step="Starting")
@@ -1541,7 +1673,7 @@ class Handler(BaseHTTPRequestHandler):
             book = BOOKS.get(str(body.get("book") or "index"))
             if not book:
                 return self.send(400, {"error": "Unknown account."})
-            if book is not PAPER:
+            if book not in (PAPER, PAPER_SELL):
                 ixs = None                                        # the stock books take any symbol
                 if mx is not None and book is PAPER_EQ:
                     mx = None                                     # shares are sized by risk and margin
@@ -1552,7 +1684,8 @@ class Handler(BaseHTTPRequestHandler):
                     book.reset(cap, risk, mx, ixs)
             else:
                 book.settings(risk, mx, ixs, dep, dl)
-            return self.send(200, dict(book.report(), live=not demo(), market=market_now()))
+            return self.send(200, dict(book.report(), book=next(k for k, b in BOOKS.items() if b is book),
+                                       live=not demo(), market=market_now()))
         if path == "/api/keys":
             if CLOUD:                                         # open to the web: nobody may swap the Dhan keys from it
                 return self.send(403, {"error": "On the server the Options Lab uses Meridian's Dhan keys. "
