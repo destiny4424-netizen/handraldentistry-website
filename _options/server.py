@@ -796,7 +796,7 @@ def positions_view():
                         PAPER.s["marks"][k] = live
                     now = PAPER.s["marks"].get(k, p["px_in"])
                 label = "BTST overnight" if p.get("setup") in ("btst", "stbt") else "Index options"
-                cards.append(_card("index", label, "plans", k, p, now, optionlab.display(name)))
+                cards.append(_card("index", label, "paper", k, p, now, optionlab.display(name)))
     with STOCK.lock:
         taken = [v for v in STOCK.s["seen"].values() if v.get("decision") == "taken" and not v.get("closed")]
     items = []

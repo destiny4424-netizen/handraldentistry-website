@@ -96,24 +96,12 @@
   .bar span { display: block; height: 100%; }
   .legrow { display: grid; grid-template-columns: 90px 70px minmax(0, 1fr) 70px 70px 36px; gap: 6px; align-items: center; margin: 6px 0; }
   .legrow select, .legrow input { padding: 6px 6px; font-size: 13px; width: 100%; }
-  .fp { max-height: 72vh; overflow: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: 12px; }
-  .fp table { width: auto; font-size: 11.5px; }
-  .fp th, .fp td { padding: 2px 6px; border-bottom: 1px solid rgba(255,255,255,.03); text-align: center; }
-  .fp th { z-index: 2; } .fp td.px, .fp th.px { position: sticky; left: 0; background: var(--panel); z-index: 1; text-align: right; color: var(--muted); border-right: 1px solid var(--line); }
-  .fp th.px { z-index: 3; }
-  .fp td.c { min-width: 78px; border-left: 3px solid transparent; color: #cfc9bc; }
-  .fp td.c.up { border-left-color: rgba(47,163,125,.75); } .fp td.c.dn { border-left-color: rgba(217,83,79,.75); }
-  .fp td.c.poc { outline: 1px solid var(--gold); outline-offset: -1px; }
-  .fp td.c.last { box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); }
-  .fp b.bi { color: #6fe0b5; } .fp b.si { color: #ff9a96; }
-  .fp tr.ft td { position: sticky; background: var(--card); font-weight: 600; border-bottom: 0; }
-  .fp tr.ft td.px { z-index: 2; }
-  .fp tr.now td.px { color: var(--gold-hi); font-weight: 700; }
+  .ofwrap { display: flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .ofscroll { flex: 1; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .ofscroll svg, .ofaxis svg { display: block; width: auto; height: auto; max-width: none; } .ofaxis { flex: 0 0 auto; border-left: 1px solid var(--line); }
+  #ofBook svg { width: auto; height: auto; max-width: 100%; }
   .ladder { display: grid; grid-template-columns: 1fr auto auto auto 1fr; gap: 3px 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; align-items: center; }
   .ladder .q { height: 14px; border-radius: 3px; } .ladder .qb { background: rgba(47,163,125,.55); justify-self: end; } .ladder .qa { background: rgba(217,83,79,.55); }
-  .prof { display: grid; grid-template-columns: auto 1fr auto; gap: 1px 8px; font-size: 11.5px; font-variant-numeric: tabular-nums; max-height: 420px; overflow-y: auto; }
-  .prof .pb { display: flex; height: 11px; align-self: center; } .prof .pb span { display: block; height: 100%; }
-  .prof .va { color: var(--text); } .prof .pc { color: var(--gold-hi); font-weight: 700; }
   @media (max-width: 560px) {
     .legrow { grid-template-columns: 1fr 1fr 1fr; }
     .kpi .v { font-size: 18px; }
@@ -156,27 +144,28 @@
   .poscard .meta b { color: var(--text); font-weight: 600; }
   .foot { color: var(--muted); font-size: 12px; margin-top: 24px; }
   .pnlcard { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
-  .pnlcard .l { color: var(--muted); font-size: 13px; }
-  .pnlcard .big { font-size: 30px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.2; }
-  .pnlcard .row2 { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .pnlcard .l { color: var(--muted); font-size: 15px; }
+  .pnlcard .big { font-size: 38px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .pnlcard .row2 { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 15px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
   .pnlcard .row2 b { color: var(--text); font-weight: 600; }
   .bks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
   .bk { background: var(--card); border-radius: 10px; padding: 8px 10px; min-width: 0; }
-  .bk .n { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bk .v { font-weight: 700; font-variant-numeric: tabular-nums; }
-  .bk .s { font-size: 11px; color: var(--muted); }
+  .bk .n { font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bk .v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .bk .s { font-size: 12.5px; color: var(--muted); }
   body.on-pos #evBan { display: none !important; }       /* Positions stays just the positions */
-  .posseg { display: flex; width: 100%; margin-bottom: 10px; } .posseg button { flex: 1; }
+  .posseg { display: flex; width: 100%; margin-bottom: 10px; } .posseg button { flex: 1; font-size: 15px; padding: 10px 6px; }
+  #p-pos .empty, #posFoot { font-size: 15px; }
   .plist { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-  .prow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 14px; border-bottom: 1px solid var(--line);
+  .prow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line);
           font-variant-numeric: tabular-nums; cursor: pointer; }
   .prow:last-child { border-bottom: 0; }
-  .prow .nm { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
-  .prow .mt { font-size: 12.5px; color: var(--muted); }
-  .prow .r { text-align: right; } .prow .pl { font-weight: 800; font-size: 16px; white-space: nowrap; }
-  .prow .ft { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
+  .prow .nm { font-weight: 700; font-size: 18px; overflow-wrap: anywhere; }
+  .prow .mt { font-size: 14.5px; color: var(--muted); }
+  .prow .r { text-align: right; } .prow .pl { font-weight: 800; font-size: 20px; white-space: nowrap; }
+  .prow .ft { grid-column: 1 / -1; font-size: 14.5px; color: var(--muted); }
   .prow .ft b { color: var(--text); font-weight: 600; }
-  .tg { display: inline-block; font: 700 10.5px/1.6 inherit; padding: 0 6px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
+  .tg { display: inline-block; font: 700 12.5px/1.6 inherit; padding: 0 7px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
   .tg.b { background: rgba(107,155,209,.18); color: #9cc0ea; } .tg.s { background: rgba(217,83,79,.18); color: #ee8a87; }
   .plist .empty { padding: 22px 14px; text-align: center; color: var(--muted); font-size: 14px; }
   @media (max-width: 560px) { .bks { grid-template-columns: 1fr 1fr 1fr; gap: 6px; } .bk { padding: 7px 8px; } .pnlcard .big { font-size: 26px; } }
@@ -218,8 +207,6 @@
 <nav class="tabs" id="tabs">
   <button class="tab on" data-p="pos">Positions</button>
   <button class="tab" data-p="stocks">Stocks</button>
-  <button class="tab" data-p="live">Live map</button>
-  <button class="tab" data-p="plans">Trade plans</button>
   <button class="tab" data-p="flow">Order flow</button>
   <button class="tab" data-p="paper">Paper account</button>
   <button class="tab" data-p="bt">Backtest</button>
@@ -237,88 +224,6 @@
     <div class="seg posseg" id="posSeg"><button data-v="open" class="on">Open</button><button data-v="closed">Closed</button><button data-v="skip">Not taken</button></div>
     <div class="plist" id="posList"></div>
     <p class="sub" id="posFoot" style="margin-top:10px"></p>
-  </section>
-
-  <!-- LIVE MAP -->
-  <section class="page" id="p-live">
-    <div class="panel"><h2>What the option chain says right now</h2><ul class="summary" id="summary"><li class="mut">Loading…</li></ul></div>
-    <div class="kpis" id="kpis"></div>
-    <div class="panel">
-      <h2>Where the sellers sit</h2>
-      <p class="sub">Open interest per strike. Calls written above NIFTY are a ceiling, puts written below are a floor.
-        The bright top of each bar is today's new OI; a dashed outline is OI closed today. The shaded band is the market's one-standard-deviation range.</p>
-      <div id="oiChart"></div>
-      <div class="legend"><span><i style="background:var(--bear)"></i>Call OI (resistance)</span><span><i style="background:var(--bull)"></i>Put OI (support)</span>
-        <span><i style="background:var(--gold)"></i>NIFTY</span><span><i style="background:var(--violet)"></i>Max pain</span><span><i style="background:rgba(107,155,209,.35)"></i>±1σ range</span></div>
-      <div class="hover" id="oiHover">Tap or hover a strike for its numbers.</div>
-    </div>
-    <div class="grid g2" style="margin-top:14px">
-      <div class="panel">
-        <h2>Where the money went today</h2>
-        <p class="sub">₹ crore of premium behind today's OI change (OI change × option price), by who is acting.</p>
-        <div id="flowSplit"></div>
-        <h3>Biggest moves</h3>
-        <div class="tbl"><table id="flowTbl"></table></div>
-      </div>
-      <div class="panel">
-        <h2>Max pain: what sellers would pay at each settlement</h2>
-        <p class="sub">₹ crore paid out to option buyers if NIFTY settles at that level. Sellers pay least at the bottom of the curve.</p>
-        <div id="painChart"></div>
-        <div id="gexBox" style="margin-top:10px"></div>
-      </div>
-    </div>
-    <div class="panel" style="margin-top:14px">
-      <h2>Option chain with greeks</h2>
-      <p class="sub">OI in lots. Build = what OI and price together say: <span class="b-writing">writing</span> (sellers adding),
-        <span class="b-buying">buying</span>, <span class="b-covering">covering</span> (sellers exiting), <span class="b-unwinding">unwinding</span> (buyers exiting).
-        P(ITM) = model chance the option finishes in the money.</p>
-      <div class="tbl" style="max-height:560px"><table id="chainTbl"></table></div>
-    </div>
-  </section>
-
-  <!-- PLANS -->
-  <section class="page" id="p-plans">
-    <div class="panel" id="sigPanel" style="margin-bottom:14px">
-      <h2>Today's signals <span class="chip" id="sigState"></span></h2>
-      <div id="sigBody" class="sub">Loading…</div>
-    </div>
-    <div class="panel" id="onPanel" style="margin-bottom:14px">
-      <h2>Overnight: BTST / STBT <span class="chip" id="onState"></span></h2>
-      <p class="sub">Buy a call after a strong close (or a put after a weak one) that the option sellers back, at the 15:20 price of an
-        expiry at least 5 days away. Next day: sold at once on a 5-minute close back through the entry
-        close (a fixed stop), or as soon as the chart or the option writers turn against it; else at 15:15. Skipped on Fridays, before holidays and when options are expensive.</p>
-      <div id="onBody" class="sub">Loading…</div>
-    </div>
-    <div class="panel">
-      <h2>Intraday plans with a small stop-loss</h2>
-      <p class="sub">These are intraday trades, so they use <b>today's</b> walls: the biggest open interest within the move NIFTY
-        normally makes in the rest of the day (see "Today's move"), and no target is further than that move. The walls to expiry (biggest open interest) are
-        for the hedged sells below. The stop is placed just behind the wall the sellers are defending. If NIFTY closes past it the sellers are
-        wrong, so you are out early and small. Option prices at each NIFTY level are worked out with Black-Scholes, with
-        time decay taken off. Size every trade so one stop-loss costs only your fixed risk.</p>
-      <div class="row">
-        <label class="field">Capital (₹)<input type="number" id="cap" min="0" step="10000" value="300000"></label>
-        <label class="field">Max loss a day (%)<input type="number" id="dayLossPct" min="0.25" max="10" step="0.25" value="2"></label>
-        <div class="field">Lot size<b id="lotSize" style="color:var(--text);font-size:15px">–</b></div>
-      </div>
-    </div>
-    <h3 style="margin:18px 0 8px">Buy an option, stop behind the wall</h3>
-    <div class="grid g2" id="buyPlans"></div>
-    <h3 style="margin:18px 0 8px">Sell with the sellers, hedged (loss capped)</h3>
-    <div class="grid g2" id="spreadPlans"></div>
-    <div class="panel" style="margin-top:14px">
-      <h2>Rules that keep the stop small</h2>
-      <ol class="rules">
-        <li>Skip the first 15 minutes. Act only on a <b>5-minute candle close</b> at the level, not on a touch.</li>
-        <li>The stop is a NIFTY level, not a premium. Exit at once on a 5-minute close past it. Never average a losing option.</li>
-        <li>Risk at most 1% of capital per trade and stop after <b>two losses in a day</b>.</li>
-        <li>Time stop: on expiry day an ATM option loses a lot every hour. If NIFTY hasn't moved your way in 15–20 minutes, get out.</li>
-        <li>Book half at twice your risk, move the stop to cost, and trail the rest behind the next 5-minute swing.</li>
-        <li>No fresh option buys in the last 45 minutes of expiry unless it's a wall breakout: gamma makes premiums jump both ways.</li>
-        <li>The model win-rate assumes NIFTY has no direction. Your edge has to come from the setup (the wall holding or breaking with volume).
-          If your real win-rate is under the "needed" number, the plan loses money.</li>
-      </ol>
-    </div>
   </section>
 
   <!-- BACKTEST -->
@@ -425,27 +330,14 @@
       </div>
     </div>
     <div class="kpis" id="ofKpis"></div>
-    <div class="panel"><h2>What the flow says</h2><ul class="summary" id="ofRead"><li class="mut">Loading…</li></ul></div>
-    <div class="panel" style="margin-top:14px">
-      <h2>Footprint</h2>
-      <p class="sub">Each cell is <b>sellers × buyers</b> in lots at that price: sellers hit the bid, buyers lifted the offer. Green or red shading = which side
-        won that cell. <b class="pos">Bold green</b> buyer number = buy imbalance (≥3× the sellers one row lower), <b class="neg">bold red</b> = sell imbalance.
-        Gold outline = the candle's point of control (most volume). The left edge shows the candle body (green up, red down).</p>
-      <div class="fp" id="ofGrid"></div>
-      <div class="legend"><span>Footer rows: Δ delta (buy − sell) · CVD cumulative delta · Vol · Bid% share of top-5 book quantity on the bid</span></div>
+    <div class="panel">
+      <div class="ofwrap"><div class="ofscroll" id="ofChart"></div><div class="ofaxis" id="ofAxis"></div></div>
+      <div class="legend" id="ofLegend"><span><i style="background:var(--bull)"></i>buyers</span><span><i style="background:var(--bear)"></i>sellers</span>
+        <span><i style="background:transparent;border:1.5px solid var(--gold)"></i>point of control</span><span><b class="pos">▲</b><b class="neg">▼</b> imbalance</span>
+        <span><b style="color:var(--gold-hi)">⚠</b> divergence</span><span><i style="background:rgba(201,164,92,.25)"></i>value area</span></div>
+      <div class="hover" id="ofHover">Tap or hover a candle.</div>
     </div>
-    <div class="grid g2" style="margin-top:14px">
-      <div class="panel"><h2>Order book now</h2><p class="sub" id="ofBookSub">Top 5 bids and offers of the future.</p><div id="ofBook"></div></div>
-      <div class="panel"><h2>Day's volume profile</h2><p class="sub">Volume at each price today (green buyers, red sellers). Gold = point of control; bright prices = the 70% value area.</p><div class="prof" id="ofProf"></div></div>
-    </div>
-    <div class="panel" style="margin-top:14px">
-      <h2>How this is worked out (and its limits)</h2>
-      <p class="sub" style="margin:0">Dhan's feed sends the futures' last price, total volume and 5-level book about once a second, not every trade. The volume
-        that traded since the last packet is put at the last price, and called a buy if it traded at or above the previous best offer, a sell at or below the
-        previous best bid (in between: nearer side, else the tick rule). It is a close approximation of a true footprint, not exact: in a busy second
-        several prices trade and get lumped at one. It is live only (Dhan keeps no history of it), so it is for reading the market, not yet a tested
-        trade rule. The server opens one extra Dhan feed connection for it from 9:00 to 15:35 (Dhan allows 5 per account).</p>
-    </div>
+    <div class="panel" style="margin-top:14px"><h2>Order book now</h2><div id="ofBook"></div></div>
   </section>
 
   <!-- STOCKS -->
@@ -696,11 +588,10 @@ function expLabel(e) { const d = new Date(e + "T00:00:00"); return d.toLocaleDat
 function render() {
   $("demoChip").hidden = !D.demo; $("at").textContent = D.at || "";
   $("expLabel").textContent = "· expiry " + expLabel(D.expiry) + " · " + (D.hours_left < 30 ? fmt(D.hours_left, 1) + " h left" : fmt(D.t_days, 1) + " days left");
-  $("lotSize").textContent = D.lot + (D.demo || D.lot_known ? "" : " (not confirmed yet)");
   $("lK").step = D.step;
-  renderEvents(D.events); renderLive(); renderPlans(); seedLab(); renderLearn();
+  renderEvents(D.events); seedLab(); renderLearn();
   if (!legs.length) preset("Iron condor");
-  renderBuilder(); relabel(); setTimeout(pollQuotes, 50);
+  renderBuilder(); relabel();
 }
 
 // ── Scheduled events (RBI, Budget, Fed) ───────────────────────────────────────────────────────
@@ -760,7 +651,7 @@ function renderPositions() {
       : '<div class="empty">Every signal today was taken (or none came).</div>';
   }
   $("posList").innerHTML = h;
-  $("posFoot").textContent = posView === "open" && P.length ? "Tap a position to see its trade plan. Prices refresh every 10 seconds." : "";
+  $("posFoot").textContent = posView === "open" && P.length ? "Tap a position to see its account. Prices refresh every 10 seconds." : "";
   $("posList").querySelectorAll("[data-pos]").forEach(b => b.onclick = () => {
     const p = P[+b.dataset.pos];
     if (p.book === "index" && IXN[p.name] && p.name !== IX) $("ixSwitch").querySelector(`[data-ix="${p.name}"]`).click();
@@ -770,205 +661,6 @@ $("posSeg").addEventListener("click", e => { const b = e.target.closest("button"
 $("posPill").onclick = () => { go("pos"); window.scrollTo({top: 0, behavior: "smooth"}); };
 setInterval(() => { if (!document.hidden) loadPositions(); }, 10000);
 
-// ── Live map ──────────────────────────────────────────────────────────────────────────────────
-function renderLive() {
-  const v = D.vol, s = D.sellers;
-  $("summary").innerHTML = D.summary.map(l => `<li>${esc(l)}</li>`).join("");
-  const k = (l, val, sub, c = "") => `<div class="kpi"><div class="l">${l}</div><div class="v ${c}">${val}</div><div class="s">${sub || ""}</div></div>`;
-  $("kpis").innerHTML = [
-    k(IXN[IX], fmt(D.spot, 1), `ATM ${fmt(v.atm)} · lot ${D.lot} · ${D.cycle === "MONTH" ? "monthly" : "weekly"} expiry`),
-    k("Today's move (1σ)", "±" + fmt(v.day_1sd), `${fmt(v.day_range[0])} – ${fmt(v.day_range[1])} · rest of today`),
-    k("Move to expiry (1σ)", "±" + fmt(v.move_1sd), `${fmt(v.range_1sd[0])} – ${fmt(v.range_1sd[1])} · ${v.move_pct}%`),
-    k("Intraday walls", `${fmt(s.day_put_wall)} – ${fmt(s.day_call_wall)}`, "Biggest OI within today's move: used by the buy plans"),
-    k("ATM straddle", fmt(v.straddle, 1), `Break-evens ${fmt(v.straddle_be[0])} / ${fmt(v.straddle_be[1])}`),
-    k("IV vs realised", `${fmt(v.atm_iv, 1)}% / ${v.rv20 == null ? "–" : fmt(v.rv20, 1) + "%"}`, v.edge == null ? "" : `Seller edge ${sgn(v.edge, 1)} vol pts`, v.edge > 1 ? "neg" : v.edge < -1 ? "pos" : ""),
-    k("Theta per lot / day", rs(v.theta_lot), v.theta_hour != null ? `About ${rs(v.theta_hour * D.lot)} an hour today` : "ATM straddle, NIFTY unchanged"),
-    k("Sellers' range to expiry", `${fmt(s.put_wall)} – ${fmt(s.call_wall)}`, `${fmt(s.call_wall - s.put_wall)} pts wide · ${s.p_inside}% chance it expires inside`),
-    k("Max pain", fmt(s.max_pain), `${sgn(s.max_pain - D.spot)} pts from NIFTY`),
-    k("PCR (OI)", s.pcr ?? "–", s.pcr_change != null ? `Today's change ${s.pcr_change}` : "", s.pcr > 1.2 ? "pos" : s.pcr < 0.8 ? "neg" : ""),
-  ].join("");
-  oiChart(); flows(); painChart(); gexBox(); chainTable();
-}
-
-function oiChart() {
-  const box = $("oiChart"); box.innerHTML = "";
-  const rows = D.strikes, W = 900, H = 300, L = 46, Rr = 8, T = 18, B = 34, n = rows.length, cw = (W - L - Rr) / n;
-  const max = Math.max(...rows.flatMap(r => [r.ce.oi, r.pe.oi, r.ce.oi - (r.ce.doi || 0), r.pe.oi - (r.pe.doi || 0)])) || 1;
-  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Open interest by strike"}, box);
-  const X = k => L + (k - rows[0].k) / ((rows[n - 1].k - rows[0].k) || 1) * (W - L - Rr - cw) + cw / 2, Y = x => T + (1 - x / max) * (H - T - B);
-  const [lo1, hi1] = D.vol.range_1sd;
-  el("rect", {x: X(Math.max(lo1, rows[0].k)), y: T, width: Math.max(0, X(Math.min(hi1, rows[n - 1].k)) - X(Math.max(lo1, rows[0].k))), height: H - T - B, fill: "rgba(107,155,209,.10)"}, svg);
-  for (const t of niceTicks(0, max, 4)) { el("line", {x1: L, x2: W - Rr, y1: Y(t), y2: Y(t), stroke: "#1f252e"}, svg); txt(svg, L - 6, Y(t) + 4, t >= 1e7 ? fmt(t / 1e7, 1) + "Cr" : fmt(t / 1e5, 0) + "L", {"text-anchor": "end"}); }
-  const bw = Math.max(2, cw * 0.36);
-  rows.forEach((r, i) => {
-    [["ce", -bw - 1, "#d9534f", "#ff8e8a"], ["pe", 1, "#2fa37d", "#6fe0b5"]].forEach(([side, off, c, bright]) => {
-      const o = r[side], x = X(r.k) + off, prev = o.oi - (o.doi || 0), base = Math.min(o.oi, prev);
-      el("rect", {x, y: Y(base), width: bw, height: Y(0) - Y(base), fill: c, opacity: .78}, svg);
-      if (o.doi > 0) el("rect", {x, y: Y(o.oi), width: bw, height: Y(base) - Y(o.oi), fill: bright}, svg);
-      if (o.doi < 0) el("rect", {x: x + .5, y: Y(prev), width: bw - 1, height: Y(o.oi) - Y(prev), fill: "none", stroke: c, "stroke-dasharray": "2 2"}, svg);
-    });
-    if (i % Math.ceil(n / 12) === 0) txt(svg, X(r.k), H - B + 15, fmt(r.k), {"text-anchor": "middle"});
-    const hit = el("rect", {x: X(r.k) - cw / 2, y: T, width: cw, height: H - T - B, fill: "transparent", style: "cursor:pointer"}, svg);
-    const show = () => { const c = r.ce, p = r.pe;
-      $("oiHover").innerHTML = `<b>${fmt(r.k)}</b> · Call OI ${fmt(c.oi / D.lot)} lots (${sgn((c.doi || 0) / D.lot)}) <span class="b-${c.build || ""}">${c.build || ""}</span> · `
-        + `Put OI ${fmt(p.oi / D.lot)} lots (${sgn((p.doi || 0) / D.lot)}) <span class="b-${p.build || ""}">${p.build || ""}</span> · CE ${fmt(c.ltp, 1)} / PE ${fmt(p.ltp, 1)}`; };
-    hit.addEventListener("pointerenter", show); hit.addEventListener("click", show);
-  });
-  const right = D.sellers.max_pain >= D.spot;          // labels go on opposite sides so they never overlap
-  const mark = (k, color, label, side) => { if (k < rows[0].k || k > rows[n - 1].k) return;
-    el("line", {x1: X(k), x2: X(k), y1: T - 4, y2: H - B, stroke: color, "stroke-width": 1.5, "stroke-dasharray": label === "NIFTY" ? "" : "4 3"}, svg);
-    txt(svg, X(k) + side * 4, T + 2, label, {"text-anchor": side > 0 ? "start" : "end", style: `fill:${color};font-weight:600`}); };
-  mark(D.sellers.max_pain, "#a88bd6", "Max pain", right ? 1 : -1);
-  mark(D.spot, "#c9a45c", "NIFTY", right ? -1 : 1);
-}
-
-function flows() {
-  const m = D.money, keys = [["writing", "Writing (sellers adding)"], ["covering", "Covering (sellers exiting)"], ["buying", "Buying"], ["unwinding", "Unwinding"]];
-  const tot = Math.max(1e-9, ...keys.map(([b]) => m[b].CE + m[b].PE));
-  $("flowSplit").innerHTML = keys.map(([b, l]) => `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;font-size:13px"><span class="b-${b}">${l}</span>
-      <span class="mut">Calls ₹${fmt(m[b].CE, 1)} Cr · Puts ₹${fmt(m[b].PE, 1)} Cr</span></div>
-      <div class="bar"><span style="width:${m[b].CE / tot * 100}%;background:#d9534f"></span><span style="width:${m[b].PE / tot * 100}%;background:#2fa37d"></span></div></div>`).join("")
-    + (D.sellers.bias_note ? `<p style="margin:10px 0 0"><span class="chip ${D.sellers.bias === "bullish" ? "bull" : D.sellers.bias === "bearish" ? "bear" : ""}">${D.sellers.bias}</span> ${esc(D.sellers.bias_note)}</p>` : "");
-  $("flowTbl").innerHTML = `<tr><th style="text-align:left">Strike</th><th style="text-align:left">Who</th><th>OI chg (lots)</th><th>Price chg</th><th>₹ Cr</th></tr>`
-    + (m.top.length ? m.top.map(f => `<tr><td style="text-align:left">${fmt(f.k)} ${f.kind}</td><td style="text-align:left" class="b-${f.build}">${f.build}</td>
-      <td class="${cls(f.doi)}">${sgn(f.doi / D.lot)}</td><td class="${cls(f.chg)}">${sgn(f.chg, 1)}</td><td>${fmt(f.cr, 1)}</td></tr>`).join("")
-      : `<tr><td colspan="5" class="mut" style="text-align:left">No OI change data yet (it starts after the open).</td></tr>`);
-}
-
-function painChart() {
-  const c = D.sellers.pain_curve;
-  lineChart($("painChart"), [{name: "Payout to buyers (₹ Cr)", color: "#a88bd6", pts: c}], {h: 220, vline: D.spot, xfmt: x => fmt(x), yfmt: y => fmt(y, 0), label: "Max pain curve"});
-}
-function gexBox() {
-  const g = D.gex; if (!g) { $("gexBox").innerHTML = ""; return; }
-  $("gexBox").innerHTML = `<div class="stat"><div class="l">Dealer gamma</div><div class="v ${g.regime === "pos" ? "pos" : "neg"}">${g.regime === "pos" ? "Positive: range / pin" : "Negative: trending"}</div>
-    <div class="l" style="margin-top:4px">${esc(g.note)}${g.flip ? ` Gamma flip ≈ ${fmt(g.flip)}.` : ""}</div></div>`;
-}
-
-function chainTable() {
-  const s = D.sellers, lot = D.lot;
-  const side = (o, itm) => [`<td class="${itm ? "itm" : ""}">${fmt(o.oi / lot)}</td>`, `<td class="${cls(o.doi)} ${itm ? "itm" : ""}">${o.doi == null ? "–" : sgn(o.doi / lot)}</td>`,
-    `<td class="b-${o.build || ""} ${itm ? "itm" : ""}" style="text-align:center">${o.build || ""}</td>`, `<td class="${itm ? "itm" : ""}">${fmt(o.iv, 1)}</td>`,
-    `<td class="${itm ? "itm" : ""}">${fmt(o.delta, 2)}</td>`, `<td class="${itm ? "itm" : ""}">${fmt(o.theta, 1)}</td>`, `<td class="${itm ? "itm" : ""}">${fmt(o.p_itm * 100, 0)}%</td>`,
-    `<td class="${itm ? "itm" : ""}"><b>${fmt(o.ltp, 1)}</b> <span class="${cls(o.chg)}" style="font-size:11px">${o.chg == null ? "" : sgn(o.chg, 1)}</span></td>`];
-  const head = ["OI", "OI chg", "Build", "IV", "Δ", "θ/day", "P(ITM)", "Price"];
-  let h = `<thead><tr>${head.map(x => `<th>${x}</th>`).join("")}<th style="text-align:center">CALL · Strike · PUT</th>${[...head].reverse().map(x => `<th>${x}</th>`).join("")}</tr></thead><tbody>`;
-  for (const r of D.strikes) {
-    const tag = r.k === s.call_wall ? " 🧱" : r.k === s.put_wall ? " 🧱" : r.k === s.max_pain ? " ◎" : "";
-    h += `<tr class="${r.k === D.vol.atm ? "atm" : ""}">${side(r.ce, r.k < D.spot).join("")}<td class="k">${fmt(r.k)}${tag}</td>${side(r.pe, r.k > D.spot).reverse().join("")}</tr>`;
-  }
-  $("chainTbl").innerHTML = h + "</tbody>";
-  const atmRow = $("chainTbl").querySelector("tr.atm");
-  if (atmRow && !chainTable.done) { const box = $("chainTbl").parentElement; box.scrollTop = atmRow.offsetTop - box.clientHeight / 2; chainTable.done = true; }
-}
-
-// ── Plans ─────────────────────────────────────────────────────────────────────────────────────
-function budget() { return (+$("cap").value || 0) * (+$("dayLossPct").value || 0) / 100; }
-function renderPlans() {
-  const b = budget(), buys = D.plans.filter(p => p.type === "buy"), sp = D.plans.filter(p => p.type === "spread");
-  $("buyPlans").innerHTML = buys.map(p => {
-    // the owner's rules: size = the day's loss allowance ÷ the loss per lot at the stop, within 50% of the capital
-    const half = (+$("cap").value || 0) / 2, perLot = p.premium.entry * (D ? D.lot : 1);
-    const lots = Math.min(Math.floor(b / p.risk_lot), perLot ? Math.floor(half / perLot) : 0), edgeOk = p.p_win >= p.p_need;
-    return `<div class="plan ${p.status}"><h3>${esc(p.name)} <span class="chip ${p.kind === "CE" ? "bull" : "bear"}">${p.leg}</span>
-        <span class="chip ${p.status === "near" ? "gold" : p.status === "unlikely" ? "bear" : ""}">${p.status === "near" ? "NIFTY is near: watch now" : p.status === "unlikely" ? `Unlikely today: ${fmt(p.distance)} pts away` : `Waiting: ${fmt(p.distance)} pts away`}</span>
-        ${p.weak ? '<span class="chip bear">Reward under 1.5× risk: skip</span>' : ""}</h3>
-      <div class="why">${esc(p.why)}</div>
-      <div class="lv"><span class="h"></span><span class="h">Entry</span><span class="h">Stop</span><span class="h">Target</span>
-        <span class="h">NIFTY</span><b>${fmt(p.nifty.entry)}</b><b class="neg">${fmt(p.nifty.sl)}</b><b class="pos">${fmt(p.nifty.target)}</b>
-        <span class="h">Option</span><b>${fmt(p.premium.entry, 1)}</b><b class="neg">${fmt(p.premium.sl, 1)}</b><b class="pos">${fmt(p.premium.target, 1)}</b></div>
-      <div class="livepx" data-live="buy" data-leg="${p.strike}${p.kind}" data-entry="${p.premium.entry}" data-sl="${p.premium.sl}" data-tgt="${p.premium.target}" data-ref="${p.premium.now}" data-near="${p.status === "near" ? 1 : 0}" data-at="${p.nifty.entry}" data-away="${p.distance}">
-        <span class="tag stale"><i></i>LIVE ${esc(p.leg.replace("BUY ", ""))}</span><span class="big">${fmt(p.premium.now, 1)}</span><span class="note">waiting for the live price…</span></div>
-      <div class="stats">
-        <div class="stat"><div class="l">Risk / lot</div><div class="v neg">${rs(p.risk_lot)}</div></div>
-        <div class="stat"><div class="l">Reward / lot</div><div class="v pos">${rs(p.reward_lot)}</div></div>
-        <div class="stat"><div class="l">Reward : risk</div><div class="v">1 : ${fmt(p.rr, 1)}</div></div>
-        <div class="stat"><div class="l">Lots (loss/day ÷ stop, 50% cap)</div><div class="v">${lots > 0 ? lots : "0 (too big)"}</div></div>
-        <div class="stat"><div class="l">Live exit</div><div class="v">Only with the day's trend; from 9:50, a 2nd close to confirm, stop outside the noise; out when the chart or OI turns</div></div>
-        <div class="stat"><div class="l">Win-rate needed</div><div class="v">${p.p_need}%</div></div>
-        <div class="stat"><div class="l">No-edge win-rate</div><div class="v ${edgeOk ? "pos" : "neg"}">${p.p_win}%</div></div>
-        <div class="stat"><div class="l">Delta · θ per hour</div><div class="v">${fmt(p.delta, 2)} · ${fmt(p.theta_hour, 1)}</div></div>
-        <div class="stat"><div class="l">Chance NIFTY gets there today</div><div class="v">${p.p_reach}%</div></div>
-      </div></div>`;
-  }).join("") || `<p class="mut">No buy plans for this chain.</p>`;
-  $("spreadPlans").innerHTML = sp.map((p, i) => {
-    const lots = Math.floor(b / p.max_loss_lot);
-    return `<div class="plan"><h3>${esc(p.name)} <span class="chip gold">POP ${p.pop}%</span></h3><div class="why">${esc(p.why)}</div>
-      <div class="legs">${p.legs.map(esc).join("<br>")}</div>
-      <div class="livepx" data-live="spread" data-i="${i}"><span class="tag stale"><i></i>LIVE</span><span class="big">–</span><span class="note">waiting for live prices…</span></div>
-      <div id="spc${i}"></div>
-      <div class="stats">
-        <div class="stat"><div class="l">Credit / lot</div><div class="v pos">${rs(p.credit_lot)}</div></div>
-        <div class="stat"><div class="l">Max loss / lot</div><div class="v neg">${rs(p.max_loss_lot)}</div></div>
-        <div class="stat"><div class="l">Break-even</div><div class="v">${p.breakevens.map(x => fmt(x)).join(" / ")}</div></div>
-        <div class="stat"><div class="l">Lots for your risk</div><div class="v">${lots > 0 ? lots : 0}</div></div>
-        <div class="stat"><div class="l">EV / lot at IV</div><div class="v ${cls(p.ev_iv_lot)}">${rs(p.ev_iv_lot)}</div></div>
-        <div class="stat"><div class="l">EV / lot at RV</div><div class="v ${cls(p.ev_rv_lot)}">${rs(p.ev_rv_lot)}</div></div>
-      </div><p class="why" style="margin:10px 0 0">${esc(p.exit)} ${esc(p.margin_note)}</p>
-      <button class="ghost sm" data-load="${i}" style="margin-top:8px">Open in builder</button></div>`;
-  }).join("") || `<p class="mut">No hedged sells available.</p>`;
-  sp.forEach((p, i) => { const L = parseLegs(p.legs); payoff($(`spc${i}`), L, 160, false); });
-  applyQuotes();
-  document.querySelectorAll("[data-load]").forEach(b => b.onclick = () => { legs = parseLegs(sp[+b.dataset.load].legs); renderBuilder(); go("build"); });
-}
-// ── Live option prices on Trade plans (every 5 seconds while the tab is open) ─────────────────
-let Q = {}, QAT = "", QLIVE = false, SIG_OPEN = [], qBusy = false;
-function planLegs() {
-  if (!D) return [];
-  const set = new Set(SIG_OPEN);
-  for (const p of D.plans) {
-    if (p.type === "buy") set.add(`${p.strike}${p.kind}`);
-    else parseLegs(p.legs).forEach(l => set.add(`${l.k}${l.kind}`));
-  }
-  return [...set];
-}
-async function pollQuotes() {
-  if (qBusy || !D || document.hidden || !$("p-plans").classList.contains("on")) return;
-  const legs = planLegs(); if (!legs.length) return;
-  qBusy = true;
-  try {
-    const ix = IX, exp = D.expiry;
-    const d = await api(`/api/quotes?index=${ix}&expiry=${exp}&legs=${legs.join(",")}`);
-    if (ix !== IX || !D || exp !== D.expiry) return;
-    Q = d.quotes || {}; QAT = d.at; QLIVE = d.live && d.market; applyQuotes();
-  } catch {} finally { qBusy = false; }
-}
-function srcNote(q) { return q.src === "live" ? `Dhan live · ${QAT}` : q.src === "demo" ? `demo price · ${QAT}` : `from the option chain, ${q.age ?? "?"}s old`; }
-function setBig(el, v) {
-  const old = parseFloat(el.dataset.v); el.dataset.v = v; el.textContent = fmt(v, 1);
-  if (!isNaN(old) && old !== v) { el.classList.remove("flash-up", "flash-dn"); void el.offsetWidth; el.classList.add(v > old ? "flash-up" : "flash-dn"); }
-}
-function applyQuotes() {
-  document.querySelectorAll('.livepx[data-live="buy"]').forEach(box => {
-    const q = Q[box.dataset.leg]; if (!q) return;
-    const v = q.ltp, e = +box.dataset.entry, sl = +box.dataset.sl, t = +box.dataset.tgt, ref = +box.dataset.ref;
-    setBig(box.querySelector(".big"), v);
-    const tag = box.querySelector(".tag"); tag.classList.toggle("stale", q.src !== "live");
-    // The plan's option prices assume the index is at the entry level, so compare only when it is near there.
-    const where = box.dataset.near !== "1" ? `the plan's prices apply with ${IXN[IX]} at ${fmt(+box.dataset.at)} (${fmt(+box.dataset.away)} pts away)` :
-      v >= t ? `<b class="pos">at or above the target price ${fmt(t, 1)}</b>` : v <= sl ? `<b class="neg">at or below the stop price ${fmt(sl, 1)}</b>` :
-      v < e ? `${fmt(e - v, 1)} below the planned entry ${fmt(e, 1)}` : `${fmt(v - e, 1)} above the planned entry ${fmt(e, 1)}`;
-    const chg = v - ref;
-    box.querySelector(".note").innerHTML = `<span class="${cls(chg)}">${sgn(chg, 1)} since the chain read</span> · ${where} · ${srcNote(q)}`;
-  });
-  const sp = D ? D.plans.filter(p => p.type === "spread") : [];
-  document.querySelectorAll('.livepx[data-live="spread"]').forEach(box => {
-    const p = sp[+box.dataset.i]; if (!p) return;
-    const L = parseLegs(p.legs), qs = L.map(l => Q[`${l.k}${l.kind}`]); if (qs.some(q => !q)) return;
-    const value = L.reduce((a, l, j) => a - l.side * qs[j].ltp, 0);          // what the spread pays (credit) if sold now
-    const pnl = (p.credit - value) * D.lot;                                    // sold at the plan's prices, bought back now
-    setBig(box.querySelector(".big"), value);
-    box.querySelector(".tag").classList.toggle("stale", qs.some(q => q.src !== "live"));
-    box.querySelector(".note").innerHTML = `credit if sold now (plan: ${fmt(p.credit, 1)}) · if sold at the plan's prices: <b class="${cls(pnl)}">${rs(pnl)}</b> a lot · ${srcNote(qs[0])}`;
-  });
-  document.querySelectorAll("[data-sig-leg]").forEach(td => {
-    const q = Q[td.dataset.sigLeg]; if (!q) return;
-    td.innerHTML = `<b>${fmt(q.ltp, 1)}</b>`;
-    const pnl = (q.ltp - +td.dataset.pxIn) * D.lot, cell = td.nextElementSibling;
-    if (cell && cell.dataset.sigPnl) { cell.textContent = rs(pnl); cell.className = cls(pnl); }
-  });
-}
-setInterval(pollQuotes, 5000);
 function parseLegs(strs) { return strs.map(s => { const m = s.match(/(BUY|SELL) (\d+) (CE|PE) @ ([\d.]+)/); return {side: m[1] === "BUY" ? 1 : -1, k: +m[2], kind: m[3], lots: 1, px: +m[4]}; }); }
 
 // ── Backtest ──────────────────────────────────────────────────────────────────────────────────
@@ -1326,80 +1018,112 @@ function renderFlow(first) {
   const d = OF, cs = d.candles, last = cs[cs.length - 1];
   $("ofTitle").textContent = `${IX === "NIFTY" ? "NIFTY" : "BANK NIFTY"} futures · order flow`;
   $("ofFeed").innerHTML = `${d.live ? "" : '<span class="chip demo">demo</span> '}${esc(d.feed)}${d.future ? ` · near-month future, expiry ${esc(d.future.expiry)}` : ""}${d.day ? ` · ${esc(d.day)}` : ""}`;
-  const b = d.book, sgn = x => (x > 0 ? "+" : "") + fmt(x);
+  const b = d.book, sg = x => (x > 0 ? "+" : "") + fmt(x);
   $("ofKpis").innerHTML = [
-    ["Day delta", `<span class="${cls(d.delta)}">${sgn(d.delta)}</span>`, `buyers ${fmt(d.buy)} · sellers ${fmt(d.sell)} lots`],
-    ["Last candle", last ? `<span class="${cls(last.delta)}">${sgn(last.delta)}</span>` : "–", last ? `${last.at} · ${fmt(last.vol)} lots · POC ${fmt(last.poc)}` : "waiting for 9:15"],
-    ["Price", last ? fmt(last.c, 1) : "–", last ? `day ${fmt(Math.min(...cs.map(c => c.l)), 1)} – ${fmt(Math.max(...cs.map(c => c.h)), 1)}` : ""],
-    ["Book pressure", b && b.top_pct != null ? `<span class="${b.top_pct >= 55 ? "pos" : b.top_pct <= 45 ? "neg" : ""}">${b.top_pct}% bid</span>` : "–",
-      b ? `whole book ${b.all_pct ?? "–"}% bid · ${esc(b.at)}` : "no book yet"],
+    ["Day delta", `<span class="${cls(d.delta)}">${sg(d.delta)}</span>`, `buyers ${fmt(d.buy)} · sellers ${fmt(d.sell)} lots`],
+    ["Last candle", last ? `<span class="${cls(last.delta)}">${sg(last.delta)}</span>` : "–", last ? `${last.at} · ${fmt(last.vol)} lots` : "waiting for 9:15"],
+    ["Price", last ? fmt(last.c, 1) : "–", last ? `POC today ${fmt(d.profile.poc)}` : ""],
+    ["Book pressure", b && b.top_pct != null ? `<span class="${b.top_pct >= 55 ? "pos" : b.top_pct <= 45 ? "neg" : ""}">${b.top_pct}% bid</span>` : "–", b ? esc(b.at) : "no book yet"],
   ].map(([l, v, s]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
-  $("ofRead").innerHTML = d.reading.map(t => `<li>${esc(t)}</li>`).join("");
-  // the grid: one column per candle, one row per price, shared price axis
-  const g = $("ofGrid");
-  if (!cs.length) { g.innerHTML = '<p class="sub" style="padding:12px;margin:0">The footprint fills from the live feed after 9:15.</p>'; }
-  else {
-    const row = d.row, hi = Math.max(...cs.map(c => c.rows.length ? c.rows[0].p : c.h)), lo = Math.min(...cs.map(c => c.rows.length ? c.rows[c.rows.length - 1].p : c.l));
-    const maxv = Math.max(1, ...cs.flatMap(c => c.rows.map(r => r.buy + r.sell)));
-    const at = cs.map(c => Object.fromEntries(c.rows.map(r => [r.p.toFixed(2), r])));
-    const nowP = last.rows.length ? last.rows.reduce((a, r) => Math.abs(r.p - last.c) < Math.abs(a - last.c) && r.p <= last.c ? r.p : a, last.rows[last.rows.length - 1].p) : null;
-    let h = `<table><tr><th class="px">Price</th>${cs.map(c => `<th${c.div ? ` title="${esc(c.div)}"` : ""}>${c.at}${c.div ? " ⚠" : ""}</th>`).join("")}</tr>`;
-    for (let p = hi; p >= lo - 1e-6; p = +(p - row).toFixed(2)) {
-      h += `<tr${p === nowP ? ' class="now"' : ""}><td class="px">${fmt(p, row < 1 ? 1 : 0)}</td>`;
-      cs.forEach((c, i) => {
-        const r = at[i][p.toFixed(2)];
-        if (!r) { h += "<td></td>"; return; }
-        const tot = r.buy + r.sell, dlt = r.buy - r.sell, a = tot ? (0.08 + 0.5 * tot / maxv) * Math.min(1, Math.abs(dlt) / tot * 1.6) : 0;
-        const bg = dlt > 0 ? `rgba(47,163,125,${a.toFixed(2)})` : dlt < 0 ? `rgba(217,83,79,${a.toFixed(2)})` : "transparent";
-        const lowB = Math.min(c.o, c.c), hiB = Math.max(c.o, c.c), body = p + row > lowB && p <= hiB ? (c.c >= c.o ? " up" : " dn") : "";
-        const sell = r.si ? `<b class="si">${fmt(r.sell)}</b>` : fmt(r.sell), buy = r.bi ? `<b class="bi">${fmt(r.buy)}</b>` : fmt(r.buy);
-        h += `<td class="c${body}${c.poc === r.p ? " poc" : ""}${i === cs.length - 1 && p === nowP ? " last" : ""}" style="background:${bg}">${sell} × ${buy}</td>`;
-      });
-      h += "</tr>";
-    }
-    const foot = [["Δ", c => `<span class="${cls(c.delta)}">${sgn(c.delta)}</span>`], ["CVD", c => `<span class="${cls(c.cvd)}">${sgn(c.cvd)}</span>`],
-                  ["Vol", c => fmt(c.vol)], ["Bid%", c => c.bidpct == null ? "–" : `<span class="${c.bidpct >= 55 ? "pos" : c.bidpct <= 45 ? "neg" : ""}">${c.bidpct}</span>`]];
-    foot.forEach(([l, f]) => { h += `<tr class="ft"><td class="px">${l}</td>${cs.map(c => `<td>${f(c)}</td>`).join("")}</tr>`; });
-    const keepX = !first && g.scrollLeft + g.clientWidth < g.scrollWidth - 4 ? g.scrollLeft : null, keepY = !first ? g.scrollTop : null;
-    g.innerHTML = h + "</table>";
-    let off = 0;                                               // footer rows stick to the bottom, stacked
-    [...g.querySelectorAll("tr.ft")].reverse().forEach(tr => { tr.querySelectorAll("td").forEach(td => td.style.bottom = off + "px"); off += tr.offsetHeight; });
-    g.scrollLeft = keepX ?? g.scrollWidth;                     // newest candles on the right, in view
-    if (keepY != null) g.scrollTop = keepY;
-    else { const tr = g.querySelector("tr.now"); if (tr) g.scrollTop = Math.max(0, tr.offsetTop - g.clientHeight / 2); }
-  }
-  // book ladder
-  if (b) {
-    const mx = Math.max(1, ...b.bids.map(x => x[1]), ...b.asks.map(x => x[1]));
-    $("ofBookSub").textContent = `Top 5 bids and offers at ${b.at}. Top 5: ${fmt(b.top_bid)} lots bid vs ${fmt(b.top_ask)} offered · whole book ${fmt(b.tbq)} vs ${fmt(b.tsq)}.`;
-    $("ofBook").innerHTML = `<div class="ladder"><span class="mut" style="text-align:right">bids</span><span class="mut">lots (orders)</span><span class="mut" style="text-align:center">bid · offer</span><span class="mut">lots (orders)</span><span class="mut">offers</span>` +
-      b.bids.map((x, i) => { const y = b.asks[i] || [null, 0, 0]; return `<div class="q qb" style="width:${(100 * x[1] / mx).toFixed(0)}%" title="${fmt(x[1])} lots"></div>
-        <span class="pos">${fmt(x[1])} <span class="mut">(${x[2]})</span></span><span style="text-align:center">${fmt(x[0], 2)} · <b>${fmt(y[0], 2)}</b></span>
-        <span class="neg">${fmt(y[1])} <span class="mut">(${y[2]})</span></span><div class="q qa" style="width:${(100 * y[1] / mx).toFixed(0)}%" title="${fmt(y[1])} lots"></div>`; }).join("") + "</div>" +
-      `<div class="bar" style="margin-top:12px;height:10px"><span style="width:${b.top_pct ?? 50}%;background:var(--bull)"></span><span style="flex:1;background:var(--bear)"></span></div>
-       <p class="sub" style="margin:6px 0 0">${b.top_pct ?? "–"}% of the top-5 quantity is on the bid. Resting orders can be pulled at any moment, so read this with the delta, not alone.</p>`;
-  } else { $("ofBookSub").textContent = "No order book yet (it comes with the live feed)."; $("ofBook").innerHTML = ""; }
-  // profile
-  const pr = d.profile;
-  if (pr.rows.length) {
-    const mx = Math.max(1, ...pr.rows.map(r => r.buy + r.sell));
-    $("ofProf").innerHTML = pr.rows.map(r => `<span class="${r.p === pr.poc ? "pc" : r.p >= pr.val && r.p <= pr.vah ? "va" : "mut"}">${fmt(r.p)}</span>
-      <div class="pb"><span style="width:${(100 * r.buy / mx).toFixed(1)}%;background:rgba(47,163,125,.7)"></span><span style="width:${(100 * r.sell / mx).toFixed(1)}%;background:rgba(217,83,79,.7)"></span></div>
-      <span class="mut">${fmt(r.buy + r.sell)}</span>`).join("");
-  } else $("ofProf").innerHTML = '<p class="sub" style="margin:0">No volume yet.</p>';
+  flowChart(first);
+  if (b) {                                                     // the book as bars: bids left (green), offers right (red)
+    const box = $("ofBook"); box.innerHTML = "";
+    const mx = Math.max(1, ...b.bids.map(x => x[1]), ...b.asks.map(x => x[1])), W = Math.max(300, Math.min(640, box.clientWidth || 600)), rh = 26, H = 5 * rh + 34, mid = W / 2;
+    const svg = el("svg", {width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Order book"}, box);
+    b.bids.forEach((x, i) => { const w = (mid - 70) * x[1] / mx, y = i * rh + 4;
+      el("rect", {x: mid - 60 - w, y, width: w, height: rh - 6, rx: 3, fill: "rgba(47,163,125,.7)"}, svg);
+      txt(svg, mid - 8, y + rh / 2 + 1, fmt(x[0], 1), {"text-anchor": "end", style: "fill:" + ("#cfc9bc"), "font-size": 12});
+      txt(svg, mid - 64 - w, y + rh / 2 + 1, fmt(x[1]), {"text-anchor": "end", style: "fill:" + ("#8f8a7e"), "font-size": 11}); });
+    b.asks.forEach((x, i) => { const w = (mid - 70) * x[1] / mx, y = i * rh + 4;
+      el("rect", {x: mid + 60, y, width: w, height: rh - 6, rx: 3, fill: "rgba(217,83,79,.7)"}, svg);
+      txt(svg, mid + 8, y + rh / 2 + 1, fmt(x[0], 1), {style: "fill:" + ("#cfc9bc"), "font-size": 12});
+      txt(svg, mid + 64 + w, y + rh / 2 + 1, fmt(x[1]), {style: "fill:" + ("#8f8a7e"), "font-size": 11}); });
+    const pc = (b.top_pct ?? 50) / 100, y = 5 * rh + 10;
+    el("rect", {x: 0, y, width: W * pc, height: 12, fill: "#2fa37d"}, svg);
+    el("rect", {x: W * pc, y, width: W * (1 - pc), height: 12, fill: "#d9534f"}, svg);
+    txt(svg, 4, y + 24, `${b.top_pct ?? "–"}% bid`, {style: "fill:" + ("#8f8a7e"), "font-size": 11});
+  } else $("ofBook").innerHTML = '<p class="sub" style="margin:0">No order book yet.</p>';
+}
+function flowChart(first) {
+  const d = OF, cs = d.candles, box = $("ofChart"), axis = $("ofAxis"), hov = $("ofHover");
+  box.innerHTML = ""; axis.innerHTML = "";
+  if (!cs.length) { box.innerHTML = '<p class="sub" style="padding:12px;margin:0">The chart fills from the live feed after 9:15.</p>'; return; }
+  const row = d.row, prof = d.profile.rows;
+  const hi = Math.max(...cs.map(c => c.h), ...cs.flatMap(c => c.rows.map(r => r.p))) + row / 2;
+  const lo = Math.min(...cs.map(c => c.l), ...cs.flatMap(c => c.rows.map(r => r.p))) - row / 2;
+  const cw = cs.length > 48 ? 34 : 62, PH = 380, T = 14, DH = 64, CH = 64, gap = 18, H = T + PH + gap + DH + gap + CH + 22;
+  const W = Math.max(box.clientWidth || 600, cs.length * cw + 12), x0 = i => 6 + i * cw;
+  const Y = p => T + (hi - p) / (hi - lo || 1) * PH, rh = Math.max(1, PH * row / (hi - lo || 1) - 1);
+  const maxv = Math.max(1, ...cs.flatMap(c => c.rows.map(r => r.buy + r.sell)));
+  const svg = el("svg", {width: W, height: H, role: "img", "aria-label": "Order flow chart"}, box);
+  niceTicks(lo, hi, 6).forEach(p => el("line", {x1: 0, x2: W, y1: Y(p), y2: Y(p), stroke: "rgba(255,255,255,.05)"}, svg));
+  const vah = d.profile.vah, val = d.profile.val;
+  if (vah != null) el("rect", {x: 0, y: Y(vah + row / 2), width: W, height: Math.max(0, Y(val - row / 2) - Y(vah + row / 2)), fill: "rgba(201,164,92,.07)"}, svg);
+  const dmax = Math.max(1, ...cs.map(c => Math.abs(c.delta))), dY0 = T + PH + gap + DH / 2;
+  const cv = cs.map(c => c.cvd), cmin = Math.min(0, ...cv), cmax = Math.max(0, ...cv), cT = T + PH + gap + DH + gap;
+  const cY = v => cT + (cmax - v) / ((cmax - cmin) || 1) * CH;
+  txt(svg, 4, T + PH + gap - 4, "Δ delta", {style: "fill:" + ("#8f8a7e"), "font-size": 10});
+  txt(svg, 4, cT - 4, "CVD", {style: "fill:" + ("#8f8a7e"), "font-size": 10});
+  el("line", {x1: 0, x2: W, y1: dY0, y2: dY0, stroke: "rgba(255,255,255,.12)"}, svg);
+  el("line", {x1: 0, x2: W, y1: cY(0), y2: cY(0), stroke: "rgba(255,255,255,.12)"}, svg);
+  const cvPts = [];
+  cs.forEach((c, i) => {
+    const x = x0(i), up = c.c >= c.o, col = up ? "#2fa37d" : "#d9534f", bx = x + 4, bw = 7;
+    const g = el("g", {"data-i": i}, svg);
+    el("rect", {x, y: T, width: cw, height: H - T, fill: "transparent"}, g);   // hover target
+    el("line", {x1: bx + bw / 2, x2: bx + bw / 2, y1: Y(c.h), y2: Y(c.l), stroke: col}, g);
+    el("rect", {x: bx, y: Y(Math.max(c.o, c.c)), width: bw, height: Math.max(1, Math.abs(Y(c.o) - Y(c.c))), fill: col}, g);
+    const fx = bx + bw + 3, fw = cw - bw - 12;                // the footprint: a bar per price, buyers (green) beside sellers (red)
+    c.rows.forEach(r => {
+      const y = Y(r.p) - rh / 2, tot = r.buy + r.sell, w = fw * tot / maxv, wb = tot ? w * r.buy / tot : 0;
+      el("rect", {x: fx, y, width: wb, height: rh, fill: "rgba(47,163,125,.75)"}, g);
+      el("rect", {x: fx + wb, y, width: w - wb, height: rh, fill: "rgba(217,83,79,.75)"}, g);
+      if (r.p === c.poc) el("rect", {x: fx - 1, y: y - 0.5, width: fw + 2, height: rh + 1, fill: "none", stroke: "#c9a45c", "stroke-width": 1.2}, g);
+      if (rh >= 7 && (r.bi || r.si)) txt(g, fx + fw - 1, y + rh / 2 + 3, r.bi && r.si ? "◆" : r.bi ? "▲" : "▼",
+        {"text-anchor": "end", "font-size": Math.min(10, rh), style: "fill:" + (r.bi && !r.si ? "#6fe0b5" : r.si && !r.bi ? "#ff9a96" : "#c9a45c")});
+    });
+    if (c.div) txt(g, x + cw / 2, Y(c.h) - 4, "⚠", {"text-anchor": "middle", "font-size": 11, style: "fill:" + ("#e0c27a")});
+    const dh = DH / 2 * Math.abs(c.delta) / dmax;
+    el("rect", {x: x + 4, y: c.delta >= 0 ? dY0 - dh : dY0, width: cw - 8, height: Math.max(1, dh), rx: 2, fill: c.delta >= 0 ? "rgba(47,163,125,.8)" : "rgba(217,83,79,.8)"}, g);
+    cvPts.push(`${x + cw / 2},${cY(c.cvd)}`);
+    if (i % Math.ceil(56 / cw) === 0) txt(svg, x + cw / 2, H - 6, c.at, {"text-anchor": "middle", style: "fill:" + ("#8f8a7e"), "font-size": 10});
+  });
+  el("polyline", {points: cvPts.join(" "), fill: "none", stroke: "#e7e2d6", "stroke-width": 1.6}, svg);
+  const lastC = cs[cs.length - 1].c;
+  el("line", {x1: 0, x2: W, y1: Y(lastC), y2: Y(lastC), stroke: "#e0c27a", "stroke-dasharray": "3 3"}, svg);
+  // the right-hand axis: prices and the day's volume profile on the same scale
+  const AW = 96, asvg = el("svg", {width: AW, height: H, role: "img", "aria-label": "Volume profile"}, axis);
+  const pmax = Math.max(1, ...prof.map(r => r.buy + r.sell));
+  prof.forEach(r => { if (r.p > hi || r.p < lo) return;
+    const y = Y(r.p) - rh / 2, w = (AW - 4) * (r.buy + r.sell) / pmax, wb = w * r.buy / ((r.buy + r.sell) || 1), op = r.p >= val && r.p <= vah ? .6 : .3;
+    el("rect", {x: 0, y, width: wb, height: rh, fill: `rgba(47,163,125,${op})`}, asvg);
+    el("rect", {x: wb, y, width: w - wb, height: rh, fill: `rgba(217,83,79,${op})`}, asvg);
+    if (r.p === d.profile.poc) el("rect", {x: 0, y: y - .5, width: AW - 2, height: rh + 1, fill: "none", stroke: "#c9a45c", "stroke-width": 1.2}, asvg); });
+  niceTicks(lo, hi, 6).forEach(p => txt(asvg, AW - 4, Y(p) + 3, fmt(p), {"text-anchor": "end", style: "fill:" + ("#8f8a7e"), "font-size": 10}));
+  const ly = Y(lastC);
+  el("rect", {x: AW - 58, y: ly - 8, width: 56, height: 16, rx: 3, fill: "#c9a45c"}, asvg);
+  txt(asvg, AW - 4, ly + 4, fmt(lastC, 1), {"text-anchor": "end", style: "fill:#1a1813;font-weight:700"});
+  txt(asvg, 4, T + PH + gap + DH / 2 + 3, "profile ↑", {style: "fill:" + ("#8f8a7e"), "font-size": 10});
+  const show = i => { const c = cs[i]; if (!c) return;
+    hov.innerHTML = `<b>${c.at}</b> · O ${fmt(c.o, 1)} H ${fmt(c.h, 1)} L ${fmt(c.l, 1)} C ${fmt(c.c, 1)} · Δ <b class="${cls(c.delta)}">${sg2(c.delta)}</b> · CVD <span class="${cls(c.cvd)}">${sg2(c.cvd)}</span> · ${fmt(c.vol)} lots · POC ${fmt(c.poc)}${c.bidpct != null ? ` · ${c.bidpct}% bid` : ""}${c.div ? ` · <span style="color:var(--gold-hi)">⚠ ${esc(c.div)}</span>` : ""}`; };
+  const sg2 = x => (x > 0 ? "+" : "") + fmt(x);
+  svg.addEventListener("pointermove", e => { const g = e.target.closest("g[data-i]"); if (g) show(+g.dataset.i); });
+  show(cs.length - 1);
+  const keep = flowChart.keep;
+  box.scrollLeft = !first && keep != null && keep.atEnd === false ? keep.x : box.scrollWidth;
+  box.onscroll = () => { flowChart.keep = {x: box.scrollLeft, atEnd: box.scrollLeft + box.clientWidth >= box.scrollWidth - 4}; };
 }
 setInterval(() => { if (!document.hidden && $("p-flow").classList.contains("on") && OF && OF.live) loadFlow(); }, 5000);
 
 // ── Wiring ────────────────────────────────────────────────────────────────────────────────────
-function go(p) { document.body.classList.toggle("on-pos", p === "pos"); if (p === "pos") setTimeout(loadPositions, 50); if (p === "flow") setTimeout(loadFlow, 50); if (p === "plans") setTimeout(pollQuotes, 50); if (p === "stocks") setTimeout(loadStocks, 50); document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
+function go(p) { document.body.classList.toggle("on-pos", p === "pos"); if (p === "pos") setTimeout(loadPositions, 50); if (p === "flow") setTimeout(loadFlow, 50); if (p === "stocks") setTimeout(loadStocks, 50); document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.dataset.p === p)); document.querySelectorAll(".page").forEach(s => s.classList.toggle("on", s.id === "p-" + p)); store.set("tab", p); }
 $("tabs").addEventListener("click", e => { const b = e.target.closest(".tab"); if (b) go(b.dataset.p); });
 $("expiry").onchange = () => { store.set("expiry." + IX, $("expiry").value); seeded = false; legs = []; load(); };
 $("ixSwitch").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b || b.dataset.ix === IX) return;
-  IX = b.dataset.ix; store.set("index", IX); D = null; BT = null; seeded = false; legs = []; chainTable.done = false;
-  $("expiry").innerHTML = ""; $("btOut").innerHTML = ""; $("summary").innerHTML = '<li class="mut">Loading…</li>';
-  ["kpis", "oiChart", "painChart", "flowSplit", "flowTbl", "chainTbl", "buyPlans", "spreadPlans", "gexBox"].forEach(id => $(id).innerHTML = "");
-  relabel(); load(); btLoad(); dsLoad(); loadSignals(); loadBtst(); OF = null; $("ofGrid").innerHTML = ""; if ($("p-flow").classList.contains("on")) loadFlow();
+  IX = b.dataset.ix; store.set("index", IX); D = null; BT = null; seeded = false; legs = [];
+  $("expiry").innerHTML = ""; $("btOut").innerHTML = "";
+  relabel(); load(); btLoad(); dsLoad(); OF = null; $("ofChart").innerHTML = ""; if ($("p-flow").classList.contains("on")) loadFlow();
 });
 async function status() {
   try { const r = await fetch("/api/status", {credentials: "same-origin"}); if (!r.ok) return; const d = await r.json();
@@ -1542,55 +1266,6 @@ async function api(path, body) {
 }
 async function mySub() { try { const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription(); return sub ? sub.endpoint : ""; } catch { return ""; } }
 // ── Overnight BTST / STBT panel ───────────────────────────────────────────────────────────────
-async function loadBtst() {
-  const ix = IX;
-  try { const d = await api(`/api/btst?index=${ix}`); if (ix !== IX) return; renderBtst(d); } catch (e) { $("onBody").textContent = e.message; }
-}
-function renderBtst(d) {
-  const ev = d.eval;
-  $("onState").textContent = !d.live ? `demo: example from ${d.demo_day}` : !ev ? "checks start 14:15 · decided at the 15:15 close"
-    : ev.final ? `decided at ${ev.at}` : `if it closed now (${ev.at})`;
-  const ck = c => `<div class="ck"><b class="${c.ok ? "y" : "n"}">${c.ok ? "✓" : "✗"}</b> ${esc(c.name)} <span class="mut">· ${esc(c.detail)}</span></div>`;
-  let h = "";
-  const o = d.open;
-  if (o) h += `<div class="livepx" style="margin-top:0"><span class="tag">HOLDING</span><span class="big">BUY ${fmt(o.strike)} ${o.kind}</span>
-      <span class="note">since ${o.date} 15:20 at ₹${fmt(o.px_in, 1)} (expiry ${o.expiry}) · fixed stop: a 5-min close
-      ${o.kind === "CE" ? "below" : "above"} ${fmt(o.stop ?? o.index_in)}; out early if the chart or OI turns, else at 15:15 · risk about ${rs(o.risk_lot)} a lot</span></div>`;
-  const p = d.plan;
-  if (ev && ev.signal && p && !o) h += `<div class="livepx" style="margin-top:0"><span class="tag">${ev.signal === "CE" ? "BTST" : "STBT"} SIGNAL</span>
-      <span class="big">BUY ${fmt(p.strike)} ${p.kind} @ ${fmt(p.px_in, 1)}</span><span class="note">${ev.at} close at ${fmt(ev.spot)} ·
-      expiry ${ev.expiry_days} days away · risk on a normal overnight gap about ${rs(p.risk_lot)} a lot</span></div>`;
-  if (ev) h += `<div class="ckgrid"><div><b style="color:var(--text)">Both directions</b>${ev.common.map(ck).join("")}</div>
-      <div><b class="pos">Buy a call (BTST)</b>${ev.bull.map(ck).join("")}</div><div><b class="neg">Buy a put (STBT)</b>${ev.bear.map(ck).join("")}</div></div>`;
-  else if (!o) h += `<p class="sub" style="margin:0">The checklist appears from the 14:15 candle and is final on the 15:15 candle.</p>`;
-  if (d.history && d.history.length) h += `<div class="tbl" style="margin-top:10px"><table><tr><th style="text-align:left">Bought</th><th style="text-align:left">Trade</th>
-      <th>Price in → out</th><th style="text-align:left">Sold</th><th style="text-align:left">Exit</th><th>Per lot</th></tr>` + d.history.map(t => `<tr>
-      <td style="text-align:left">${t.date} 15:20</td><td style="text-align:left"><b>${esc(t.leg)}</b></td><td>${fmt(t.px_in, 1)} → ${fmt(t.px_out, 1)}</td>
-      <td style="text-align:left">${t.out_date} ${hmOf(t.m_out + 5)}</td><td style="text-align:left">${esc(t.why)}</td><td class="${cls(t.net)}">${rs(t.net)}</td></tr>`).join("") + `</table></div>`;
-  $("onBody").innerHTML = h;
-}
-async function loadSignals() {
-  const ix = IX;
-  try {
-    const d = await api(`/api/signals?index=${ix}`); if (ix !== IX) return;
-    $("sigState").textContent = !d.live ? "demo: alerts run on real data" : d.market ? `watching · last check ${d.watch.last || "–"}` : "market closed";
-    const hm = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-    const rows = (d.trades || []).slice().sort((a, b) => b.m_in - a.m_in);
-    SIG_OPEN = rows.filter(t => t.open).map(t => t.leg.replace("BUY ", "").replace(" ", ""));
-    $("sigBody").innerHTML = (rows.length ? `<div class="tbl"><table><tr><th style="text-align:left">Setup</th><th style="text-align:left">Trade</th><th>In</th><th>Price in</th>
-        <th>Stop · target</th><th style="text-align:left">Status</th><th>Now / out</th><th>Per lot</th></tr>` + rows.map(t => `<tr>
-        <td style="text-align:left">${esc(SETUP[t.setup])}</td><td style="text-align:left"><b>${esc(t.leg)}</b></td><td>${hm(t.m_in + 5)}</td><td>${fmt(t.px_in, 1)}</td>
-        <td>${fmt(t.sl)} · ${t.target == null ? "open" : fmt(t.target)}</td><td style="text-align:left" class="${t.open ? "" : cls(t.net)}">${t.open ? "<b>Open</b>" : esc(t.why) + " " + hm(t.m_out + 5)}</td>
-        <td ${t.open ? `data-sig-leg="${esc(t.leg.replace("BUY ", "").replace(" ", ""))}" data-px-in="${t.px_in}"` : ""}>${fmt(t.px_out, 1)}</td>
-        <td class="${cls(t.net)}" ${t.open ? 'data-sig-pnl="1"' : ""}>${rs(t.net)}</td></tr>`).join("") + `</table></div>`
-      : `<p class="sub" style="margin:0">${d.live ? (d.bars ? `No setup has fired today (${d.bars} candles checked).` : "Nothing yet today. Checks start after the 9:20 candle.") :
-          "Live signals need real Dhan data; this server is showing demo data."}</p>`)
-      + `<p class="sub" style="margin:8px 0 0">${d.alerts_on ? "Alerts for this index are on" : "Alerts for this index are off"} · <a href="#" id="sigAlerts">Trade alerts</a>
-        ${d.watch && d.watch.error ? ` · <span class="neg">${esc(d.watch.error)}</span>` : ""}</p>`;
-    applyQuotes();
-    $("sigAlerts").onclick = e => { e.preventDefault(); openAlerts(); };
-  } catch (e) { $("sigBody").textContent = e.message; }
-}
 async function openAlerts() { $("alertDlg").showModal(); $("alertClose").focus(); renderAlerts(); }
 async function renderAlerts() {
   const box = $("alertBox");
@@ -1609,10 +1284,10 @@ async function renderAlerts() {
     ${info.log.length ? `<details style="margin-top:8px"><summary>Delivery log</summary>${info.log.map(l => `<div class="${l[1] ? "" : "neg"}" style="font-size:12px">${esc(l[0])} · ${esc(l[2])}</div>`).join("")}</details>` : ""}`;
   if ($("pushOn")) $("pushOn").onclick = () => enablePush().catch(e => { box.insertAdjacentHTML("afterbegin", `<p class="neg">${esc(e.message)}</p>`); });
   if ($("pushOff")) $("pushOff").onclick = async () => { const reg = await swReg(), sub = reg && await reg.pushManager.getSubscription();
-    if (sub) { await api("/api/push/unsubscribe", {endpoint: sub.endpoint}); await sub.unsubscribe(); } renderAlerts(); loadSignals(); };
+    if (sub) { await api("/api/push/unsubscribe", {endpoint: sub.endpoint}); await sub.unsubscribe(); } renderAlerts(); };
   if ($("pushTest")) $("pushTest").onclick = async () => { try { await api("/api/push/test", {}); $("pushTest").textContent = "Sent ✓"; } catch (e) { $("pushTest").textContent = e.message; } };
   box.querySelectorAll("[data-aix]").forEach(c => c.onchange = async () => {
-    await api("/api/push/indices", {indices: [...box.querySelectorAll("[data-aix]:checked")].map(x => x.dataset.aix)}); loadSignals(); });
+    await api("/api/push/indices", {indices: [...box.querySelectorAll("[data-aix]:checked")].map(x => x.dataset.aix)}); });
 }
 async function enablePush() {
   if (isIOS() && !isStandalone()) throw new Error("Add Options Lab to your Home Screen first (Share → Add to Home Screen), then turn alerts on from that icon.");
@@ -1626,7 +1301,7 @@ async function enablePush() {
   let sub = await reg.pushManager.getSubscription();
   if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(info.key)});
   await api("/api/push/subscribe", {subscription: sub.toJSON(), device: isIOS() ? "iPhone" : (navigator.platform || "This device")});
-  renderAlerts(); loadSignals();
+  renderAlerts();
 }
 $("alertBtn").onclick = openAlerts;
 $("alertClose").onclick = () => $("alertDlg").close();
@@ -1634,11 +1309,10 @@ swReg();
 relabel();
 ["lS", "lK", "lT", "lV", "lC"].forEach(id => $(id).addEventListener("input", labRender));
 ["wS", "wH", "wV", "wL"].forEach(id => $(id).addEventListener("input", whatIf));
-["cap", "dayLossPct"].forEach(id => { $(id).value = store.get(id, $(id).value); $(id).addEventListener("input", () => { store.set(id, $(id).value); if (D) renderPlans(); }); });
 $("addLeg").onclick = () => { if (!D) return; const k = D.vol.atm; legs.push({side: -1, k, kind: "CE", lots: 1, px: chainPx(k, "CE")}); renderBuilder(); };
 go(document.getElementById("p-" + OPEN_TAB) ? OPEN_TAB : "pos");
-load(); loadSignals(); loadPaper(); loadBtst(); loadPositions();
-timer = setInterval(() => { if (!document.hidden) { load(); loadSignals(); loadPaper(); loadBtst(); } }, 60000);
+load(); loadPaper(); loadPositions();
+timer = setInterval(() => { if (!document.hidden) { load(); loadPaper(); } }, 60000);
 </script>
 </body>
 </html>
