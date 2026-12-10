@@ -268,7 +268,8 @@ class Engine:
         bull = row["side"] == "bull"
         side = 1 if bull else -1
         sym, o = row["symbol"], row.get("option") or {}
-        items = [("EQ", sym)] + ([("OPT", sym, o["expiry"], o["strike"], o["kind"])] if o.get("strike") else [])
+        expiring = bool(o.get("strike")) and str(o.get("expiry", ""))[:10] == today   # it would expire this afternoon
+        items = [("EQ", sym)] + ([("OPT", sym, o["expiry"], o["strike"], o["kind"])] if o.get("strike") and not expiring else [])
         px = quote(items)
         eq_px = px.get(("EQ", sym)) or plan["entry"]
         sl = plan["sl"]
@@ -303,6 +304,8 @@ class Engine:
             if self.opt.key(sym, t) in self.opt.s["open"]:
                 v["opt"] = {"key": self.opt.key(sym, t), "px_in": t["px_in"], "trade": t, "expiry": o["expiry"],
                             "strike": o["strike"], "kind": o["kind"]}
+        elif expiring:
+            lines.append("Option: it expires today, not bought (shares only).")
         elif o.get("strike"):
             lines.append("Option: no live price, not taken.")
         if not v.get("eq") and not v.get("opt"):              # the accounts' money rules said no (capital, daily loss)

@@ -118,6 +118,16 @@ class Lifecycle(unittest.TestCase):
         return self.e.step(rows, day, ts, self.quote, lambda r: chain,
                            lambda sym: stocks.demo_candles(sym, day, ts, self.spec.get(sym)) + list(self.extra))
 
+    def test_option_expiring_today_is_not_bought(self):
+        r = row()
+        r["option"] = dict(r["option"], expiry=DAY)                       # the stock's monthly expiry is today
+        self.px = {("EQ", "TATAMOTORS"): 744.0, "OPT": 19.0}
+        a = self.step([r], at(10, 31))
+        self.assertEqual(len(a), 1)
+        self.assertEqual(self.so.report()["open"], [])                    # no option bought
+        self.assertEqual(len(self.eq.report()["open"]), 1)                # the shares still are
+        self.assertIn("expires today", a[0]["detail"])
+
     def test_read_after_entry_exits_before_315(self):
         r = row()
         self.px = {("EQ", "TATAMOTORS"): 744.0, "OPT": 19.0}

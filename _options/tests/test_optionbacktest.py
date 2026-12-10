@@ -127,8 +127,9 @@ class Replay(unittest.TestCase):
             if t["why"] == "stop":
                 up = t["leg"].endswith("CE")
                 self.assertTrue(t["nifty_out"] < t["sl"] if up else t["nifty_out"] > t["sl"])
-            if t["why"] == "target":
-                self.assertGreater(t["px_out"], t["px_in"])
+            if t["why"] == "target":                          # the index reached it (the option can still have lost a
+                up = t["leg"].endswith("CE")                  # little to time decay, e.g. on expiry day)
+                self.assertTrue(t["nifty_out"] >= t["target"] - 0.5 if up else t["nifty_out"] <= t["target"] + 0.5)
         for t in (t for t in self.rep["trades"] if "legs" in t):
             self.assertLessEqual(t["date"], t["expiry"])
 

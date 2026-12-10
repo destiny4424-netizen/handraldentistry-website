@@ -44,6 +44,10 @@ FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"
 CHUNK_DAYS = 25                        # days per request (kept under Dhan's 30-day limit)
 LEVELS_AT = 9 * 60 + 25                # walls read from the 9:25 candle (closed 9:30): first 15 minutes done
 LAST_ENTRY = 14 * 60 + 30
+# Expiry day (the option bought expires this afternoon; the live rule, calm=True): it loses value every hour and swings
+# hard, so new entries stop earlier and a trade that doesn't move must not sit there decaying.
+EXPIRY_LAST = 13 * 60 + 25     # last entry on the candle closing 13:30 (not 14:35)
+EXPIRY_IDLE = 20               # minutes: out if the index hasn't moved one buffer its way by then ("expiry time stop")
 SQUARE_OFF = 15 * 60 + 15
 
 
@@ -305,12 +309,14 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
         up = L["kind"] == "CE"
         wall = lv["dpw"] if key in ("bounce", "breakdown") else lv["dcw"]
         armed, pos, waiting = False, None, False
+        zero = calm and expiry == day                         # expiry day: the option expires this afternoon
+        last_entry = EXPIRY_LAST if zero else LAST_ENTRY
         prev = s0
         hist = [s0]
         for m, s, ch in bars[at + 1:]:
             hist.append(s)
             if pos is None:
-                if m > LAST_ENTRY:
+                if m > last_entry:
                     break
                 sl = L["sl"]
                 if waiting:                                   # calm: the candle after the trigger must hold beyond entry
@@ -370,6 +376,8 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
                 why, pos["read"] = r["why"], r["text"]
             elif time_stop and m - pos["m"] >= 20 and ((s - pos["s"]) if up else (pos["s"] - s)) < L["buf"]:
                 why = "time stop"
+            elif zero and m - pos["m"] >= EXPIRY_IDLE and ((s - pos["s"]) if up else (pos["s"] - s)) < L["buf"]:
+                why = "expiry time stop"
             elif m >= SQUARE_OFF:
                 why = "15:15"
             if why:
@@ -378,8 +386,9 @@ def replay_buys(day, bars, expiry, lot, time_stop=False, step=ol.STEP, blocked=(
                 break
         if pos:                                               # data ended before 15:15
             trades.append(_close(day, key, L, lv, pos, bars[-1][0], bars[-1][1], pos["last"], "day end", lot))
-    if open_target:
-        for t in trades:
+    for t in trades:
+        t["expiry_day"] = expiry == day
+        if open_target:
             t["target"] = None                                # no target: held to the stop or 15:15
     return trades, lv
 
@@ -545,6 +554,9 @@ def run(days, lot, sessions=200, progress=None, step=ol.STEP, cycle="WEEK"):
            "trades_calm": buys["calm"][-400:]}
     import btst                                            # BTST / STBT: the overnight setup, same days
     rep["btst"] = btst.run(days, lot, step, cycle, sessions)
+    calm = buys["calm"]
+    rep["expiry_split"] = {"expiry": summarise([t for t in calm if t.get("expiry_day")], ()),
+                           "other": summarise([t for t in calm if not t.get("expiry_day")], ())}
     rep["verdict"] = verdict(rep)
     return rep
 
@@ -587,6 +599,12 @@ def verdict(rep):
         lines.append(f"{label}: {tot['trades']} trades, net ₹{tot['net']:,} per lot after costs"
                      + (f"; worked: {', '.join(r['name'] for r in good)}" if good else "")
                      + (f"; lost money: {', '.join(r['name'] for r in bad)}" if bad else "") + ".")
+    sp = rep.get("expiry_split")
+    if sp:
+        e, o = sp["expiry"][-1], sp["other"][-1]
+        lines.append(f"Live rule on expiry days: {e['trades']} trades, net ₹{e['net']:,} per lot "
+                     f"(₹{e['per_trade']:,} a trade); on other days: {o['trades']} trades, net ₹{o['net']:,} "
+                     f"(₹{o['per_trade']:,} a trade).")
     b = rep.get("btst")
     if b:
         tot = b["rows"][-1]
