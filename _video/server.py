@@ -49,7 +49,7 @@ JOBS_DIR = DATA / "jobs"
 SETTINGS_FILE = DATA / "settings.json"
 COOKIES = DATA / "cookies.txt"
 DEFAULTS = {"model": analyse.DEFAULT_MODEL, "report_language": "English", "max_minutes": 90, "daily_limit": 30,
-            "whisper_model": "small"}
+            "whisper_model": pipeline.default_whisper()}
 LANGUAGES = ["English", "Hindi", "Kannada", "Tamil", "Telugu", "Malayalam", "Marathi", "Bengali", "Gujarati",
              "Punjabi", "Urdu", "Arabic", "Spanish", "French", "German", "Portuguese", "Russian", "Chinese",
              "Japanese", "Korean", "Indonesian", "Turkish", "Italian"]
@@ -110,9 +110,15 @@ def load_jobs():
         j = load_json(d / "job.json", None)
         if not isinstance(j, dict) or "id" not in j:
             continue
-        if j.get("status") in ("queued", "working"):        # the server stopped part way: start it again
-            j.update(status="queued", stage="Waiting")
-            WORK.put(j["id"])
+        if j.get("status") in ("queued", "working"):        # the server stopped part way: start it again,
+            if j.get("tries", 0) >= 2:                       # but not a video that stopped it twice already
+                j.update(status="error", stage="Stopped", error=(
+                    "The server stopped twice while working on this video, perhaps from running out of memory. "
+                    "Try again, or try a shorter video, or Fast speech-to-text in Settings."))
+                save_job(j)
+            else:
+                j.update(status="queued", stage="Waiting")
+                WORK.put(j["id"])
         JOBS[j["id"]] = j
 
 
@@ -146,7 +152,7 @@ def run_job(j):
     s = settings()
     folder = job_dir(j["id"])
     progress = lambda text: update(j, stage=text)  # noqa: E731
-    update(j, status="working", stage="Starting", error=None)
+    update(j, status="working", stage="Starting", error=None, tries=j.get("tries", 0) + 1)
     if not j.get("frames_done"):
         work = folder / "download"
         shutil.rmtree(work, ignore_errors=True)
@@ -171,7 +177,7 @@ def analyse_job(j, s=None):
                                      job_dir(j["id"]) / "frames", s["model"], s["report_language"], BASE_URL)
     else:
         report = analyse.plain(j.get("info") or {}, tr, j.get("frames") or [])
-    update(j, report=report, status="done", stage="Done", finished=datetime.now().isoformat(timespec="seconds"))
+    update(j, report=report, status="done", stage="Done", tries=0, finished=datetime.now().isoformat(timespec="seconds"))
 
 
 def worker():
@@ -311,6 +317,7 @@ def state():
                          "max_minutes": s["max_minutes"], "daily_limit": s["daily_limit"],
                          "has_cookies": COOKIES.exists(), "whisper_model": s["whisper_model"]},
             "speech_to_text": pipeline.whisper_available(), "languages": LANGUAGES,
+            "memory_mb": pipeline.memory_mb(),
             "today": today_count(), "jobs": jobs}
 
 
@@ -419,9 +426,9 @@ class Handler(BaseHTTPRequestHandler):
         if m.group(2) == "reanalyse":
             if not j.get("frames_done"):
                 return self.send(409, {"error": "Use Try again: the video never finished downloading."})
-            update(j, status="queued", stage="Waiting", error=None, reanalyse=True)
+            update(j, status="queued", stage="Waiting", error=None, reanalyse=True, tries=0)
         else:
-            update(j, status="queued", stage="Waiting", error=None, frames_done=False, reanalyse=False)
+            update(j, status="queued", stage="Waiting", error=None, frames_done=False, reanalyse=False, tries=0)
         WORK.put(j["id"])
         return self.send(202, summary(j))
 

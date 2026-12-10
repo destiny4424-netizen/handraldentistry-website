@@ -322,18 +322,41 @@ def whisper_available():
         return False
 
 
-_models = {}
+def memory_mb():
+    """This machine's memory in MB (0 if unknown)."""
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
 
 
-def whisper(video, model="small", models_dir=None, progress=lambda s: None, duration=0):
-    """(segments, language code) by speech-to-text on this machine. Any language; faster-whisper finds which."""
+def default_whisper():
+    """'base' (about 300 MB while it runs) on a small server, such as a 1 GB droplet that also runs other apps;
+    'small' (about 1 GB, better with Indian languages) when there is room."""
+    mb = memory_mb()
+    return "base" if mb and mb < 3000 else "small"
+
+
+def whisper(video, model="base", models_dir=None, progress=lambda s: None, duration=0):
+    """(segments, language code) by speech-to-text on this machine. Any language; faster-whisper finds which.
+    The model is loaded for each video and let go afterwards, so its memory goes back to the other apps."""
+    import gc
     from faster_whisper import WhisperModel
-    if model not in _models:
-        progress("Loading speech-to-text")
-        _models[model] = WhisperModel(model, device="cpu", compute_type="int8",
-                                      download_root=str(models_dir) if models_dir else None,
-                                      cpu_threads=max(1, (os.cpu_count() or 2)))
-    segments, info = _models[model].transcribe(str(video), vad_filter=True, beam_size=1)
+    progress("Loading speech-to-text")
+    m = WhisperModel(model, device="cpu", compute_type="int8",
+                     download_root=str(models_dir) if models_dir else None, cpu_threads=max(1, os.cpu_count() or 1))
+    try:
+        return _transcribe(m, video, progress, duration)
+    finally:
+        del m
+        gc.collect()
+
+
+def _transcribe(m, video, progress, duration):
+    segments, info = m.transcribe(str(video), vad_filter=True, beam_size=1)
     out = []
     for s in segments:
         out.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()})
@@ -342,7 +365,7 @@ def whisper(video, model="small", models_dir=None, progress=lambda s: None, dura
     return [s for s in out if s["text"]], info.language
 
 
-def transcript(fetched, model="small", models_dir=None, progress=lambda s: None):
+def transcript(fetched, model="base", models_dir=None, progress=lambda s: None):
     """{segments, language, source} — source is 'subtitles', 'speech-to-text' or 'none'."""
     subs = fetched.get("subs")
     if subs:

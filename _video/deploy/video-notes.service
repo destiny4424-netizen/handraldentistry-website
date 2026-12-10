@@ -27,6 +27,9 @@ TimeoutStopSec=15
 # Speech-to-text and ffmpeg are heavy; let the other apps on the droplet come first.
 Nice=10
 CPUWeight=50
+# Never more than 700 MB of memory, so a big video can't squeeze the other apps on a 1 GB droplet
+# (if it would need more, only this app is stopped and restarts; the video is marked as failed after twice).
+MemoryMax=700M
 
 # Hardening: the app can only write to its data folder.
 NoNewPrivileges=true
