@@ -250,11 +250,12 @@ $("#clearKey").onclick = () => saveSettings({ anthropic_key: "" });
 $("#clearCookies").onclick = () => saveSettings({ cookies: "" });
 window.addEventListener("hashchange", route);
 
-// A link handed over in the address (…/?url=…), e.g. from a share shortcut
+// A link handed over in the address (…/?url=…), from the iPhone share shortcut: start on it straight away.
+// The address is cleaned first, so reloading the page doesn't start it twice.
 const given = new URLSearchParams(location.search).get("url") || new URLSearchParams(location.search).get("text");
-if (given) { $("#url").value = given; history.replaceState(null, "", location.pathname + location.hash); }
+if (given) { $("#url").value = given; history.replaceState(null, "", location.pathname); }
 
-refresh().then(route);
+refresh().then(() => { route(); if (given) $("#addForm").requestSubmit(); });
 </script>
 </body>
 </html>

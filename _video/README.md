@@ -36,6 +36,31 @@ transcript, for example in another language, without downloading the video again
 The video file is deleted as soon as the pictures and transcript are taken. The pictures, transcript and
 report are kept until you tap **Delete**. Videos are done one at a time.
 
+## iPhone: share straight from Instagram, YouTube or any app
+Make a Shortcut once (the Shortcuts app, already on the iPhone). After that, tap **Share → Video Notes** on any
+video and the notes start by themselves in Safari.
+
+1. Open **Shortcuts** and tap **+** (top right) to make a new one. Tap its name at the top and call it
+   **Video Notes**.
+2. Tap **ⓘ** (bottom; on older iOS, the ⋯ at the top) and turn on **Show in Share Sheet**. Tap **Done**.
+3. At the top, the shortcut now starts with "Receive **Any** input from **Share Sheet**":
+   - Tap **Any** and keep only **URLs** and **Text**.
+   - Tap **If there's no input** and choose **Get Clipboard**. Then a copied link works too, when the shortcut
+     is started from the Shortcuts app or the Home Screen.
+4. Tap **Search Actions** (or **Add Action**), find **URL Encode** and add it. It should read
+   "URL **Encode** *Shortcut Input*".
+5. Add the action **Text** and type the app's address followed by `/?url=`, for example
+   `https://video.handraldentistry.com/?url=`. Then, with the cursor at the end, tap **URL Encoded Text** in
+   the bar above the keyboard to insert it. Use your own address if it's different: see
+   `cat /etc/video-notes/login.txt` on the droplet.
+6. Add the action **Open URLs**. It should read "Open *Text*". Tap **Done**.
+7. Optional: in the Share sheet, scroll the row of apps to the end, tap **More → Edit**, and move
+   **Video Notes** near the top.
+
+To use it: in Instagram tap **Share (paper plane) → Share to… / Copy link**, or in YouTube tap
+**Share → More**, then **Video Notes**. Safari opens the app and the notes start straight away.
+If a link arrives inside some text ("Check this out https://…"), the app picks out the link itself.
+
 ## Keys and settings (⚙︎)
 - **Claude API key:** make one at console.anthropic.com → API keys and paste it in Settings. It is kept on
   the server (`settings.json`, readable only by the app) and never sent back to the page. Without a key you
