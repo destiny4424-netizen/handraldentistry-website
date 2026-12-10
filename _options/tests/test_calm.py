@@ -51,6 +51,30 @@ class IndexGuard(unittest.TestCase):
         self.assertGreater(n, 5)
 
 
+class ExpiryDay(unittest.TestCase):
+    def test_expiry_day_rules(self):
+        days = bt.demo_days(40, spot=24500.0, step=50, seed=5)
+        trading = sorted(days)
+        n = 0
+        for d in trading:
+            exp = bt.expiry_for(d, trading, "WEEK")
+            calm, _ = bt.replay_buys(d, days[d], exp, 75, open_target=True, reading=True, calm=True)
+            for t in calm:
+                self.assertEqual(t["expiry_day"], exp == d)
+                if exp == d:
+                    n += 1
+                    self.assertLessEqual(t["m_in"], bt.EXPIRY_LAST)       # no new entry after 13:30
+                    if t["why"] == "expiry time stop":
+                        self.assertGreaterEqual(t["mins"], bt.EXPIRY_IDLE)
+        self.assertGreater(n, 0)
+
+    def test_backtest_reports_expiry_days_apart(self):
+        rep = bt.run(bt.demo_days(30, spot=24500.0, step=50, seed=5), 75, 30, step=50)
+        sp = rep["expiry_split"]
+        self.assertEqual(sp["expiry"][-1]["trades"] + sp["other"][-1]["trades"], rep["buys"]["calm"][-1]["trades"])
+        self.assertTrue(any(l.startswith("Live rule on expiry days") for l in rep["verdict"]))
+
+
 class StockGuard(unittest.TestCase):
     def bars(self, rng, n=30, last=None):
         out = [{"t": i * 900, "o": 100, "h": 100 + rng / 2, "l": 100 - rng / 2, "c": 100} for i in range(n)]

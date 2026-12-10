@@ -144,6 +144,14 @@ per account (Paper account and Stocks tabs).
   - Sizing is from the stop, so a wider stop means fewer lots (shares) and the same rupee risk.
   - The Backtest tab shows "Volatility guard + read (live rule)" first, next to "Read, no guard", so the two can be
     compared on real data.
+- **Expiry day** (NIFTY every Tuesday, BANK NIFTY the last Tuesday of the month; a holiday moves it a day earlier):
+  - **Index options:** the option bought is the one expiring that afternoon. It loses value every hour and swings hard,
+    so on that day new entries stop at the 13:30 close (not 14:35), and a trade that hasn't moved one buffer its way
+    within 20 minutes is closed ("no move on expiry day") instead of sitting there decaying. The fixed stop, the
+    reading after entry and 15:15 still apply. The Backtest tab reports the live rule on expiry days and on other days
+    separately, so you can see whether expiry days pay.
+  - **Stock options:** an option that expires that day is never bought; the shares trade still goes ahead.
+  - **BTST/STBT:** already never holds an expiry under 5 days away overnight.
 - **Skipped trades** are listed with the reason. "Today's risk" on each account shows the loss limit, the day's P&L, the
   risk in open trades, what's left, and the capital in use.
 

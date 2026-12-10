@@ -125,7 +125,8 @@ class Watcher:
                         f"Risk about ₹{t['risk_lot']:,} a lot."}
 
     def _exit(self, t):
-        word = dict({"stop": "stopped out", "target": "target hit", "time stop": "time stop", "15:15": "closed at 15:15"},
+        word = dict({"stop": "stopped out", "target": "target hit", "time stop": "time stop", "15:15": "closed at 15:15",
+                     "expiry time stop": "no move on expiry day"},
                     **{k: v.lower() for k, v in exitread.WORDS.items()})
         net = t["net"]
         return {"kind": "exit", "trade": t,
