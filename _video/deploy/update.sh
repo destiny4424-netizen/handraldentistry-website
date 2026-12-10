@@ -27,6 +27,7 @@ main() {
   fi
   if [ "${1:-}" = "--install" ]; then
     packages
+    borrow_clinic_key
     sync_files
     fix_caddy
     systemctl enable video-notes.service video-notes-update.timer >/dev/null
@@ -42,12 +43,47 @@ main() {
 
   update_code
   packages
+  borrow_clinic_key
   fix_caddy
   keep_imports
   watchdog
 }
 
 log() { echo "$*"; }
+
+# The Claude key: if Video Notes has none yet and the clinic app on this droplet has one saved (Settings there),
+# use that one, so it doesn't have to be pasted twice. Done once: after that the key is managed in Video Notes'
+# own Settings (removing it there is not undone). Only the one setting is read from the clinic's database.
+borrow_clinic_key() {
+  local db=${CLINIC_DB:-/var/lib/handral-clinic/clinic.db} mark="$STATE/.clinic-key-checked"
+  [ -f "$db" ] && [ ! -e "$mark" ] && [ -d "$STATE" ] || return 0
+  python3 - "$db" "$STATE/settings.json" <<'PY' || return 0
+import json, os, sqlite3, sys
+db, path = sys.argv[1], sys.argv[2]
+try:
+    s = json.load(open(path))
+except (OSError, ValueError):
+    s = {}
+if s.get("anthropic_key"):
+    sys.exit(0)                                     # already has its own key: nothing to do
+try:
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+    row = con.execute("SELECT v FROM meta WHERE k='anthropic_key'").fetchone()
+    con.close()
+except sqlite3.Error:
+    sys.exit(1)                                     # try again next time
+if not row or not str(row[0]).startswith("sk-ant-"):
+    sys.exit(1)                                     # the clinic has no key (yet)
+s["anthropic_key"] = row[0]
+tmp = path + ".tmp"
+with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+    json.dump(s, f, indent=1)
+os.replace(tmp, path)
+print("Using the Claude key saved in the clinic app.")
+PY
+  chown video-notes:video-notes "$STATE/settings.json" 2>/dev/null
+  touch "$mark"
+}
 
 # The Python packages, in their own folder. Installed again when requirements.txt changes, and yt-dlp is
 # brought up to date once a day (sites such as YouTube change often, and old versions stop working).
