@@ -67,8 +67,13 @@ last line
 class FrameTimes(unittest.TestCase):
     def test_scenes_and_fill(self):
         t = pipeline.choose_times([4.0, 4.5, 8.0], 12.0)
-        self.assertEqual(t, [1.0, 4.4, 8.4])                 # 4.5 is too close to 4.0
-        long = pipeline.choose_times([], 600)                # a long shot still gets pictures every 50 s
+        self.assertEqual(t, [1.0, 2.7, 4.4, 6.4, 8.4, 10.2])  # 4.5 is too close to 4.0; a picture every ~3 s
+        reel = pipeline.choose_times([], 30)                   # a 30-second reel in one shot: every 3 s
+        self.assertEqual(len(reel), 10)
+        self.assertTrue(all(b - a <= 3.01 for a, b in zip(reel, reel[1:])))
+        cuts = pipeline.choose_times([2.0, 3.2, 4.1, 5.5], 8)  # cuts a second apart are kept; 3.2 is under 1 s after 2.4
+        self.assertEqual(cuts, [1.0, 2.4, 4.5, 5.9])
+        long = pipeline.choose_times([], 600)                  # a long shot still gets pictures every 50 s
         self.assertGreaterEqual(len(long), 10)
         self.assertTrue(all(b - a <= 50.01 for a, b in zip(long, long[1:])))
         many = pipeline.choose_times([i * 3.0 for i in range(1, 400)], 1200)
@@ -88,8 +93,9 @@ class RealVideo(unittest.TestCase):
             self.assertTrue(got["video"].exists())
             self.assertAlmostEqual(got["info"]["duration"] or pipeline.probe_duration(got["video"]), 12, delta=1)
             fr = pipeline.frames(got["video"], work, steps.append)
-            self.assertEqual(len(fr), 3, fr)                 # red, test card, blue
-            self.assertEqual([f["id"] for f in fr], ["F1", "F2", "F3"])
+            # red, the test card (it moves, so twice), blue; the repeats of the still red and blue are dropped
+            self.assertEqual([(f["id"], f["t"]) for f in fr], [("F1", 1.0), ("F2", 4.4), ("F3", 6.4), ("F4", 8.4)])
+            self.assertEqual(len(list((work / "frames").glob("*.jpg"))), 4)
             self.assertTrue(all((work / "frames" / f["file"]).stat().st_size > 500 for f in fr))
             self.assertIn("Reading the link", steps)
             tr = pipeline.transcript({**got, "subs": None})

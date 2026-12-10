@@ -20,11 +20,10 @@ You get the video's details, a transcript with times (in whatever language it is
 mistakes), and pictures taken from the video at the times given. Write the whole report in {language}, translating \
 anything said or shown in another language.
 
-- summary: what the video is about and its main message, in 3-6 sentences.
-- sections: the video in order, split where the topic or scene changes (about one section per 1-3 minutes; fewer for \
-short videos). For each: start and end in seconds, a short heading, and text that tells what is said and what is shown, \
+- summary: what the video is about and its main message, in {summary} sentences.
+- sections: the video in order, split where the topic or scene changes. {pace} For each: start and end in seconds, a short heading, and text that tells what is said and what is shown, \
 in full sentences, with the important details, numbers, names, steps and examples kept. Quote short key lines.
-- frames in a section: the ids of the pictures that best show that part (0-3), each with a caption saying what it \
+- frames in a section: the ids of the pictures that best show that part (0-{per}), each with a caption saying what it \
 shows. Use each picture at most once and skip pictures that add nothing (blank, blurred or repeats). Use only ids you \
 were given.
 - key_points: the main takeaways, one sentence each.
@@ -59,6 +58,17 @@ SCHEMA = {
     "required": ["title", "language", "summary", "sections", "key_points", "on_screen_text"],
     "additionalProperties": False,
 }
+
+
+def system_prompt(info, language):
+    """Short videos (reels, shorts: most of them) are told scene by scene with most of their pictures;
+    long ones in parts of a few minutes."""
+    if (info.get("duration") or 0) <= 90:
+        pace = ("This is a short video: make one section per scene or step (often every 3-10 seconds), so that "
+                "most pictures are shown; one section is fine if it is a single shot.")
+        return SYSTEM.format(language=language, pace=pace, per=4, summary="2-4")
+    pace = "Make about one section per 1-3 minutes."
+    return SYSTEM.format(language=language, pace=pace, per=3, summary="3-6")
 
 
 class AnalyseError(Exception):
@@ -119,7 +129,7 @@ def with_claude(key, info, tr, frames, frames_dir, model=DEFAULT_MODEL, language
         with client.beta.messages.stream(
             model=model,
             max_tokens=MAX_TOKENS,
-            system=SYSTEM.format(language=language),
+            system=system_prompt(info, language),
             messages=[{"role": "user", "content": build_content(info, tr, frames, frames_dir)}],
             output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
             betas=["server-side-fallback-2026-07-01"],

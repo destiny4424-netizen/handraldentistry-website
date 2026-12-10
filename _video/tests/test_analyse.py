@@ -50,6 +50,7 @@ class Claude(unittest.TestCase):
         self.assertEqual(req["output_config"]["effort"], "medium")
         self.assertEqual(req["output_config"]["format"]["type"], "json_schema")
         self.assertIn("Hindi", req["system"])
+        self.assertIn("short video", req["system"])                      # 12 seconds: scene by scene
         content = req["messages"][0]["content"]
         self.assertEqual(sum(1 for b in content if b["type"] == "image"), 2)
         self.assertIn("[0:00] ನಮಸ್ಕಾರ", content[0]["text"])
@@ -62,6 +63,15 @@ class Claude(unittest.TestCase):
         with self.assertRaises(analyse.AnalyseError) as e:
             analyse.with_claude("bad", INFO, TR, frames, d, base_url=self.url)
         self.assertIn("key", str(e.exception))
+
+
+class Prompt(unittest.TestCase):
+    def test_short_and_long(self):
+        self.assertIn("(0-4)", analyse.system_prompt({"duration": 45}, "English"))
+        long = analyse.system_prompt({"duration": 1200}, "Kannada")
+        self.assertIn("1-3 minutes", long)
+        self.assertIn("in Kannada", long)
+        self.assertNotIn("{", long)
 
 
 class Plain(unittest.TestCase):

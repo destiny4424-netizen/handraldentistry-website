@@ -78,7 +78,7 @@ class App(unittest.TestCase):
         self.assertEqual(j["status"], "done", j.get("error"))
         st, page = self.call(f"/api/jobs/{j['id']}/report", raw=True)
         self.assertIn("plain (no Claude key)", page)
-        self.assertEqual(page.count("<img"), 3)
+        self.assertEqual(page.count("<img"), 4)
         self.assertFalse(list((Path(TMP) / "jobs" / j["id"]).glob("download*")))   # the video isn't kept
 
         # With a key: Claude writes it again from the kept pictures
@@ -99,6 +99,9 @@ class App(unittest.TestCase):
         st, img = 200, urllib.request.urlopen(self.base + f"/api/jobs/{j['id']}/frames/f001.jpg").read()
         self.assertEqual(img[:2], b"\xff\xd8")
         self.assertEqual(self.call(f"/api/jobs/{j['id']}/frames/../../settings.json")[0], 404)
+
+        self.assertEqual(server.time_link("https://youtube.com/shorts/abc_D-1?si=x", 7),
+                         "https://www.youtube.com/watch?v=abc_D-1&t=7s")
 
         # Wrong key: a clear error, and Try again works once fixed
         self.call("/api/settings", {"anthropic_key": "bad"})
