@@ -9,6 +9,7 @@
    faster-whisper (any language; it detects which). Without faster-whisper: no transcript, frames only.
 """
 import ipaddress
+import math
 import json
 import os
 import re
@@ -20,7 +21,7 @@ from urllib.parse import urlparse
 
 MAX_FRAMES = 36
 SCENE = 0.3                 # ffmpeg scene-change score that counts as a new picture
-MIN_GAP = 2.0               # seconds; scene changes closer than this are one picture
+SAME = 6.0                  # mean difference (0-255) of two 16x16 grey thumbnails under which they're one picture
 
 
 class _Quiet:
@@ -204,25 +205,44 @@ def scene_times(video):
 
 
 def choose_times(scenes, duration, max_frames=MAX_FRAMES):
-    """The moments to take a picture of: the start, each scene change (merged when close), and at least one
-    every `step` seconds so a long shot that keeps moving still gets pictures. At most max_frames, spread out."""
+    """The moments to take a picture of: the start, each scene change (merged when close), and in between one at
+    least every `step` seconds, so a shot that keeps moving still gets pictures (pictures that turn out the same
+    are dropped later). Short videos (reels, shorts) get one every 3 seconds or so; long ones about 12 in all.
+    At most max_frames, spread out."""
     if duration <= 0:
         return [0.0]
-    step = max(20.0, duration / 12)
+    step = max(3.0, duration / 12)
+    gap = 1.0 if duration <= 90 else 2.0           # scene changes closer than this are one picture
     times = [min(1.0, duration / 2)]
     for t in sorted(scenes):
-        if t - times[-1] >= MIN_GAP and t < duration - 0.3:
+        if t - times[-1] >= gap and t < duration - 0.3:
             times.append(t + 0.4)                   # just after the cut, once the new picture has settled
     filled = []
     for a, b in zip(times, times[1:] + [duration]):
         filled.append(a)
-        n = int((b - a) // step)
-        filled += [a + step * i for i in range(1, n + 1) if b - (a + step * i) >= MIN_GAP]
+        n = math.ceil((b - a) / step) - 1           # evenly spaced points between two pictures
+        filled += [a + (b - a) * i / (n + 1) for i in range(1, n + 1)]
     filled = sorted({round(min(t, max(0.0, duration - 0.2)), 2) for t in filled})
     if len(filled) > max_frames:                    # keep max_frames spread evenly through the video
         idx = {round(i * (len(filled) - 1) / (max_frames - 1)) for i in range(max_frames)}
         filled = [filled[i] for i in sorted(idx)]
     return filled
+
+
+def thumb(path):
+    """A 16x16 grey thumbnail (256 bytes), to tell whether two pictures are the same."""
+    try:
+        return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(path), "-vf",
+                               "scale=16:16,format=gray", "-f", "rawvideo", "-"],
+                              capture_output=True, timeout=60).stdout
+    except (subprocess.SubprocessError, OSError):
+        return b""
+
+
+def different(a, b):
+    if len(a) != 256 or len(b) != 256:
+        return True
+    return sum(abs(x - y) for x, y in zip(a, b)) / 256 >= SAME
 
 
 def grab(video, t, out):
@@ -243,11 +263,17 @@ def frames(video, folder, progress=lambda s: None):
     duration = probe_duration(video)
     progress("Finding the pictures")
     times = choose_times(scene_times(video), duration)
-    result = []
+    result, last = [], b""
     for t in times:
         name = f"f{len(result) + 1:03d}.jpg"
-        if grab(video, t, out / name):
-            result.append({"id": f"F{len(result) + 1}", "t": t, "file": name})
+        if not grab(video, t, out / name):
+            continue
+        th = thumb(out / name)
+        if result and not different(th, last):      # the same picture as the one before: not kept
+            (out / name).unlink(missing_ok=True)
+            continue
+        last = th
+        result.append({"id": f"F{len(result) + 1}", "t": t, "file": name})
     return result
 
 

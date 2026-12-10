@@ -217,6 +217,9 @@ REPORT_CSS = """
 def time_link(url, t):
     """A link that opens the video at that moment (YouTube and Vimeo understand the time in the link)."""
     t = int(t or 0)
+    m = re.search(r"youtube\.com/shorts/([\w-]+)", url or "")
+    if m:                                           # Shorts can't open at a time; the normal player can
+        return f"https://www.youtube.com/watch?v={m.group(1)}&t={t}s"
     if re.search(r"(youtube\.com|youtu\.be)/", url or ""):
         return url + ("&" if "?" in url else "?") + f"t={t}s"
     if "vimeo.com/" in (url or ""):

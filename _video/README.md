@@ -19,14 +19,18 @@ transcript, for example in another language, without downloading the video again
 ## How it works
 1. **Download** (`pipeline.py`, yt-dlp): the video at 720p or less, and the site's own subtitles in the
    spoken language if it has any.
-2. **Pictures** (ffmpeg): one at every scene change (a new shot or slide), merged when they are under
-   2 seconds apart. There is at least one every 20 seconds (or every 1/12 of the video, if that is longer),
-   so a long shot that keeps moving is not missed. The most is 36 per video, 640 pixels wide.
+2. **Pictures** (ffmpeg): one at every scene change (a new shot or slide), and more in between so a shot
+   that keeps moving is not missed. A short video (most reels and shorts) gets one every 3 seconds or so, and
+   cuts a second apart are kept. A long video gets about 12 in between, plus its scene changes. A picture
+   that looks the same as the one before it (a still shot, a slide that stays up) is dropped. The most is
+   36 per video, 640 pixels wide.
 3. **What is said**: the site's subtitles; if it has none, speech-to-text on the droplet (faster-whisper,
    which detects the language itself). A video with no speech gets notes from the pictures only.
 4. **The notes** (`analyse.py`): Claude (Opus 5.5) reads the transcript with its times and looks at every
-   picture. It writes the report as structured JSON, picking up to 3 pictures for each part and leaving out
-   blank or repeated ones. If Claude's safety check declines a video, the API's fallback model writes it
+   picture. It writes the report as structured JSON. A video up to 90 seconds is told scene by scene, with
+   up to 4 pictures for each part, so most of its pictures are shown. A longer video is told in parts of
+   1–3 minutes, with up to 3 pictures each. Claude leaves out pictures that are and leaving out
+   blank or repeated. If Claude's safety check declines a video, the API's fallback model writes it
    instead.
 
 The video file is deleted as soon as the pictures and transcript are taken. The pictures, transcript and
@@ -36,14 +40,14 @@ report are kept until you tap **Delete**. Videos are done one at a time.
 - **Claude API key:** make one at console.anthropic.com → API keys and paste it in Settings. It is kept on
   the server (`settings.json`, readable only by the app) and never sent back to the page. Without a key you
   get a plain report: the pictures with the transcript between them, no summary or translation.
-- **Cost:** roughly $0.05–0.30 per video. Each picture is about 400 tokens, plus the transcript (about
+- **Cost:** roughly $0.03–0.08 for a video under a minute; up to about $0.30 for a long one. Each picture is about 400 tokens, plus the transcript (about
   2,000 tokens for 10 minutes of speech) and the report. Opus 5.5 costs $4 per million tokens in and
   $20 per million out.
 - **Write the notes in:** English by default.
 - **Longest video:** 90 minutes by default. **Videos a day:** 30 by default, so a stranger with the address
   can't run up the Claude bill.
 - **Speech-to-text accuracy:** "Good (small)" by default. It needs about 1 GB of memory and takes about as
-  long as the video on a 2-CPU droplet. "Fast (base)" is quicker but weaker on Indian languages.
+  long as the video on a 2-CPU droplet (well under a minute for a reel). "Fast (base)" is quicker but weaker on Indian languages.
   "Best (large-v3-turbo)" needs 4 GB of memory. The model downloads (~0.5 GB) the first time it is used.
 - **Cookies:** YouTube often asks servers in data centres to "sign in to confirm you're not a bot", and
   Instagram and Facebook need a sign-in for many videos. If a link fails like that:

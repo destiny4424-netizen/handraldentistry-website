@@ -30,7 +30,7 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
   await p.click("#addBtn");
   await p.waitForSelector("#jobView:not([hidden])");
   await p.waitForSelector("#jobBody .vn-report", { timeout: 120000 });
-  assert(await p.locator("#jobBody figure img").count() === 3, "plain report shows the 3 pictures");
+  assert(await p.locator("#jobBody figure img").count() === 4, "plain report shows the 4 different pictures");
   assert(await p.locator("#jobBody img").evaluateAll(imgs => imgs.every(i => i.complete && i.naturalWidth > 0)), "pictures load");
 
   // add a key and choose a language
@@ -50,7 +50,7 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
   await p.waitForFunction(() => (document.querySelector("#jobBody").textContent || "").includes("Coloured test card"), null, { timeout: 60000 });
   const txt = await p.textContent("#jobBody");
   assert(txt.includes("Summary") && txt.includes("Key points") && txt.includes("Text shown on screen"), "Claude's report shown");
-  assert(await p.locator("#jobBody figure").count() === 3, "each part has its picture");
+  assert(await p.locator("#jobBody figure").count() === 4, "each part has its picture");
   assert(txt.includes("Picture F1"), "captions shown");
   assert((await p.getAttribute("#dlBtn", "href")).endsWith("/download"), "download link");
   if (shots) await p.screenshot({ path: `${shots}/report-390.png`, fullPage: true });
