@@ -18,7 +18,7 @@ self.addEventListener('notificationclick', e => {
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
     for (const w of wins) {
-      if ('focus' in w) { await w.focus(); if ('navigate' in w) { try { await w.navigate(url); } catch (err) { /* same page */ } } return; }
+      if ('focus' in w) { await w.focus(); w.postMessage({open: url}); return; }   // the app opens that trade's card
     }
     if (self.clients.openWindow) await self.clients.openWindow(url);
   })());

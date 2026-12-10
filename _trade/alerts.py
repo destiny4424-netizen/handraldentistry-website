@@ -103,10 +103,10 @@ class Alerts:
                 leg = o.get("legName") or ""
                 what = "Stop-loss hit" if leg == "STOP_LOSS_LEG" else "Target hit" if leg == "TARGET_LEG" else "Filled"
                 self.notify("orders", f"{what}: {side} {name}",
-                            f"{qty:,} @ ₹{float(o.get('averageTradedPrice') or o.get('price') or 0):,.2f}", "/#orders")
+                            f"{qty:,} @ ₹{float(o.get('averageTradedPrice') or o.get('price') or 0):,.2f}", f"/#orders/{oid}")
             else:
                 self.notify("orders", f"Rejected: {side} {name}",
-                            (o.get("omsErrorDescription") or "Dhan rejected the order.")[:160], "/#orders")
+                            (o.get("omsErrorDescription") or "Dhan rejected the order.")[:160], f"/#orders/{oid}")
 
     def check_pnl(self, pnl, loss_limit):
         day = self.now().strftime("%Y-%m-%d")

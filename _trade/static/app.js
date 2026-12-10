@@ -924,7 +924,7 @@ $('#armed').onclick = async e => {
 };
 async function loadOrders() {
   if (S.tab === 'orders') loadArmed();
-  try { const r = await api('/api/orders'); S.lastOrders = r.orders; S.superOrders = r.super || []; renderOrders(); }
+  try { const r = await api('/api/orders'); S.lastOrders = r.orders; S.superOrders = r.super || []; renderOrders(); if (S.tab === 'orders') applyFocus('orders'); }
   catch (e) { $('#orders').innerHTML = `<div class="item muted">${esc(e.message)}</div>`; }
 }
 function statusPill(s) {
@@ -945,7 +945,7 @@ function renderOrders() {
     const priceTxt = o.orderType === 'MARKET' ? 'MKT' : o.orderType === 'STOP_LOSS_MARKET' ? `SL-M ${px(o.triggerPrice)}` : o.orderType === 'STOP_LOSS' ? `${px(o.price)} (trg ${px(o.triggerPrice)})` : px(o.price);
     const legs = o._super ? (o.legDetails || []).map(l => `<div class="sub">${esc(l.legName.replace('_LEG', '').replace('_', ' '))}: ${px(l.price)} ${statusPill(l.orderStatus)}
       ${OPEN.includes(l.orderStatus) ? `<button class="ghost sm" data-leg="${esc(l.legName)}" data-oid="${esc(o.orderId)}" data-lp="${l.price}">Change</button>` : ''}</div>`).join('') : '';
-    return `<div class="item" style="cursor:default;align-items:flex-start"><div class="grow">
+    return `<div class="item" data-ord="${esc(o.orderId)}" style="cursor:default;align-items:flex-start"><div class="grow">
       <div class="name"><span class="pill ${o.transactionType === 'BUY' ? 'buy' : 'sell'}">${o.transactionType}</span> ${esc(o._name || o.tradingSymbol)} ${o._super ? '<span class="tag">SUPER</span>' : ''}</div>
       <div class="sub">${(o.filledQty || 0).toLocaleString('en-IN')}/${(o.quantity || 0).toLocaleString('en-IN')} · ${esc(priceTxt)} · ${esc(o.productType)} · ${t}
         ${o.averageTradedPrice ? ' · avg ' + px(o.averageTradedPrice) : ''}</div>
@@ -1810,7 +1810,7 @@ function scMonth(m) {
 async function loadKlbScan() {
   try { S.klbScan = await api('/api/klb'); } catch (e) { S.klbScan = {rows: [], error: e.message}; }
   try { localStorage.setItem('mt-klb-opts', JSON.stringify(S.klbScan.opts || {})); } catch (e) { /* private mode */ }
-  if (S.tab === 'screener' && S.scSeg === 'klb') renderScreener();
+  if (S.tab === 'screener' && S.scSeg === 'klb') { renderScreener(); applyFocus('klb'); }
 }
 function renderKlbScan(el) {
   const v = S.klbScan;
@@ -1830,7 +1830,7 @@ function renderKlbScan(el) {
       <button class="chip-toggle ${only ? 'on' : ''}" id="klbOnly">Signals only</button><button class="chip-toggle ${showAll ? 'on' : ''}" id="klbAllBtn">Show all</button></div>
     ${(v.track || []).some(b => b.n) ? `<div class="klb-track">Track record, last ${v.sessions || ''} sessions (1R profit before 1R loss, same day):
       ${v.track.map(b => `<span><b>${esc(b.band)}</b> ${b.n ? `<b class="${b.pct >= 55 ? 'up' : b.pct < 45 ? 'down' : ''}">${b.pct}%</b> of ${b.n}` : '–'}</span>`).join('')}</div>` : ''}
-    ${rows.length ? `<div class="list sc-list">${rows.map((r, i) => `<div class="item sc-row" data-kli="${i}">
+    ${rows.length ? `<div class="list sc-list">${rows.map((r, i) => `<div class="item sc-row" data-kli="${i}" data-sym="${esc(r.sym)}"${r.signal ? ' data-ok' : ''}>
       <div class="sc-top">${scoreBadge(r.score)}<b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${r.strong ? '<span class="pill klb-strong">★ Strong</span>' : ''}${r.chased ? '<span class="pill warn">chased</span>' : ''}<span class="muted small">${esc(r.at)}${r.rvol ? ` · ${r.rvol}× vol today` : ''}</span>
         ${r.signal ? res(r) : '<span class="sc-st">crossed</span>'}</div>
       ${r.signal ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>TP <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>`
@@ -1852,7 +1852,7 @@ function sectorsHtml(sx) {
   S.sxPicks = sx.picks || [];
   S.sgLeads = (sx.surges || []).flatMap(g => g.leaders);
   let li = 0;
-  const surges = (sx.surges || []).map(g => `<div class="sg ${g.side === 'BUY' ? 'up' : 'down'}">
+  const surges = (sx.surges || []).map(g => `<div class="sg ${g.side === 'BUY' ? 'up' : 'down'}" data-sg="${esc(g.group)}">
       <div class="sg-head">${g.side === 'BUY' ? '🚀' : '🔻'} <b>${esc(g.group)} ${g.pct > 0 ? '+' : ''}${g.pct}%</b>
         <span class="muted small">${g.with} of ${g.n} ${g.side === 'BUY' ? 'up' : 'down'} · ${g.rvol}× volume</span></div>
       <div class="sg-leads">${g.leaders.map(x => `<span class="sg-lead" data-sgi="${li++}"><b>${esc(x.sym)}</b> <span class="${x.pct >= 0 ? 'up' : 'down'}">${x.pct > 0 ? '+' : ''}${x.pct}%</span> <span class="muted">${px(x.last)}</span></span>`).join('')}</div>
@@ -1871,7 +1871,7 @@ function sectorsHtml(sx) {
 // Retest ✓: breakouts of key levels and golden / death crosses, counted only after a retest held (15m)
 async function loadRetest() {
   try { S.retest = await api('/api/retest'); } catch (e) { S.retest = {rows: [], error: e.message}; }
-  if (S.tab === 'screener' && S.scSeg === 'retest') renderScreener();
+  if (S.tab === 'screener' && S.scSeg === 'retest') { renderScreener(); applyFocus('retest'); }
 }
 function renderRetest(el) {
   const v = S.retest;
@@ -1883,7 +1883,7 @@ function renderRetest(el) {
   const liveTag = r => ({confirmed: '<span class="pill klb-strong">✅ confirming now</span>', retesting: '<span class="pill warn">⏳ retesting now</span>',
     waiting: '<span class="pill">⚡ breaking out now</span>', 'fake-out': '<span class="pill sell">❌ failing now</span>'}[r.status] || '');
   const liveHtml = !(v.live && v.live.at) ? '' : !v.live.closes ? `<div class="muted small sc-empty">Checked ${esc(v.live.at)}: no candle is forming (the market is closed). The list below is up to date.</div>` : `<div class="section-title">This candle (closes ${esc(v.live.closes || '')}) · checked ${esc(v.live.at)}</div>
-    ${lv.length ? `<div class="list sc-list">${lv.map((r, j) => `<div class="item sc-row rt-live" data-rti="${rows.length + j}">
+    ${lv.length ? `<div class="list sc-list">${lv.map((r, j) => `<div class="item sc-row rt-live" data-rti="${rows.length + j}" data-sym="${esc(r.sym)}">
       <div class="sc-top"><b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${liveTag(r)}<span class="muted small">now ${px(r.ltp)}</span></div>
       <div class="sc-lv"><span>${esc(r.name)} <b class="${r.side === 'BUY' ? 'up' : 'down'}">${px(r.level)}</b></span><span>broke ${esc(r.broke)}</span></div>
       ${r.status === 'confirmed' ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>Target <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>` : ''}
@@ -1903,7 +1903,7 @@ function renderRetest(el) {
   for (const [st, title] of groups) {
     const g = rows.filter(r => r.status === st);
     if (!g.length) continue;
-    html += `<div class="section-title">${title}</div><div class="list sc-list">${g.map(r => `<div class="item sc-row" data-rti="${rows.indexOf(r)}">
+    html += `<div class="section-title">${title}</div><div class="list sc-list">${g.map(r => `<div class="item sc-row" data-rti="${rows.indexOf(r)}" data-sym="${esc(r.sym)}"${r.status === 'confirmed' ? ' data-ok' : ''}>
       <div class="sc-top"><b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${tag(r)}${r.with_sector ? `<span class="pill klb-strong">${esc(r.sector)} ✓</span>` : r.with_sector === false ? `<span class="pill warn">${esc(r.sector)} against</span>` : ''}<span class="muted small">${esc(r.at)}</span></div>
       <div class="sc-lv"><span>${esc(r.name)} <b class="${r.side === 'BUY' ? 'up' : 'down'}">${px(r.level)}</b></span><span>broke ${esc(r.broke)}</span>${r.rvol ? `<span>${r.rvol}× vol</span>` : ''}</div>
       ${r.status === 'confirmed' ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>Target <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>
@@ -1918,7 +1918,7 @@ function renderRetest(el) {
 // ---- Best: every scan and every check behind it; on screen only the stock, its live price and the levels ----
 async function loadBest() {
   try { S.best = await api('/api/best'); } catch (e) { S.best = {error: e.message}; }
-  if (S.tab === 'screener' && S.scSeg === 'best') { renderScreener(); pollQuotes(); }
+  if (S.tab === 'screener' && S.scSeg === 'best') { renderScreener(); pollQuotes(); applyFocus('best'); }
 }
 function bxLevels(name, x, key) {
   return `<div class="bx-lv"><div class="bx-k">${name}${key ? ` <b class="bx-ltp" data-q="${esc(key)}">${px(S.quotes[key]?.ltp)}</b>` : ''}</div>
@@ -1926,7 +1926,7 @@ function bxLevels(name, x, key) {
 }
 function bxCards(rows, off, empty) {
   if (!rows.length) return `<div class="muted bx-empty">${empty}</div>`;
-  return rows.map((x, j) => { const i = off + j; return `<div class="bx" data-bxi="${i}">
+  return rows.map((x, j) => { const i = off + j; return `<div class="bx" data-bxi="${i}" data-sym="${esc(x.sym)}">
     <div class="bx-top"><b class="bx-sym">${esc(x.sym)}</b><span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side}</span>
       <b class="bx-px" ${x.key ? `data-q="${esc(x.key)}"` : ''}>${px(S.quotes[x.key]?.ltp)}</b></div>
     ${bxLevels('Stock', x)}
@@ -1948,7 +1948,7 @@ function renderBest(el) {
 // 📰 News: every F&O stock's news sorted into what moves it (order wins, results, upgrades, SEBI action...)
 async function loadRadar() {
   try { S.radar = await api('/api/newsradar'); } catch (e) { S.radar = {rows: [], error: e.message}; }
-  if (S.tab === 'screener' && S.scSeg === 'news') { renderScreener(); pollQuotes(); }
+  if (S.tab === 'screener' && S.scSeg === 'news') { renderScreener(); pollQuotes(); applyFocus('news'); }
 }
 function renderRadar(el) {
   const v = S.radar;
@@ -1974,7 +1974,7 @@ function renderRadar(el) {
       <span class="muted small">${ago(r.ts)} · ${esc(r.source)}</span>
       <div class="nw-t">${r.link && r.link !== '#' ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}</div></div>`;
   el.innerHTML = `<div class="muted small sc-head">All F&amp;O stocks · NSE filings ${v.nse_at ? esc(v.nse_at) : '…'} · Google News ${v.sweeping ? `reading ${v.swept}/${v.of}` : v.sweep_at ? esc(v.sweep_at) : '…'} · last 3 days</div>
-    ${rows.length ? `<div class="list">${rows.map((x, i) => `<div class="item nw" data-nwi="${i}">
+    ${rows.length ? `<div class="list">${rows.map((x, i) => `<div class="item nw" data-nwi="${i}" data-sym="${esc(x.sym)}">
       <div class="nw-top"><b class="bx-sym">${esc(x.sym)}</b><span class="nw-sc ${x.score > 0 ? 'up' : 'down'}">${x.score > 0 ? '+' : ''}${x.score}</span>
         <b class="bx-px" ${x.key ? `data-q="${esc(x.key)}"` : ''}>${px(S.quotes[x.key]?.ltp)}</b></div>
       ${planHtml(x, i)}
@@ -2264,19 +2264,50 @@ $('#qkUp').onclick = () => quickPlan('up');
 $('#qkDown').onclick = () => quickPlan('down');
 $('#qkUl').onkeydown = e => { if (e.key === 'Enter') quickPlan((S.qk && S.qk.direction) || 'up'); };
 
+// ---- a tapped phone alert: open its screen and the card of that trade (/#retest/SBIN, /#orders/<id>) --------
+function route(hash) {
+  const [h, arg] = String(hash || '').replace(/^#/, '').split('/').map(x => { try { return decodeURIComponent(x || ''); } catch (e) { return x || ''; } });
+  const seg = {klb: 'klb', retest: 'retest', sector: 'retest', news: 'news', best: 'best'}[h];
+  S.focus = arg ? {kind: h, id: arg, until: Date.now() + 90000} : null;
+  if (seg) {
+    S.scSeg = seg; showTab('screener'); renderScreener();
+    ({klb: loadKlbScan, retest: loadRetest, news: loadRadar, best: loadBest})[seg]();   // fresh: the alert is newer than the list
+  } else if (['watch', 'quick', 'screener', 'orders', 'positions', 'auto', 'insights', 'account'].includes(h)) {
+    if (h === 'orders' && arg) { S.orderFilter = 'all'; $$('#orderFilter button').forEach(b => b.classList.toggle('on', b.dataset.f === 'all')); }
+    showTab(h);
+  } else if (h === 'market' || h === 'chain') showTab('watch');
+  else if (h === 'journal') setTimeout(() => openJournal(), 800);
+}
+function applyFocus(where) {                                // called once fresh data for `where` is on screen
+  const f = S.focus; if (!f) return;
+  if (Date.now() > f.until) { S.focus = null; return; }
+  const want = {sector: 'retest'}[f.kind] || f.kind;
+  if (want !== where) return;
+  S.focus = null;
+  const q = v => (window.CSS && CSS.escape) ? CSS.escape(v) : v.replace(/"/g, '');
+  const sel = f.kind === 'orders' ? `#orders [data-ord="${q(f.id)}"]` : f.kind === 'sector' ? `#scBody [data-sg="${q(f.id)}"]`
+    : `#scBody .sc-row[data-sym="${q(f.id)}"][data-ok], #scBody [data-sym="${q(f.id)}"]`;
+  const el = $(sel);
+  if (!el) return toast(`${f.id}: not on this list any more`, '', 4000);
+  el.classList.add('focus');
+  el.scrollIntoView({block: 'center', behavior: 'smooth'});
+  setTimeout(() => el.classList.remove('focus'), 8000);
+}
+window.addEventListener('hashchange', () => route(location.hash));
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {   // alert tapped, app already open
+  const u = e.data && e.data.open; if (!u || !u.includes('#')) return;
+  const h = u.slice(u.indexOf('#'));
+  try { history.replaceState(null, '', h); } catch (er) { /* ignore */ }
+  route(h);
+});
+
 // ---- start --------------------------------------------------------------------------------------------------
 try { const th = localStorage.getItem('mt-theme'); if (th) document.documentElement.dataset.theme = th; } catch (e) { /* ignore */ }
 (async function start() {
   try { S.pinSet = (await (await fetch('/api/pin', {headers: {'X-Requested-With': 'meridian-trade'}})).json()).set; } catch (e) { S.pinSet = false; }
   if (S.pinSet && !pinToken()) showLock();
   swReg();
-  const h = location.hash.replace('#', '');
-  if (['watch', 'quick', 'screener', 'orders', 'positions', 'auto', 'insights', 'account'].includes(h)) setTimeout(() => showTab(h), 0);
-  if (h === 'market' || h === 'chain') setTimeout(() => showTab('watch'), 0);
-  if (h === 'journal') setTimeout(() => openJournal(), 800);
-  if (h === 'klb') { S.scSeg = 'klb'; setTimeout(() => showTab('screener'), 0); }       // from an HTF-KLB alert
-  if (h === 'retest') { S.scSeg = 'retest'; setTimeout(() => showTab('screener'), 0); } // from a retest alert
-  if (h === 'news') { S.scSeg = 'news'; setTimeout(() => showTab('screener'), 0); }     // from a news alert
+  if (location.hash) setTimeout(() => route(location.hash), 0);
   loadKlbScan();                                            // the chart's HTF-KLB inputs come from the server
   await loadStatus();
   renderWlTabs(); renderWl();

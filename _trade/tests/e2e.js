@@ -698,6 +698,23 @@ function check(ok, what) {
   const moving = await page.waitForFunction(([k, v]) => S.quotes[k] && S.quotes[k].ltp !== v, [k0, p0], {timeout: 15000}).then(() => true, () => false);
   check(moving, 'prices: still moving after the fallback (asked every second)');
 
+  // a tapped phone alert opens that trade's card: a fresh start from the link, and the app already open (service worker message)
+  await page.goto(BASE + '/#news/RELIANCE');
+  const newsCard = await page.waitForSelector('#scBody .nw[data-sym="RELIANCE"].focus', {timeout: 30000}).then(() => true, () => false);
+  check(newsCard, 'alert tap: a news alert opens the News list on that stock, highlighted');
+  const rt = await page.evaluate(() => api('/api/retest').then(v => (v.rows || [])[0]));
+  if (rt) {
+    await page.evaluate(sym => route('#retest/' + sym), rt.sym);
+    const rtCard = await page.waitForSelector(`#scBody .sc-row[data-sym="${rt.sym}"].focus`, {timeout: 30000}).then(() => true, () => false);
+    check(rtCard, `alert tap: a retest alert opens the Retest list on that stock (${rt.sym}), highlighted`);
+  }
+  const ord = await page.evaluate(() => api('/api/orders').then(v => (v.orders || [])[0]));
+  if (ord) {
+    await page.evaluate(id => route('#orders/' + id), ord.orderId);
+    const oCard = await page.waitForSelector(`#orders [data-ord="${ord.orderId}"].focus`, {timeout: 20000}).then(() => true, () => false);
+    check(oCard, 'alert tap: an order alert opens Orders on that order, highlighted');
+  }
+
   // desktop layout
   const desk = await browser.newPage({viewport: {width: 1280, height: 800}});
   await desk.goto(BASE);

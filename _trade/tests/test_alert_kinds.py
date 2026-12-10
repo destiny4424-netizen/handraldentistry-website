@@ -15,10 +15,11 @@ import alerts                                            # noqa: E402
 
 class Push:
     def __init__(self):
-        self.sent = []
+        self.sent, self.urls = [], []
 
     def send(self, title, body, tag="", url="/"):
         self.sent.append(title)
+        self.urls.append(url)
 
 
 class Kinds(unittest.TestCase):
@@ -54,6 +55,22 @@ class Kinds(unittest.TestCase):
         a, _ = self.make()
         self.assertEqual(a.cfg()["kinds"], list(alerts.KINDS))
         self.assertNotIn("known", a.cfg())
+
+
+    def test_order_alert_opens_that_order(self):
+        a, p = self.make()
+        a.primed = True                                  # after the first poll (earlier orders never alert)
+        a.check_orders([{"orderId": "52411", "orderStatus": "TRADED", "transactionType": "BUY", "filledQty": 10,
+                         "averageTradedPrice": 812.5}], {"52411": "SBIN"})
+        self.assertEqual(p.urls, ["/#orders/52411"])
+
+
+class Links(unittest.TestCase):
+    def test_trade_alert_links_carry_the_stock(self):
+        import trade
+        self.assertEqual(trade.alert_url("retest", "SBIN"), "/#retest/SBIN")
+        self.assertEqual(trade.alert_url("news", "M&M"), "/#news/M%26M")
+        self.assertEqual(trade.alert_url("sector", "PSU Banks"), "/#sector/PSU%20Banks")
 
 
 if __name__ == "__main__":
