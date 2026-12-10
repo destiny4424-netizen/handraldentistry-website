@@ -513,7 +513,7 @@ def buy_setups(s, cw, pw, pain, move_1sd, call_walls=(), put_walls=(), reach=Non
     return out
 
 
-SETUP_NAMES = {"nab": "Noise-area breakout (index day setup)", "bounce": "Bounce off the put wall", "reject": "Rejection at the call wall",
+SETUP_NAMES = {"nab": "Noise-area breakout (index day setup)", "ssc": "Short strangle: call sold", "ssp": "Short strangle: put sold", "bounce": "Bounce off the put wall", "reject": "Rejection at the call wall",
                "breakout": "Short-covering breakout", "breakdown": "Put-wall breakdown",
                "condor": "Iron condor at the walls", "bullput": "Bull put spread under support",
                "bearcall": "Bear call spread over resistance",

@@ -21,6 +21,8 @@ Everything is kept in one JSON file, so the account survives restarts and update
 
 The same class runs the stock books too:
     stock options   premium mode as above, any symbol (accept_all)
+    option selling  margin mode, side -1: a sold option ties up its margin (trade's cap_lot) and is sized by the daily
+                    loss at its stop and by a stress test (trade's lots_cap)
     shares (MIS)    margin mode: nothing is paid at entry, P&L is settled at exit, shorts allowed (side -1), and the
                     position's value may be up to `leverage` × equity; intraday equity costs (stocks.equity_costs)
 deposit() adds money without clearing the history.
@@ -145,7 +147,7 @@ class Paper:
         return sum(p.get("risk_amt", 0) for p in self.s["open"].values())
 
     def _deployed(self):
-        return sum(p["qty"] * p["px_in"] for p in self.s["open"].values())
+        return sum(p["qty"] * p.get("cap_unit", p["px_in"]) for p in self.s["open"].values())
 
     def day_status(self):
         d = self._day()
@@ -215,11 +217,14 @@ class Paper:
             cap_room = min(cap_room, eq * self.s["deploy_pct"] / 100 / self.slots)
         risk_room = min(st["left"], st["limit"] / self.slots)
         by_risk = math.floor(risk_room / t["risk_lot"]) if t["risk_lot"] > 0 else 0
-        by_cap = math.floor(cap_room / (t["px_in"] * lot)) if t["px_in"] > 0 and cap_room > 0 else 0
-        lots = min(by_risk, by_cap, int(self.s["max_lots"]))
+        per_lot = t.get("cap_lot") or t["px_in"] * lot           # a sold option ties up its margin, not its premium
+        by_cap = math.floor(cap_room / per_lot) if per_lot > 0 and cap_room > 0 else 0
+        lots = min(by_risk, by_cap, int(self.s["max_lots"]), int(t.get("lots_cap", 10 ** 6)))
         why = None
         if day["halted"]:
             why = "the daily loss limit was hit earlier today: no new trades until tomorrow"
+        elif lots < 1 and t.get("lots_cap", 1) < 1:
+            why = "one lot would lose more than the account's limit for a bad-day jump (stress test)"
         elif lots < 1:
             why = (f"no daily risk left (₹{st['left']:,} of the ₹{st['limit']:,} limit left; one {one} risks ₹{t['risk_lot']:,})"
                    if by_risk < 1 else f"the {self.s['deploy_pct']:g}% capital limit is used (₹{st['deployed']:,} of ₹{st['cap']:,} tied up)")
@@ -237,11 +242,15 @@ class Paper:
                              "qty": qty, "px_in": t["px_in"], "in": t["in"], "m_in": t["m_in"], "sl": t["sl"],
                              "target": t["target"], "risk_lot": t["risk_lot"], "side": side,
                              "risk_amt": round(lots * t["risk_lot"], 2), "rr": rr}
+        if t.get("cap_lot"):
+            self.s["open"][k]["cap_unit"] = t["cap_lot"] / lot
         self.s["marks"][k] = t["px_in"]
         self._save()
         self.last = {"did": "buy" if side > 0 else "short", "lots": lots, "qty": qty, "px": t["px_in"], "leg": t["leg"]}
         if self.unit == "share":
             return f"Paper account: {'bought' if side > 0 else 'sold short'} {qty:,} shares (₹{t['px_in'] * qty:,.0f})."
+        if side < 0:
+            return f"Paper account: sold {lots} lot{'s' if lots > 1 else ''} (₹{t['px_in'] * qty:,.0f} premium)."
         return f"Paper account: bought {lots} lot{'s' if lots > 1 else ''} (₹{t['px_in'] * qty:,.0f})."
 
     def _sell(self, name, t, k):
@@ -269,7 +278,8 @@ class Paper:
                      "leg": p["leg"], "pnl": pnl}
         if self.unit == "share":
             return f"Paper account: closed {p['qty']:,} shares, {'+' if pnl >= 0 else '−'}₹{abs(pnl):,}."
-        return f"Paper account: sold {p['lots']} lot{'s' if p['lots'] > 1 else ''}, {'+' if pnl >= 0 else '−'}₹{abs(pnl):,}."
+        return (f"Paper account: {'sold' if side > 0 else 'bought back'} {p['lots']} lot{'s' if p['lots'] > 1 else ''}, "
+                f"{'+' if pnl >= 0 else '−'}₹{abs(pnl):,}.")
 
     def mark(self, name, trades):
         """Latest option prices of open positions (an open live trade's px_out is its price now)."""
