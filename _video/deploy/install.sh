@@ -63,8 +63,9 @@ Done. Video Notes (paste a video link, get written notes with pictures) now runs
   - starts on boot and restarts itself if it ever stops
   - installs new versions pushed to GitHub ($BRANCH, _video/) within 5 minutes,
     and rolls back by itself if a new version fails to start; keeps yt-dlp up to date every day
-  - paste your Claude API key (console.anthropic.com) in the app's Settings (⚙︎) for the written
-    notes; until then you get the pictures with the transcript only.
+  - uses the Claude key saved in the clinic app, if there is one; otherwise paste a Claude API key
+    (console.anthropic.com) in the app's Settings (⚙︎) for the written notes. Until then you get the
+    pictures with the transcript only.
 
 Useful only if something looks wrong:
   systemctl status video-notes

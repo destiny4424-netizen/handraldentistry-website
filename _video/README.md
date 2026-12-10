@@ -62,7 +62,11 @@ To use it: in Instagram tap **Share (paper plane) → Share to… / Copy link**,
 If a link arrives inside some text ("Check this out https://…"), the app picks out the link itself.
 
 ## Keys and settings (⚙︎)
-- **Claude API key:** make one at console.anthropic.com → API keys and paste it in Settings. It is kept on
+- **Claude API key:** on the droplet, if the clinic app already has a Claude key saved (its Settings), Video
+  Notes uses that key by itself. The updater copies it once, within 5 minutes of the install or of the key
+  being added to the clinic app. Only that one setting is read from the clinic's database. After that, the key
+  is managed in Video Notes' Settings, and removing it there is not undone. Otherwise, make one at
+  console.anthropic.com → API keys and paste it in Settings. It is kept on
   the server (`settings.json`, readable only by the app) and never sent back to the page. Without a key you
   get a plain report: the pictures with the transcript between them, no summary or translation.
 - **Cost:** roughly $0.03–0.08 for a video under a minute; up to about $0.30 for a long one. Each picture is about 400 tokens, plus the transcript (about
