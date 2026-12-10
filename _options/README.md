@@ -34,6 +34,44 @@ Switch between them at the top of the page. It never places orders.
 
 Probabilities are model probabilities (lognormal), not predictions.
 
+## The index day setup (`daysetup.py`): the only index setup traded
+The owner asked for one setup built from what is known about intraday index trading, replacing all the earlier ones.
+Since this change the paper account and the phone alerts trade **only this setup** on NIFTY and BANK NIFTY. The four
+option-wall setups, sell on rise / buy on dip and BTST / STBT entries are switched off (`LEGACY_INDEX = False` in
+`server.py`); their code and tests stay, the Trade plans tab still shows them as information, and an open BTST still
+gets its morning exit. Stocks are unchanged.
+
+**What the evidence says (and what it doesn't):**
+- Intraday momentum in index futures is the best-documented effect: Zarattini, Aziz and Barbon, "Beat the Market: An
+  Effective Intraday Momentum Strategy for S&P500 ETF (SPY)" (Swiss Finance Institute, 2024) — a move out of the day's
+  "noise area" tends to continue; Gao, Han, Li and Zhou (Journal of Financial Economics, 2018) — the first half hour
+  predicts the last; a NIFTY 50 study found the same for its first 20 minutes.
+- Opening-range breakouts have a gross edge, but replications on indices lost most of it to costs; a 2026 study of 14
+  signal families on micro Nasdaq futures found none survived costs. So costs are in every number here.
+- Order blocks and liquidity sweeps (ICT / SMC, Wyckoff's spring and upthrust, Raschke's Turtle Soup) have no published
+  test showing an edge; a placebo test found order blocks no better than random levels. They are tested here as
+  variants, not traded on faith.
+- The price-action books (Brooks, Volman, Dalton's Market Profile) agree: on a trend day trade with the trend and stay in
+  while it holds. The setup does that.
+
+**The rules** (5-minute index candles from Dhan):
+- **Noise area:** σ(t) = the average move from the open to time t over the last 14 sessions. Upper boundary =
+  max(open, yesterday's close) × (1 + σ); lower = min(open, yesterday's close) × (1 − σ).
+- **Entry:** on the candles closing at 10:00, 10:30 … 14:30. A close above the upper boundary buys the at-the-money
+  call, below the lower buys the put. The option is of the nearest expiry that isn't today. One position at a time,
+  at most two a day.
+- **Stop:** fixed at entry, one noise width past the boundary, on any 5-minute close.
+- **Exit:** no target. Out when a half-hour close falls back inside the area or across the day's average price (the
+  index has no volume, so the average typical price stands in for VWAP); else at 15:15.
+- **Size:** the paper account's risk rules, with the loss per lot taken as half the index distance to the stop (an
+  at-the-money option moves about half as much as the index) plus costs.
+
+**Testing it:** Backtest tab → "The index day setup" → Run test (per index). It downloads the index's 5-minute candles
+from Dhan (cached), replays the setup and four variants side by side (trend exit every 5 minutes; only with the first
+half hour; liquidity sweep; order-block pullback), per futures lot after costs. The bar set **before** testing: 60+
+trades, profit factor 1.3+, no losing year; then four weeks on the paper account before any real money. Demo data is a
+random walk and correctly shows no edge.
+
 ## YouTube strategy test (`videotest.py`)
 At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' video "My High Accuracy Gold Trading Strategy"
 (the part from 33:30) on NIFTY's 5-minute index candles from Dhan (`/charts/intraday`, 85 days a request, kept in
@@ -56,10 +94,10 @@ At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' 
   both. Notifications reach the phone even when the app is closed. On iPhone this needs iOS 16.4 or later and only works
   from the home-screen icon, not from Safari.
 - **When alerts come:** just after each 5-minute candle closes (9:20 … 15:30, Mon–Fri), the server reads both option
-  chains and runs the backtest's own rules on today's bars (`livewatch.py`). The phone only hears what the paper
+  chains and the index candles and runs the index day setup on them (`daysetup.py`). The phone only hears what the paper
   accounts actually did, in plain words, with no reasoning (that stays on the Trade plans and Stocks tabs):
   - **Entry:** `BOUGHT 5 lots NIFTY 26000 CE @ ₹120.50`, then `Stop NIFTY 25,940 (fixed) · Target open`.
-  - **Exit:** `SOLD 5 lots NIFTY 26000 CE @ ₹150.00 · +₹11,050`, then why (stopped out, trend broken, sharp reversal, rejected at the wall, sellers against it, closed at 15:15).
+  - **Exit:** `SOLD 5 lots NIFTY 26000 CE @ ₹150.00 · +₹11,050`, then why (stopped out, trend over, closed at 15:15).
   - **Stocks:** the option and the shares bought or sold and the fixed stop, then the total at the exit.
   - **Daily loss limit:** `Index options: daily loss limit hit` · everything closed, no new trades today.
   - A signal the paper account doesn't take (no risk left, capital in use, …) sends nothing. It is still kept, with its
@@ -287,6 +325,7 @@ Nothing is sent to Dhan.
 - `optionlab.py`: pricing, greeks, IV, probabilities, walls, money flow, plans (strike step and index are parameters).
 - `optionbacktest.py`: fetch, cache and replay of the expired-options candles.
 - `events.py`: RBI / Budget / Fed dates (from Meridian's calendar) and what they pause.
+- `daysetup.py`: the index day setup (noise-area breakout), its variants and backtest, and the live desk that trades it.
 - `btst.py`: the BTST / STBT overnight setup (checklist, sizing, morning exits, backtest).
 - `stocks.py`: intraday stocks (Meridian's picks, the retest entry, the checklist, trade management, both books).
 - `exitread.py`: reads an open trade on each candle (structure, reversal candle, walls, option writers' OI).

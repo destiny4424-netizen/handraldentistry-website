@@ -145,6 +145,8 @@ class LiveTwoDays(unittest.TestCase):
         os.environ.update(OPT_DATA_DIR=tmp, OPT_SHARED_SETTINGS=os.path.join(tmp, "none.json"))
         sys.modules.pop("server", None)
         import server
+        server.LEGACY_INDEX = True                            # BTST entries are switched off live; their code is still tested
+        server.index_candles = lambda name, day, minute: {}
         cls.s = server
 
     def test_entry_at_1520_and_exit_next_morning(self):

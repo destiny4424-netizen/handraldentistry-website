@@ -124,6 +124,7 @@ class AlertsReachThePhone(unittest.TestCase):
         os.environ.update(OPT_DATA_DIR=cls.tmp, OPT_SHARED_SETTINGS=os.path.join(cls.tmp, "none.json"))
         sys.modules.pop("server", None)
         import server
+        server.LEGACY_INDEX = True                            # the old setups' alert plumbing (now switched off live)
         cls.server = server
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()

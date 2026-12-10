@@ -41,6 +41,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import btst
+import daysetup
 import events
 import exitread
 import gex
@@ -536,6 +537,57 @@ def videotest_job(sessions):
         VT.update(running=False, step="")
 
 
+# ── Backtest of the index day setup (daysetup.py) on real 5-minute index candles ──────────────────
+DS = {n: {"running": False, "step": "", "done": 0, "total": 0, "error": None, "report": None} for n in INDICES}
+
+
+def ds_file(name):
+    return DATA / f"daysetup-{name}.json"
+
+
+def daysetup_job(name, sessions):
+    st = DS[name]
+
+    def prog(i, n, step):
+        st.update(done=i, total=n, step=step)
+    try:
+        if demo():
+            st.update(step="Making demo candles")
+            spot = 25000.0 if name == "NIFTY" else 57000.0
+            days = videotest.demo_days(sessions + daysetup.MIN_HISTORY + 5, spot=spot)
+        else:
+            def post(body):
+                time.sleep(0.3)
+                return dhan_post("/charts/intraday", body)
+            days = videotest.fetch(post, INDICES[name]["sid"], sessions + daysetup.LOOKBACK + 1, datetime.now(IST).date(),
+                                   DATA / "history" / f"{name}-index", prog, optionlab.display(name))
+            if len(days) < 40:
+                raise ValueError(f"Dhan returned only {len(days)} days of {name} candles.")
+        rep = daysetup.run(days, lot(name), sessions, optionlab.display(name), prog)
+        rep.update(demo=demo(), at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
+        st["report"] = rep
+        try:
+            ds_file(name).write_text(json.dumps(rep))
+        except OSError as e:
+            print("Day setup test save:", e, flush=True)
+    except Exception as e:                                    # noqa: BLE001
+        st["error"] = f"Test stopped: {e}"
+    finally:
+        st.update(running=False, step="")
+
+
+def daysetup_state(name):
+    st = DS[name]
+    if st["report"] is None and ds_file(name).exists():
+        try:
+            st["report"] = json.loads(ds_file(name).read_text())
+        except (OSError, ValueError):
+            pass
+    out = {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
+    out["today"] = DESK[name].state(datetime.now(IST).date())["trades"]
+    return out
+
+
 def videotest_state():
     if VT["report"] is None and VT_FILE.exists():
         try:
@@ -955,9 +1007,15 @@ def snapshot(name, day, minute):
         raise ValueError(f"no option chain for {name} {exps[0]}")
     PAPER.close_stale(day.isoformat())
     alerts = WATCH[name].on_bar(day, minute, spot, livewatch.slim_chain(chain, spot, spec["step"]), exps[0], lot(name))
-    for a in alerts:
-        emit(name, a)
-    PAPER.mark(name, WATCH[name].trades)
+    if LEGACY_INDEX:                                          # the old wall / trend setups (kept for their tests only)
+        for a in alerts:
+            emit(name, a)
+        PAPER.mark(name, WATCH[name].trades)
+    try:
+        day_step(name, day, minute, exps, chain)              # the index day setup (daysetup.py): the only one traded
+    except Exception as e:                                    # noqa: BLE001 - never stop the watcher
+        WATCH_STATE["error"] = f"{datetime.now(IST):%H:%M} {name} setup: {e}"
+        print("Day setup:", e, flush=True)
     line = PAPER.enforce_day_limit()                          # the 2% daily loss rule, on the fresh marks
     if line:
         title, body = "Index options: daily loss limit hit", "Everything closed. No new trades today."
@@ -968,6 +1026,58 @@ def snapshot(name, day, minute):
     except Exception as e:                                    # noqa: BLE001 - never stop the intraday alerts
         WATCH_STATE["error"] = f"{datetime.now(IST):%H:%M} {name} BTST: {e}"
         print("BTST:", e, flush=True)
+
+
+# ── The index day setup (daysetup.py) ─────────────────────────────────────────────────────────
+LEGACY_INDEX = False                 # True brings back the old index setups and BTST entries (the owner replaced them)
+DESK = {n: daysetup.Desk(n, str(DATA / "live"), s["step"]) for n, s in INDICES.items()}
+_idx5, _idx5_lock = {}, threading.Lock()
+
+
+def index_candles(name, day, minute):
+    """{date: [(m, o, h, l, c)]}: about a month of the index's 5-minute candles up to the one at `minute`,
+    read from Dhan once per candle."""
+    with _idx5_lock:
+        hit = _idx5.get(name)
+        if hit and hit[0] == (day, minute):
+            return hit[1]
+        body = videotest.request_body(INDICES[name]["sid"], day - timedelta(days=30), day)
+        rows = videotest.parse(dhan_post("/charts/intraday", body))
+        days = daysetup.group(rows)
+        if day in days:
+            days[day] = [b for b in days[day] if b[0] <= minute]
+        _idx5[name] = ((day, minute), days)
+        return days
+
+
+def setup_expiry(name, day, exps=None):
+    """The option bought: the nearest expiry that isn't today (on expiry day, the next one)."""
+    return next((e for e in (exps or expiries(name)) if e > day.isoformat()), None)
+
+
+def day_step(name, day, minute, exps, chain=None):
+    """After each 5-minute candle: the setup on the index candles, its option bought or sold on paper and on the phone."""
+    if demo():
+        return                                                # no index candles without Dhan keys
+    days = index_candles(name, day, minute)
+    hist, prev_close, bars = daysetup.split(days, day)
+    if not bars or bars[-1][0] != minute:
+        return                                                # Dhan hasn't got this candle yet: next time
+    exp = setup_expiry(name, day, exps)
+    near = exps[0] if exps else None
+
+    def quote(e, k, kind):
+        if e == near and chain:                               # the chain already read for this candle
+            row = next((r for kk, r in (chain.get("oc") or {}).items() if abs(float(kk) - k) < 1e-6), None)
+            px = float(((row or {}).get(kind.lower()) or {}).get("last_price") or 0)
+            if px:
+                return px
+        return chain_quote(name, e, k, kind)[0]
+    alerts, marks = DESK[name].on_candle(day, hist, prev_close, bars, exp, lot(name), quote, optionlab.display(name),
+                                         optionbacktest.costs)
+    for a in alerts:
+        emit(name, a)
+    PAPER.mark(name, marks)
 
 
 def emit(name, a):
@@ -1124,7 +1234,7 @@ def btst_step(name, day, minute):
                 if ev:
                     st["today"][name] = dict(ev, date=today, expiry=exp)
                     changed = True
-                    if minute == btst.DECIDE and ev["signal"] and name not in st["open"]:
+                    if LEGACY_INDEX and minute == btst.DECIDE and ev["signal"] and name not in st["open"]:
                         kind = ev["signal"]
                         k = optionbacktest._strike_for(ev["spot"], kind, spec["step"])
                         px, _, iv = chain_quote(name, exp, k, kind)
@@ -1301,6 +1411,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, backtest_state(name))
         elif url.path == "/api/videotest":
             self.send(200, videotest_state())
+        elif url.path == "/api/daysetup":
+            self.send(200, daysetup_state(name))
         elif url.path == "/api/signals":
             st = WATCH[name].state()
             st.update(live=not demo(), market=market_now(), alerts_on=name in alert_indices(),
@@ -1354,15 +1466,26 @@ class Handler(BaseHTTPRequestHandler):
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in BT.values()):
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values())):
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(20, min(int(body.get("sessions") or 200), 400))
                 BT[name].update(running=True, error=None, done=0, total=0, step="Starting")
             threading.Thread(target=backtest_job, args=(name, sessions), daemon=True).start()
             return self.send(200, {"ok": True})
+        if path == "/api/daysetup":
+            name = str(body.get("index") or "NIFTY").upper()
+            if name not in INDICES:
+                return self.send(400, {"error": "Unknown index."})
+            with _bt_lock:
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values())):
+                    return self.send(409, {"error": "A backtest is already running."})
+                sessions = max(60, min(int(body.get("sessions") or 500), 1200))
+                DS[name].update(running=True, error=None, done=0, total=0, step="Starting")
+            threading.Thread(target=daysetup_job, args=(name, sessions), daemon=True).start()
+            return self.send(200, {"ok": True})
         if path == "/api/videotest":
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in BT.values()):
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values())):
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(60, min(int(body.get("sessions") or 500), 1200))
                 VT.update(running=True, error=None, done=0, total=0, step="Starting")
