@@ -9,22 +9,9 @@ An app of its own, separate from Meridian (`_scanner/`), for index options:
 Switch between them at the top of the page. It never places orders.
 
 ## What it shows
-- **Live map**
-  - Where the option sellers sit: walls, max pain, PCR, and open interest by strike with today's change.
-  - Where the money went today (OI change × premium, sorted into writing, buying, covering and unwinding).
-  - Today's expected move and the move to expiry.
-  - IV vs realised volatility (the sellers' edge), dealer gamma, and an option chain with greeks.
-- **Trade plans**
-  - Intraday option buys with a small stop just behind a wall. They use only the walls inside today's
-    expected move, and no target is further than that move.
-  - Each plan shows the chance the index reaches it today.
-  - **Live option prices** on every plan, refreshed every 5 seconds while the tab is open: Dhan's market feed, one request
-    for all the suggested options, using security ids from Dhan's instrument list. If an id is unknown, the option
-    chain's price is used and labelled with its age. Buy cards compare the live price with the plan's entry, stop and
-    target prices only when the index is near the entry: those prices assume the index is at the entry level. Spread
-    cards show the credit if sold now, and the P&L per lot if sold at the plan's prices. Open trades in Today's signals
-    show their live price and P&L.
-  - Hedged sells (iron condor, bull put spread, bear call spread) at the walls to expiry.
+- **Positions** (large print), **Stocks**, **Order flow**, **Paper account**, **Backtest**.
+  The Live map and Trade plans tabs were removed at the owner's request (the old plans are no longer traded); their
+  server data (`/api/lab`, `/api/quotes`, `/api/signals`, `/api/btst`) still exists for the Price lab and tests.
 - **Backtest**
   - Replays those plans on Dhan's expired options (`/charts/rollingoption`: 5-minute candles of ATM−10 … ATM+10
     with OI, IV and spot; `expiryFlag` WEEK for NIFTY, MONTH for BANK NIFTY), over the last 200 sessions (20–400).
@@ -38,7 +25,7 @@ Probabilities are model probabilities (lognormal), not predictions.
 The owner asked for one setup built from what is known about intraday index trading, replacing all the earlier ones.
 Since this change the paper account and the phone alerts trade **only this setup** on NIFTY and BANK NIFTY. The four
 option-wall setups, sell on rise / buy on dip and BTST / STBT entries are switched off (`LEGACY_INDEX = False` in
-`server.py`); their code and tests stay, the Trade plans tab still shows them as information, and an open BTST still
+`server.py`); their code and tests stay, and an open BTST still
 gets its morning exit. Stocks are unchanged.
 
 **What the evidence says (and what it doesn't):**
@@ -95,7 +82,7 @@ At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' 
   from the home-screen icon, not from Safari.
 - **When alerts come:** just after each 5-minute candle closes (9:20 … 15:30, Mon–Fri), the server reads both option
   chains and the index candles and runs the index day setup on them (`daysetup.py`). The phone only hears what the paper
-  accounts actually did, in plain words, with no reasoning (that stays on the Trade plans and Stocks tabs):
+  accounts actually did, in plain words, with no reasoning:
   - **Entry:** `BOUGHT 5 lots NIFTY 26000 CE @ ₹120.50`, then `Stop NIFTY 25,940 (fixed) · Target open`.
   - **Exit:** `SOLD 5 lots NIFTY 26000 CE @ ₹150.00 · +₹11,050`, then why (stopped out, trend over, closed at 15:15).
   - **Stocks:** the option and the shares bought or sold and the fixed stop, then the total at the exit.
@@ -103,14 +90,14 @@ At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' 
   - A signal the paper account doesn't take (no risk left, capital in use, …) sends nothing. It is still kept, with its
     reasons, in the server's alert history.
   - Each trade is announced once, even if the server restarts. Tapping a notification opens the Paper account tab.
-- **Today's signals** on the Trade plans tab lists today's trades, open and closed, with the same numbers.
+- **Today's trades** of the index day setup are listed on the Backtest tab's day-setup panel.
 - **Limits:**
   - Alerts follow the plan as written: no time stop and no partial booking.
   - The walls are read from the 9:25 candle, so the app must be running from the open.
   - On a holiday the price doesn't move, so nothing fires.
 
 ## BTST / STBT (overnight)
-A sixth setup, in `btst.py`, shown on Trade plans ("Overnight") and replayed in the Backtest tab:
+A sixth setup, in `btst.py`, replayed in the Backtest tab (no longer traded live):
 - **Buy a call (BTST)** after a strong close, or **a put (STBT)** after a weak one, at the 15:20 price, when every check on
   the 15:15 candle passes:
   - **Both directions:**
@@ -280,15 +267,15 @@ as text and falls back to its own copy. A new year's dates added there reach the
 
 ## Order flow (footprint of the futures)
 
-The **Order flow** tab shows the NIFTY and BANK NIFTY near-month futures as footprint candles (1, 3, 5 or 15 minutes):
-at each price row, lots sold at the bid × lots bought at the offer, shaded by which side won. It also shows:
-- delta (buy − sell) and cumulative delta (CVD);
-- each candle's point of control (gold outline);
-- diagonal imbalances: one side ≥ 3× the other, at least 2 lots (bold), and stacks of three or more;
+The **Order flow** tab draws the NIFTY and BANK NIFTY near-month futures as one chart (1, 3, 5 or 15-minute candles),
+with the flow drawn on it rather than written out:
+- each candle, with a bar at every price row beside it: green for lots bought at the offer, red for lots sold at the bid;
+- each candle's point of control (gold outline) and imbalances (▲ buyers, ▼ sellers, one side ≥ 3× the other);
 - a warning (⚠) on a new day high made on selling, or a new low made on buying;
-- the live 5-level order book with bid/offer pressure;
-- the day's volume profile with its 70% value area;
-- a few plain sentences on what the flow says.
+- delta (buy − sell) bars and the cumulative delta (CVD) line under the price;
+- the day's volume profile and 70% value area on the right-hand price axis, and the last price;
+- the live 5-level order book as bars, with bid/offer pressure.
+Tap or hover a candle for its numbers.
 
 **How it is worked out.** Dhan's feed does not send every trade. About once a second it sends the last price, the
 day's volume and the 5-level book. The volume traded since the last packet is placed at the last price. It counts as a
