@@ -71,9 +71,10 @@ If a link arrives inside some text ("Check this out https://…"), the app picks
 - **Write the notes in:** English by default.
 - **Longest video:** 90 minutes by default. **Videos a day:** 30 by default, so a stranger with the address
   can't run up the Claude bill.
-- **Speech-to-text accuracy:** "Good (small)" by default. It needs about 1 GB of memory and takes about as
-  long as the video on a 2-CPU droplet (well under a minute for a reel). "Fast (base)" is quicker but weaker on Indian languages.
-  "Best (large-v3-turbo)" needs 4 GB of memory. The model downloads (~0.5 GB) the first time it is used.
+- **Speech-to-text accuracy:** chosen by the server's memory. "Fast (base)", about 300 MB, on a droplet
+  with under 3 GB, such as the 1 GB droplet. "Good (small)", about 1 GB and better with Indian languages, on
+  bigger ones. The model is loaded for each video and let go afterwards, so the memory goes back to the
+  other apps. It downloads (0.1–0.5 GB) the first time it is used. A reel takes well under a minute.
 - **Cookies:** YouTube often asks servers in data centres to "sign in to confirm you're not a bot", and
   Instagram and Facebook need a sign-in for many videos. If a link fails like that:
   1. On your computer, sign in to the site in Chrome or Firefox.
@@ -102,7 +103,9 @@ Environment variables:
 curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistry-website/main/_video/deploy/install.sh | sudo bash
 ```
 - It installs ffmpeg, and yt-dlp, anthropic and faster-whisper in `/opt/video-notes/venv`.
-- It runs as the service `video-notes` on port 3100, as its own user, at a lower priority than the other apps.
+- It runs as the service `video-notes` on port 3100, as its own user, at a lower priority than the other apps
+  and never with more than 700 MB of memory. If a video would need more, only this app stops and restarts.
+  A video that stops it twice is marked as failed instead of being tried again.
 - It installs new versions of `_video/` from GitHub within 5 minutes, and rolls back by itself if one fails to
   start. It updates yt-dlp once a day, since sites change and old versions stop working.
 - It serves the app at `https://video.handraldentistry.com` if that name points at the droplet. Otherwise it

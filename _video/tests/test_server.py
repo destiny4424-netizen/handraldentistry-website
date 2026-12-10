@@ -29,6 +29,36 @@ except ImportError:
     READY = False
 
 
+class Restart(unittest.TestCase):
+    def test_interrupted_jobs(self):
+        """After a restart a half-done video is started again, but not one that already stopped the server twice."""
+        for jid, tries in (("old-once", 1), ("old-twice", 2)):
+            d = Path(TMP) / "jobs" / jid
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "job.json").write_text(json.dumps({"id": jid, "url": "https://example.com/v", "status": "working",
+                                                    "created": "2000-01-01T00:00:00", "tries": tries}))
+        server.load_jobs()
+        self.assertEqual(server.JOBS["old-once"]["status"], "queued")
+        self.assertEqual(server.JOBS["old-twice"]["status"], "error")
+        self.assertIn("memory", server.JOBS["old-twice"]["error"])
+        for jid in ("old-once", "old-twice"):
+            server.JOBS.pop(jid)
+            shutil.rmtree(Path(TMP) / "jobs" / jid)
+
+    def test_speech_to_text_default(self):
+        import pipeline
+        mb = pipeline.memory_mb()
+        self.assertEqual(server.DEFAULTS["whisper_model"], "base" if mb and mb < 3000 else "small")
+        orig = pipeline.memory_mb
+        try:
+            pipeline.memory_mb = lambda: 961                    # a 1 GB droplet
+            self.assertEqual(pipeline.default_whisper(), "base")
+            pipeline.memory_mb = lambda: 8000
+            self.assertEqual(pipeline.default_whisper(), "small")
+        finally:
+            pipeline.memory_mb = orig
+
+
 @unittest.skipUnless(READY, "needs ffmpeg, yt-dlp and anthropic")
 class App(unittest.TestCase):
     @classmethod

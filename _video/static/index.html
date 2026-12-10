@@ -93,10 +93,11 @@ textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace
       </div>
       <label for="whisper">Speech-to-text accuracy</label>
       <select id="whisper">
-        <option value="base">Fast (base)</option>
-        <option value="small">Good (small)</option>
-        <option value="medium">Better, slow (medium)</option>
-        <option value="large-v3-turbo">Best, needs 4 GB memory (large-v3-turbo)</option>
+        <option value="tiny">Fastest, rough (tiny)</option>
+        <option value="base">Fast (base), about 300 MB memory</option>
+        <option value="small">Good (small), about 1 GB memory</option>
+        <option value="medium">Better, slow (medium), about 2 GB memory</option>
+        <option value="large-v3-turbo">Best (large-v3-turbo), about 4 GB memory</option>
       </select>
       <p class="hint" id="sttHint"></p>
       <label for="cookies">Cookies for sites that need a sign-in (optional)</label>
@@ -196,7 +197,8 @@ function fillSettings() {
   $("#model").value = s.model; $("#maxMin").value = s.max_minutes; $("#daily").value = s.daily_limit;
   $("#whisper").value = s.whisper_model; $("#key").value = ""; $("#cookies").value = "";
   $("#keyHint").textContent = s.has_key ? "A key is saved (it is never shown again)." : "No key yet: the notes are only the transcript cut at the pictures. Get a key at console.anthropic.com → API keys.";
-  $("#sttHint").textContent = S.speech_to_text ? "Used when the site has no subtitles. Runs on the server." : "Speech-to-text isn't installed on the server, so only videos with subtitles get a transcript.";
+  const gb = S.memory_mb ? ` This server has ${(S.memory_mb / 1024).toFixed(1)} GB of memory, shared with the other apps${S.memory_mb < 3000 ? ": keep Fast or Fastest" : ""}.` : "";
+  $("#sttHint").textContent = S.speech_to_text ? "Used when the site has no subtitles. Runs on the server." + gb : "Speech-to-text isn't installed on the server, so only videos with subtitles get a transcript.";
   $("#cookieHint").textContent = s.has_cookies ? "Cookies are saved." : "None saved. Only needed if a site asks to sign in.";
   $("#clearKey").hidden = !s.has_key; $("#clearCookies").hidden = !s.has_cookies;
   $("#setErr").hidden = true;
