@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -48,7 +48,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "9 Dec 2026 · News: no alert for the news itself; alert only after its break and retest hold"
+VERSION = "10 Dec 2026 · Tapping a phone alert opens that trade's card (stock, sector or order)"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -992,6 +992,11 @@ def watch_traded(trades=None):
     return added
 
 
+def alert_url(screen, what):
+    """Where a tapped phone alert opens: the screen and the card of that stock (or sector), e.g. /#retest/SBIN."""
+    return f"/#{screen}/{quote(str(what), safe='')}"
+
+
 def retest_alert(rows):
     """A breakout (or golden / death cross) that broke, came back to the level, held and moved on: one alert."""
     if not ALERTS:
@@ -1004,7 +1009,7 @@ def retest_alert(rows):
         lines.append(f"Not final: the candle closes at {rows[0].get('closes') or 'the next 15 minutes'}.")
     title = (f"Retest confirming now: {rows[0]['sym']}" if live else f"Retest confirmed: {rows[0]['sym']}") + \
         (f" +{len(rows) - 1} more" if len(rows) > 1 else "")
-    ALERTS.notify("retest", title, "\n".join(lines), url="/#retest")
+    ALERTS.notify("retest", title, "\n".join(lines), url=alert_url("retest", rows[0]["sym"]))
 
 
 def surge_alert(groups):
@@ -1018,7 +1023,7 @@ def surge_alert(groups):
         lines.append("   " + " · ".join(f"{x['sym']} {x['pct']:+.1f}% ({x['last']:,.2f})" for x in g["leaders"]))
     g = groups[0]
     title = f"Sector surge: {g['group']} {g['pct']:+.1f}%" + (f" +{len(groups) - 1} more" if len(groups) > 1 else "")
-    ALERTS.notify("sector", title, "\n".join(lines), url="/#retest")
+    ALERTS.notify("sector", title, "\n".join(lines), url=alert_url("sector", g["group"]))
 
 
 def klb_alert(rows):
@@ -1030,7 +1035,7 @@ def klb_alert(rows):
              + " ".join(("✓" if x["ok"] else "✗") + x["name"] for x in r.get("checks") or [] if x["ok"] is not None)
              for r in rows[:6]]
     title = f"HTF-KLB: {rows[0]['sym']}" + (f" +{len(rows) - 1} more" if len(rows) > 1 else "")
-    ALERTS.notify("klb", title, "\n".join(lines), url="/#klb")
+    ALERTS.notify("klb", title, "\n".join(lines), url=alert_url("klb", rows[0]["sym"]))
 
 
 def watch_soon():
@@ -1403,7 +1408,7 @@ def news_retest_alerts():
             o = x["opt"]
             lines.append(f"   {o['label']}: buy ~{o['entry']:,.2f} · SL {o['sl']:,.2f} · T {o['t1']:,.2f}")
     ALERTS.notify("retest", f"Retest confirmed (news): {new[0]['sym']}" + (f" +{len(new) - 1} more" if len(new) > 1 else ""),
-                  "\n".join(lines), url="/#news")
+                  "\n".join(lines), url=alert_url("news", new[0]["sym"]))
 
 
 def radar_mcap(sym, fetch=None):
@@ -2416,7 +2421,7 @@ def main():
     ALERTS = Alerts(str(DATA), PUSH, now)
     global QUICK
     QUICK = quick.Watcher(str(DATA), D.order, place, D.modify_order,
-                          notify=lambda t, body: PUSH.send(t, body, tag="quick") if PUSH else None)
+                          notify=lambda t, body: PUSH.send(t, body, tag="quick", url="/#quick") if PUSH else None)
     threading.Thread(target=quick_loop, daemon=True).start()
     global MOVERS
     MOVERS = Movers(D, INST, now, lambda: BOT.hist if BOT else {}, lambda: SETTINGS.get("liquidity"), QUOTES,

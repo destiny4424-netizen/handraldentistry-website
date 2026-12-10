@@ -485,3 +485,8 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .np-wait, .np-confirm { background: var(--warnbg); }
 .np-v { font-size: 17px; margin-bottom: 4px; }
 .np-watch { background: var(--warnbg); }
+
+/* the card a tapped phone alert points to */
+.focus { outline: 2px solid var(--accent, #3b82f6); outline-offset: -2px; border-radius: 10px;
+  animation: focusGlow 1.2s ease-in-out 3; }
+@keyframes focusGlow { 50% { background: color-mix(in srgb, var(--accent, #3b82f6) 16%, transparent); } }

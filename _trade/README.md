@@ -636,3 +636,11 @@ count once), full for a day and half for the two days after.
 - News card: 👀 watching for the retest (no levels yet), ✅ retest held: trade (entry, stop-loss, targets,
   option and Buy/Sell buttons), ⛔ no trade (too small, fake-out at the close, or ran away).
 - Only a ✅ stock goes to ★ Best, and it sends one "Retest confirmed (news)" alert (kind "retest") that day.
+
+### Tapping an alert opens that trade (10 Dec 2026)
+
+- Each alert's link names what it's about: `/#retest/SBIN`, `/#news/SBIN`, `/#klb/SBIN`, `/#sector/Defence`,
+  `/#orders/<order id>`; quick-order alerts open Quick. Built by `trade.alert_url`.
+- The app (`route` / `applyFocus` in `app.js`) opens that list, loads it fresh, scrolls to the stock's card
+  (the confirmed one first), the sector's surge, or the order (Orders switches to "All") and highlights it.
+- If the app is already open, the service worker hands it the link (`postMessage`) instead of reloading.
