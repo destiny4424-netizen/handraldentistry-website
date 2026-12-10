@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#ffffff">
+<title>Video Notes</title>
+<style>
+:root{--bg:#f5f5f7;--card:#fff;--ink:#1d1d1f;--mute:#6e6e73;--line:#e3e3e8;--accent:#3346c8;--bad:#c62828;--ok:#1b7f3b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans",sans-serif;-webkit-text-size-adjust:100%}
+header{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:10px}
+header h1{font-size:19px;margin:0;flex:1;cursor:pointer}
+.badge{font-size:12px;border-radius:20px;padding:3px 9px;background:#eef1ff;color:var(--accent);white-space:nowrap}
+.badge.off{background:#fff3e0;color:#a65c00}
+button,.btn{font:inherit;border:0;border-radius:10px;padding:10px 16px;background:var(--accent);color:#fff;cursor:pointer;text-decoration:none;display:inline-block;font-weight:600}
+button.ghost,.btn.ghost{background:#e9e9ee;color:var(--ink)}
+button.danger{background:#fde7e7;color:var(--bad)}
+button:disabled{opacity:.5}
+main{max-width:860px;margin:0 auto;padding:16px}
+.card{background:var(--card);border-radius:14px;padding:16px;box-shadow:0 1px 2px rgba(0,0,0,.05);margin-bottom:14px}
+#addForm{display:flex;gap:8px;flex-wrap:wrap}
+#url{flex:1 1 260px;font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.hint{color:var(--mute);font-size:14px;margin:8px 0 0}
+.err{color:var(--bad);font-size:14px;margin:8px 0 0}
+.job{display:flex;gap:12px;align-items:center;cursor:pointer;padding:10px;border-radius:12px;background:var(--card);margin-bottom:8px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.job img,.job .ph{width:96px;height:54px;object-fit:cover;border-radius:8px;background:#e9e9ee;flex:none}
+.job .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.job .s{font-size:13px;color:var(--mute)}
+.job .s.working{color:var(--accent)}
+.job .s.error{color:var(--bad)}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:r 1s linear infinite;vertical-align:-1px;margin-right:4px}
+@keyframes r{to{transform:rotate(360deg)}}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+label{display:block;font-weight:600;font-size:14px;margin:14px 0 4px}
+input[type=text],input[type=password],input[type=number],select,textarea{font:inherit;width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fff}
+textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace}
+.row{display:flex;gap:12px}.row>div{flex:1}
+.empty{color:var(--mute);text-align:center;padding:30px 0}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#1d1d1f;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+[hidden]{display:none!important}
+@media print{header,.bar,#toast{display:none!important}body{background:#fff}.card{box-shadow:none;padding:0}}
+</style>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header>
+  <h1 id="home">🎬 Video Notes</h1>
+  <span id="aiBadge" class="badge">…</span>
+  <button class="ghost" id="setBtn" aria-label="Settings">⚙︎</button>
+</header>
+<main>
+  <section id="listView">
+    <div class="card">
+      <form id="addForm">
+        <input id="url" type="text" inputmode="url" autocomplete="off" placeholder="Paste a video link (YouTube, Instagram, Facebook, X, any website)">
+        <button type="submit" id="addBtn">Make notes</button>
+      </form>
+      <p class="hint">Any language. You get the video as written notes with its pictures. Takes a minute or a few, depending on the video's length.</p>
+      <p class="err" id="addErr" hidden></p>
+    </div>
+    <div id="jobs"></div>
+  </section>
+
+  <section id="jobView" hidden>
+    <div class="bar">
+      <button class="ghost" id="backBtn">‹ Back</button>
+      <a class="btn ghost" id="dlBtn" href="#">Download</a>
+      <button class="ghost" id="printBtn">Print / PDF</button>
+      <button class="ghost" id="copyBtn">Copy text</button>
+      <button class="ghost" id="againBtn" title="Write the notes again (after changing the language or key)">Write again</button>
+      <button class="danger" id="delBtn">Delete</button>
+    </div>
+    <div class="card" id="jobBody"></div>
+  </section>
+
+  <section id="setView" hidden>
+    <div class="bar"><button class="ghost" id="backBtn2">‹ Back</button></div>
+    <form class="card" id="setForm">
+      <h2 style="margin-top:0">Settings</h2>
+      <label for="key">Claude API key</label>
+      <input id="key" type="password" autocomplete="off" placeholder="sk-ant-… (leave empty to keep the saved one)">
+      <p class="hint" id="keyHint"></p>
+      <div class="row">
+        <div><label for="lang">Write the notes in</label><select id="lang"></select></div>
+        <div><label for="model">Claude model</label><input id="model" type="text"></div>
+      </div>
+      <div class="row">
+        <div><label for="maxMin">Longest video (minutes)</label><input id="maxMin" type="number" min="1" max="300"></div>
+        <div><label for="daily">Videos a day, at most</label><input id="daily" type="number" min="1" max="500"></div>
+      </div>
+      <label for="whisper">Speech-to-text accuracy</label>
+      <select id="whisper">
+        <option value="base">Fast (base)</option>
+        <option value="small">Good (small)</option>
+        <option value="medium">Better, slow (medium)</option>
+        <option value="large-v3-turbo">Best, needs 4 GB memory (large-v3-turbo)</option>
+      </select>
+      <p class="hint" id="sttHint"></p>
+      <label for="cookies">Cookies for sites that need a sign-in (optional)</label>
+      <textarea id="cookies" placeholder="Paste a cookies.txt (Netscape format) here, from a browser extension such as 'Get cookies.txt LOCALLY', while signed in to YouTube or Instagram"></textarea>
+      <p class="hint" id="cookieHint"></p>
+      <p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px">
+        <button type="submit">Save</button>
+        <button type="button" class="ghost" id="clearKey">Remove Claude key</button>
+        <button type="button" class="ghost" id="clearCookies">Remove cookies</button>
+      </p>
+      <p class="err" id="setErr" hidden></p>
+    </form>
+  </section>
+</main>
+<div id="toast"></div>
+<script>
+const $ = s => document.querySelector(s);
+let S = null, poll = null, current = null;
+
+function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("show"), 2500); }
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function dur(s) { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; }
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const ct = r.headers.get("Content-Type") || "";
+  const d = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(d.error || "Something went wrong.");
+  return d;
+}
+
+async function refresh() {
+  try { S = await api("/api/state"); } catch (e) { return; }
+  const ai = $("#aiBadge");
+  ai.textContent = S.settings.has_key ? "Claude" : "No Claude key";
+  ai.classList.toggle("off", !S.settings.has_key);
+  renderJobs();
+  if (current) renderJob();
+  const busy = S.jobs.some(j => j.status === "queued" || j.status === "working");
+  clearTimeout(poll);
+  poll = setTimeout(refresh, busy ? 2000 : 15000);
+}
+
+function statusLine(j) {
+  if (j.status === "done") return `<span class="s">${[j.site, j.duration ? dur(j.duration) : "", new Date(j.created).toLocaleString()].filter(Boolean).map(esc).join(" · ")}</span>`;
+  if (j.status === "error") return `<span class="s error">${esc(j.error)}</span>`;
+  return `<span class="s working"><span class="spin"></span>${esc(j.stage || "Waiting")}</span>`;
+}
+
+function renderJobs() {
+  const el = $("#jobs");
+  if (!S.jobs.length) { el.innerHTML = `<div class="empty">Your notes will appear here.</div>`; return; }
+  el.innerHTML = S.jobs.map(j => `<div class="job" data-id="${esc(j.id)}">
+      ${j.thumb ? `<img src="api/jobs/${esc(j.id)}/frames/${esc(j.thumb)}" alt="">` : `<div class="ph"></div>`}
+      <div style="min-width:0"><div class="t">${esc(j.title || j.url)}</div>${statusLine(j)}</div></div>`).join("");
+}
+
+let shownReport = null;
+async function renderJob() {
+  const j = S && S.jobs.find(x => x.id === current);
+  const body = $("#jobBody");
+  if (!j) { body.innerHTML = `<p class="empty">That report is gone.</p>`; return; }
+  const done = j.status === "done";
+  for (const b of ["#dlBtn", "#printBtn", "#copyBtn"]) $(b).hidden = !done;
+  $("#againBtn").hidden = !(done || j.status === "error");
+  $("#againBtn").textContent = done ? "Write again" : "Try again";
+  if (!done) {
+    shownReport = null;
+    body.innerHTML = `<p style="word-break:break-all"><a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.url)}</a></p>` +
+      (j.status === "error" ? `<p class="err">${esc(j.error)}</p>` : `<p class="s working" style="color:var(--accent)"><span class="spin"></span>${esc(j.stage || "Waiting")}</p>`);
+    return;
+  }
+  const key = j.id + j.created + (j.finished || "") + j.title;
+  if (shownReport === key) return;
+  shownReport = key;
+  body.innerHTML = `<p class="hint"><span class="spin"></span>Opening…</p>`;
+  try {
+    body.innerHTML = await api(`api/jobs/${j.id}/report`);
+    $("#dlBtn").href = `api/jobs/${j.id}/download`;
+  } catch (e) { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; shownReport = null; }
+}
+
+function show(view) {
+  for (const v of ["#listView", "#jobView", "#setView"]) $(v).hidden = v !== view;
+  window.scrollTo(0, 0);
+}
+function route() {
+  const h = location.hash;
+  if (h.startsWith("#/job/")) { current = decodeURIComponent(h.slice(6)); shownReport = null; show("#jobView"); renderJob(); }
+  else if (h === "#/settings") { current = null; show("#setView"); fillSettings(); }
+  else { current = null; show("#listView"); }
+}
+
+function fillSettings() {
+  if (!S) return;
+  const s = S.settings;
+  $("#lang").innerHTML = S.languages.map(l => `<option${l === s.report_language ? " selected" : ""}>${esc(l)}</option>`).join("");
+  $("#model").value = s.model; $("#maxMin").value = s.max_minutes; $("#daily").value = s.daily_limit;
+  $("#whisper").value = s.whisper_model; $("#key").value = ""; $("#cookies").value = "";
+  $("#keyHint").textContent = s.has_key ? "A key is saved (it is never shown again)." : "No key yet: the notes are only the transcript cut at the pictures. Get a key at console.anthropic.com → API keys.";
+  $("#sttHint").textContent = S.speech_to_text ? "Used when the site has no subtitles. Runs on the server." : "Speech-to-text isn't installed on the server, so only videos with subtitles get a transcript.";
+  $("#cookieHint").textContent = s.has_cookies ? "Cookies are saved." : "None saved. Only needed if a site asks to sign in.";
+  $("#clearKey").hidden = !s.has_key; $("#clearCookies").hidden = !s.has_cookies;
+  $("#setErr").hidden = true;
+}
+
+$("#addForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const url = $("#url").value.trim();
+  $("#addErr").hidden = true;
+  if (!url) { $("#url").focus(); return; }
+  $("#addBtn").disabled = true;
+  try {
+    const j = await api("/api/jobs", { url });
+    $("#url").value = "";
+    await refresh();
+    location.hash = "#/job/" + j.id;
+  } catch (err) { $("#addErr").textContent = err.message; $("#addErr").hidden = false; }
+  $("#addBtn").disabled = false;
+});
+$("#jobs").addEventListener("click", e => { const el = e.target.closest(".job"); if (el) location.hash = "#/job/" + el.dataset.id; });
+$("#home").onclick = $("#backBtn").onclick = $("#backBtn2").onclick = () => { location.hash = ""; };
+$("#setBtn").onclick = () => { location.hash = "#/settings"; };
+$("#printBtn").onclick = () => window.print();
+$("#copyBtn").onclick = async () => {
+  try { await navigator.clipboard.writeText(await api(`api/jobs/${current}/text`)); toast("Copied"); }
+  catch (e) { toast("Couldn't copy"); }
+};
+$("#againBtn").onclick = async () => {
+  const j = S.jobs.find(x => x.id === current);
+  try { await api(`api/jobs/${current}/${j.status === "done" ? "reanalyse" : "retry"}`, {}); shownReport = null; refresh(); }
+  catch (e) { toast(e.message); }
+};
+$("#delBtn").onclick = async () => {
+  if (!confirm("Delete these notes and their pictures?")) return;
+  try { await api(`api/jobs/${current}/delete`, {}); location.hash = ""; refresh(); } catch (e) { toast(e.message); }
+};
+async function saveSettings(body) {
+  $("#setErr").hidden = true;
+  try { await api("/api/settings", body); await refresh(); fillSettings(); toast("Saved"); }
+  catch (e) { $("#setErr").textContent = e.message; $("#setErr").hidden = false; }
+}
+$("#setForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const b = { report_language: $("#lang").value, model: $("#model").value.trim(), max_minutes: $("#maxMin").value,
+              daily_limit: $("#daily").value, whisper_model: $("#whisper").value };
+  if ($("#key").value.trim()) b.anthropic_key = $("#key").value.trim();
+  if ($("#cookies").value.trim()) b.cookies = $("#cookies").value;
+  saveSettings(b);
+});
+$("#clearKey").onclick = () => saveSettings({ anthropic_key: "" });
+$("#clearCookies").onclick = () => saveSettings({ cookies: "" });
+window.addEventListener("hashchange", route);
+
+// A link handed over in the address (…/?url=…), e.g. from a share shortcut
+const given = new URLSearchParams(location.search).get("url") || new URLSearchParams(location.search).get("text");
+if (given) { $("#url").value = given; history.replaceState(null, "", location.pathname + location.hash); }
+
+refresh().then(route);
+</script>
+</body>
+</html>

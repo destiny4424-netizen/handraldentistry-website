@@ -1,0 +1,39 @@
+[Unit]
+Description=Video Notes (any video link turned into written notes with pictures, by Claude)
+After=network-online.target
+Wants=network-online.target
+# Never give up restarting, however often it crashes.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=video-notes
+Group=video-notes
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=VN_HOST=127.0.0.1
+# 3100: clinic 3030, Handral Books 3020, scanner 3040, trading desks 3050/3051, options 3070, long term 3080, nemotron 3090.
+Environment=VN_PORT=3100
+Environment=VN_DATA_DIR=/var/lib/video-notes
+Environment=HOME=/var/lib/video-notes
+Environment=HF_HOME=/var/lib/video-notes/models
+# VN_PUBLIC_URL is written here by web.sh; the file survives updates.
+EnvironmentFile=-/etc/default/video-notes
+# Python packages (yt-dlp, anthropic, faster-whisper) live in their own folder, set up by update.sh.
+ExecStart=/opt/video-notes/venv/bin/python /opt/video-notes/repo/_video/server.py
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+# Speech-to-text and ffmpeg are heavy; let the other apps on the droplet come first.
+Nice=10
+CPUWeight=50
+
+# Hardening: the app can only write to its data folder.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/video-notes
+
+[Install]
+WantedBy=multi-user.target

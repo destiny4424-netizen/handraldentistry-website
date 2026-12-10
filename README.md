@@ -17,6 +17,9 @@
   to the phone after a Google sign-in; it needs a Google OAuth Client ID (web app, origin
   https://handraldentistry.com, Gmail API and Drive API enabled), pasted into the app once.
 
+- `_video/` — Video Notes: paste any video link (any site, any language) and get it back as written notes with
+  pictures from the video (runs on the droplet; not published). See `_video/README.md`.
+
 ## Deploy to GitHub Pages
 
 1. Create repo on GitHub named `handraldentistry-website`
