@@ -35,7 +35,7 @@ class Calendar(unittest.TestCase):
         self.assertEqual(events.on(date(2026, 12, 9))[0]["when"], "12:30 AM IST (after midnight)")   # US winter time
 
 
-LIVE = {"open_target": True, "reading": True, "calm": True}     # the rules the live watcher uses
+LIVE = {"open_target": True, "reading": True, "calm": True, "trend": True}     # the rules the live watcher uses
 
 
 class EntriesPause(unittest.TestCase):

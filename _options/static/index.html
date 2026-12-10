@@ -866,7 +866,7 @@ function renderPlans() {
         <div class="stat"><div class="l">Reward / lot</div><div class="v pos">${rs(p.reward_lot)}</div></div>
         <div class="stat"><div class="l">Reward : risk</div><div class="v">1 : ${fmt(p.rr, 1)}</div></div>
         <div class="stat"><div class="l">Lots (loss/day ÷ stop, 50% cap)</div><div class="v">${lots > 0 ? lots : "0 (too big)"}</div></div>
-        <div class="stat"><div class="l">Live exit</div><div class="v">From 9:50, a 2nd close to confirm, stop outside the noise; out when the chart or OI turns</div></div>
+        <div class="stat"><div class="l">Live exit</div><div class="v">Only with the day's trend; from 9:50, a 2nd close to confirm, stop outside the noise; out when the chart or OI turns</div></div>
         <div class="stat"><div class="l">Win-rate needed</div><div class="v">${p.p_need}%</div></div>
         <div class="stat"><div class="l">No-edge win-rate</div><div class="v ${edgeOk ? "pos" : "neg"}">${p.p_win}%</div></div>
         <div class="stat"><div class="l">Delta · θ per hour</div><div class="v">${fmt(p.delta, 2)} · ${fmt(p.theta_hour, 1)}</div></div>
@@ -954,7 +954,7 @@ setInterval(pollQuotes, 5000);
 function parseLegs(strs) { return strs.map(s => { const m = s.match(/(BUY|SELL) (\d+) (CE|PE) @ ([\d.]+)/); return {side: m[1] === "BUY" ? 1 : -1, k: +m[2], kind: m[3], lots: 1, px: +m[4]}; }); }
 
 // ── Backtest ──────────────────────────────────────────────────────────────────────────────────
-let BT = null, btPoll = null, btVar = {buys: "calm", spreads: "spreads"}, btFilter = "all";
+let BT = null, btPoll = null, btVar = {buys: "trend", spreads: "spreads"}, btFilter = "all";
 async function btLoad() {
   try {
     const ix = IX, r = await fetch(`/api/backtest?index=${ix}`, {credentials: "same-origin"}); if (!r.ok) return;
@@ -1115,18 +1115,20 @@ function btRender() {
   const list = (btVar.buys === "time" ? R.trades_time.concat(R.trades.filter(t => t.legs))
     : btVar.buys === "open" ? (R.trades_open || []).concat(R.trades.filter(t => t.legs))
     : btVar.buys === "read" ? (R.trades_read || []).concat(R.trades.filter(t => t.legs))
-    : btVar.buys === "calm" ? (R.trades_calm || []).concat(R.trades.filter(t => t.legs)) : R.trades)
+    : btVar.buys === "calm" ? (R.trades_calm || []).concat(R.trades.filter(t => t.legs))
+    : btVar.buys === "trend" ? (R.trades_trend || []).concat(R.trades.filter(t => t.legs)) : R.trades)
     .filter(t => btFilter === "all" || t.setup === btFilter).slice().reverse().slice(0, 300);
   $("btOut").innerHTML = `
     <div class="panel" style="margin-top:14px"><h2>Result ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
       <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}${R.skipped ? ` (${R.skipped} skipped: no usable chain at 9:30)` : ""}. Lot ${R.lot}. Run ${esc(R.at)}.</p>
       <ul class="summary">${R.verdict.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div>
     <div class="panel" style="margin-top:14px"><h2>Buy an option, stop behind the wall</h2>
-      <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-bv="calm">Volatility guard + read (live rule)</button>
+      <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-bv="trend">With the trend + sell on rise (live rule)</button>
+        <button class="ghost sm" data-bv="calm">No trend filter</button>
         <button class="ghost sm" data-bv="read">Read, no guard</button>
         <button class="ghost sm" data-bv="open">Open target to 15:15</button>
         <button class="ghost sm" data-bv="base">With the planned target</button>
-        <button class="ghost sm" data-bv="time">With 20-minute time stop</button><span class="mut" style="font-size:12px">Showing: ${btVar.buys === "calm" ? "later, confirmed entries, stop outside the noise, read after entry" : btVar.buys === "read" ? "read after entry, no volatility guard" : btVar.buys === "open" ? "fixed stop, open target to 15:15" : btVar.buys === "base" ? "with the planned target" : "with time stop"}</span></div>
+        <button class="ghost sm" data-bv="time">With 20-minute time stop</button><span class="mut" style="font-size:12px">Showing: ${btVar.buys === "trend" ? "with the day's trend only, plus sell on rise / buy on dip" : btVar.buys === "calm" ? "later, confirmed entries, stop outside the noise, read after entry" : btVar.buys === "read" ? "read after entry, no volatility guard" : btVar.buys === "open" ? "fixed stop, open target to 15:15" : btVar.buys === "base" ? "with the planned target" : "with time stop"}</span></div>
       ${buys ? btTable(buys) : '<p class="sub">Run the backtest again to see this one.</p>'}<div id="btEqB" style="margin-top:12px"></div></div>
     <div class="panel" style="margin-top:14px"><h2>Sell with the sellers, hedged</h2>
       <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-sv="spreads">Managed (exit past sold strike or at 65%)</button>
@@ -1168,7 +1170,7 @@ function btRender() {
   $("btF").onchange = () => { btFilter = $("btF").value; btRender(); };
 }
 const hmOf = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-const SETUP = {btst: "BTST: strong close (buy call)", stbt: "STBT: weak close (buy put)", bounce: "Bounce off the put wall", reject: "Rejection at the call wall", breakout: "Short-covering breakout", breakdown: "Put-wall breakdown",
+const SETUP = {sor: "Sell on rise (trend down)", bod: "Buy on dip (trend up)", btst: "BTST: strong close (buy call)", stbt: "STBT: weak close (buy put)", bounce: "Bounce off the put wall", reject: "Rejection at the call wall", breakout: "Short-covering breakout", breakdown: "Put-wall breakdown",
   condor: "Iron condor at the walls", bullput: "Bull put spread under support", bearcall: "Bear call spread over resistance"};
 
 // ── Price lab ─────────────────────────────────────────────────────────────────────────────────

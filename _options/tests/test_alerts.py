@@ -31,7 +31,7 @@ def day_with_trades(days, name, step, cycle):
     trading = sorted(days)
     for d in trading:
         exp = bt.expiry_for(d, trading, cycle)
-        full, _ = bt.replay_buys(d, days[d], exp, 35, step=step, open_target=True, reading=True, calm=True)
+        full, _ = bt.replay_buys(d, days[d], exp, 35, step=step, open_target=True, reading=True, calm=True, trend=True)
         if len(full) >= 2:
             return d, exp, full
     raise AssertionError("no demo day with two trades")
@@ -49,7 +49,7 @@ class WatcherMatchesBacktest(unittest.TestCase):
                         w = lw.Watcher(name, tmp, step)        # server restart mid-morning
                     alerts += w.on_bar(d, m, s, ch, exp.isoformat(), 35)
                 alerts += w.on_bar(d, days[d][-1][0], 0, {}, exp.isoformat(), 35)   # a repeated candle adds nothing
-                full, _ = bt.replay_buys(d, days[d], exp, 35, step=step, open_target=True, reading=True, calm=True)
+                full, _ = bt.replay_buys(d, days[d], exp, 35, step=step, open_target=True, reading=True, calm=True, trend=True)
                 self.assertEqual(sorted((a["trade"]["setup"], a["trade"]["in"]) for a in alerts if a["kind"] == "entry"),
                                  sorted((t["setup"], t["in"]) for t in full))
                 exits = {(a["trade"]["setup"], a["trade"]["in"]): a["trade"] for a in alerts if a["kind"] == "exit"}
@@ -192,7 +192,7 @@ class AlertsReachThePhone(unittest.TestCase):
         self.assertRegex(entries[0]["title"], r"^BOUGHT \d+ lots? BANK NIFTY \d+ (CE|PE) @ ₹[\d,]+\.\d\d$")
         self.assertTrue(all(m["body"].startswith("Stop BANK NIFTY ") for m in entries))
         self.assertRegex(exits[0]["title"], r"^SOLD \d+ lots? BANK NIFTY \d+ (CE|PE) @ ₹[\d,.]+ · [+−]₹[\d,]+$")
-        self.assertTrue(all("Paper account" not in m["body"] and len(m["body"]) < 60 for m in msgs))
+        self.assertTrue(all("Paper account" not in m["body"] and len(m["body"]) < 90 for m in msgs))   # one short line, with the reason
         hist = [h for h in s.alert_history() if h["index"] == "BANKNIFTY"]
         self.assertEqual(len(hist), 2 * len(full))            # every signal is still kept in the history
         self.assertEqual(len([h for h in hist if h["sent"]]), 2 * taken)

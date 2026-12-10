@@ -95,7 +95,7 @@ class Watcher:
             self.expiry = self.expiry or expiry               # one expiry for the whole day, like the backtest
             self.bars.append((minute, round(float(spot), 2), chain))
             exp = date.fromisoformat(self.expiry)
-            trades, _ = bt.replay_buys(day, self.bars, exp, lot, step=self.step, open_target=True, reading=True, calm=True,
+            trades, _ = bt.replay_buys(day, self.bars, exp, lot, step=self.step, open_target=True, reading=True, calm=True, trend=True,
                                        blocked=self.blocked(day) if self.blocked else ())
             alerts = []
             for t in trades:

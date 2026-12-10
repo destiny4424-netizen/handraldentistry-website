@@ -132,6 +132,21 @@ per account (Paper account and Stocks tabs).
     (walls and near-the-money OI); the stop and 15:15 are checked on live prices every 30 seconds.
   - **BTST/STBT:** on next day's 5-minute candles and chain (no wall rule); stop = a close back through the entry close.
   - The exit notification says why, e.g. `Trend broken: closed 26,105, below the last higher low 26,120`.
+- **The day's trend (index options, the live rule; `day_trend` in `optionbacktest.py`):** the four wall setups used to
+  fire in both directions, so on a trending day the one against the trend (e.g. a call bought off the put wall on a
+  falling day) was stopped out, and the trade with the trend was sold on its first rally. Now:
+  - **Trend:** down = the day's average price (TWAP of 5-minute closes from 9:15) is falling over the last 30 minutes,
+    the day has closed below its opening range (the 9:20–9:45 closes), and price hasn't taken back the opening range's
+    high. Up is the mirror. Anything else is a range day, where all four setups run as before.
+  - **No setup against the trend:** on a down day no calls are bought; on an up day no puts.
+  - **Sell on rise / buy on dip** (`replay_pullbacks`): on a down day, a rally of at least one buffer that reaches the
+    day's average, then a close that turns back down below the average (and, with the volatility guard, a second close
+    that keeps going) -> buy a put. Stop one buffer above the rally's high. At most two a side a day. Up days: the mirror
+    with calls.
+  - **A trade with the trend is not sold into a rally:** instead of the "lower high broken" rule it is closed only on a
+    close back across the day's average by more than a buffer ("trend over"), a sharp reversal candle, the option
+    writers building against it, its fixed stop or 15:15.
+  - The Backtest tab shows "With the trend + sell on rise (live rule)" first, next to "No trend filter".
 - **Volatility guard (entries and stops):** entering on the first touch with a tight stop got stopped out by ordinary
   swings when the market was jumpy, so:
   - **Index options** (`calm_entry` in `optionbacktest.py`): no entry on a candle closing before 9:50; a trigger needs a
