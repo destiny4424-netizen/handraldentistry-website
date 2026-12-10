@@ -1,0 +1,4 @@
+# Python packages for Video Notes (installed by deploy/update.sh in /opt/video-notes/venv)
+yt-dlp[default]
+anthropic>=2.19
+faster-whisper>=1.2

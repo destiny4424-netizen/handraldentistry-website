@@ -1,0 +1,77 @@
+// Headless Chromium check of the page, on a test video and the pretend Claude API.
+//   python3 tests/testvideo.py 3102 &
+//   python3 tests/fakeclaude.py 3101 &
+//   VN_ALLOW_LOCAL=1 VN_BASE_URL=http://127.0.0.1:3101 VN_DATA_DIR=$(mktemp -d) python3 server.py &
+//   node tests/e2e.js [http://127.0.0.1:3100] [screenshot folder]
+const { chromium } = require("playwright");
+const base = process.argv[2] || "http://127.0.0.1:3100";
+const shots = process.argv[3];
+const video = "http://127.0.0.1:3102/test.mp4";
+const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.exit(1); } console.log("ok -", msg); };
+
+(async () => {
+  const b = await chromium.launch();
+  const errors = [];
+  const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+  p.on("pageerror", e => errors.push(String(e)));
+  p.on("console", m => { if (m.type() === "error" && !m.text().includes("status of 400")) errors.push(m.text()); });
+  await p.goto(base + "/");
+  await p.waitForFunction(() => document.querySelector("#aiBadge").textContent !== "…");
+  assert((await p.textContent("#aiBadge")) === "No Claude key", "no key yet");
+
+  // a bad link
+  await p.fill("#url", "hello");
+  await p.click("#addBtn");
+  await p.waitForSelector("#addErr:not([hidden])");
+  assert((await p.textContent("#addErr")).includes("https://"), "bad link explained");
+
+  // the plain report
+  await p.fill("#url", "Look at this " + video);
+  await p.click("#addBtn");
+  await p.waitForSelector("#jobView:not([hidden])");
+  await p.waitForSelector("#jobBody .vn-report", { timeout: 120000 });
+  assert(await p.locator("#jobBody figure img").count() === 3, "plain report shows the 3 pictures");
+  assert(await p.locator("#jobBody img").evaluateAll(imgs => imgs.every(i => i.complete && i.naturalWidth > 0)), "pictures load");
+
+  // add a key and choose a language
+  await p.click("#setBtn");
+  await p.waitForSelector("#setView:not([hidden])");
+  await p.fill("#key", "good-key");
+  await p.selectOption("#lang", "Hindi");
+  await p.click("#setForm button[type=submit]");
+  await p.waitForFunction(() => document.querySelector("#aiBadge").textContent === "Claude");
+  assert(true, "key saved");
+  assert(await p.isVisible("#clearKey"), "remove-key button shown");
+
+  // write again with Claude
+  await p.goBack();
+  await p.waitForSelector("#jobView:not([hidden])");
+  await p.click("#againBtn");
+  await p.waitForFunction(() => (document.querySelector("#jobBody").textContent || "").includes("Coloured test card"), null, { timeout: 60000 });
+  const txt = await p.textContent("#jobBody");
+  assert(txt.includes("Summary") && txt.includes("Key points") && txt.includes("Text shown on screen"), "Claude's report shown");
+  assert(await p.locator("#jobBody figure").count() === 3, "each part has its picture");
+  assert(txt.includes("Picture F1"), "captions shown");
+  assert((await p.getAttribute("#dlBtn", "href")).endsWith("/download"), "download link");
+  if (shots) await p.screenshot({ path: `${shots}/report-390.png`, fullPage: true });
+
+  // list
+  await p.click("#backBtn");
+  await p.waitForSelector("#listView:not([hidden]) .job img");
+  assert((await p.textContent(".job .t")) === "Coloured test card", "listed with its title and picture");
+
+  // desktop look
+  await p.setViewportSize({ width: 1280, height: 900 });
+  await p.click(".job");
+  await p.waitForSelector("#jobBody .vn-report");
+  if (shots) await p.screenshot({ path: `${shots}/report-1280.png` });
+
+  // delete
+  p.once("dialog", d => d.accept());
+  await p.click("#delBtn");
+  await p.waitForSelector("#listView:not([hidden]) .empty");
+  assert(true, "deleted");
+
+  assert(errors.length === 0, "no page errors " + errors.join(" | "));
+  await b.close();
+})().catch(e => { console.error(e); process.exit(1); });

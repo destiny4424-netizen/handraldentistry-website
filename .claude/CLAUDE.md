@@ -39,3 +39,8 @@ The Clinic Photos app (`photos/`) keeps photos only on the phone; Ortho Assess (
   `kitestream.py`, `mockkite.py`). Test it too: `tests/test_kite.py` runs with the unit tests,
   and with `MT_BROKER=zerodha MT_PORT=3060 python3 trade.py --demo` running, `node tests/e2e_kite.js`.
   Never commit the Kite API key/secret or access token.
+- `_video/` — Video Notes: paste any video link (YouTube, Instagram, any website; any language) and get written notes
+  with pictures from the video, written by Claude; runs on the droplet as `video-notes` (port 3100, not published; see its README).
+  Test with `python3 -m unittest discover tests` (needs ffmpeg, yt-dlp, anthropic) and, with `tests/testvideo.py 3102`,
+  `tests/fakeclaude.py 3101` and `VN_ALLOW_LOCAL=1 VN_BASE_URL=http://127.0.0.1:3101 python3 server.py` running,
+  `node tests/e2e.js` (headless Chromium). Never commit the Claude API key or cookies.

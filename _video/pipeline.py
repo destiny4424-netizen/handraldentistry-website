@@ -1,0 +1,333 @@
+"""Getting a video ready for the report: download, frames, transcript.
+
+1. fetch(): yt-dlp reads the link (YouTube, Instagram, Facebook, X, Vimeo, most websites with a video,
+   or a plain .mp4 link) and downloads the video at 720p or less. It also gets the site's own subtitles
+   when there are any, in the language the video is spoken in.
+2. frames(): ffmpeg picks the frames where the picture changes (a new scene, a new slide), plus one at
+   least every so often, so a moving picture is never missed. At most MAX_FRAMES, 640 pixels wide.
+3. transcript(): the site's subtitles if it had any, else speech-to-text on the droplet with
+   faster-whisper (any language; it detects which). Without faster-whisper: no transcript, frames only.
+"""
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+from pathlib import Path
+from urllib.parse import urlparse
+
+MAX_FRAMES = 36
+SCENE = 0.3                 # ffmpeg scene-change score that counts as a new picture
+MIN_GAP = 2.0               # seconds; scene changes closer than this are one picture
+
+
+class _Quiet:
+    """yt-dlp's messages go nowhere; errors come back as exceptions."""
+    def debug(self, msg):
+        pass
+
+    warning = info = error = debug
+
+
+class VideoError(Exception):
+    """A problem worth showing to the person as it is."""
+
+
+def fmt_time(s):
+    s = int(max(0, s or 0))
+    h, m, sec = s // 3600, s // 60 % 60, s % 60
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+
+# ── Links ────────────────────────────────────────────────────────────────────────────────────
+def check_url(url, allow_local=False):
+    """The link, tidied, or VideoError. Links to this server's own network (127.0.0.1, 10.x, ...) are refused,
+    so the app can't be used to reach the other apps on the droplet."""
+    url = (url or "").strip()
+    m = re.search(r"https?://\S+", url)          # a pasted share text: "Look at this! https://..."
+    if m:
+        url = m.group(0).rstrip(").,;!\"'")
+    p = urlparse(url)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise VideoError("Paste a full link that starts with https://")
+    if allow_local:
+        return url
+    try:
+        addrs = {a[4][0] for a in socket.getaddrinfo(p.hostname, p.port or 443)}
+    except socket.gaierror:
+        raise VideoError(f"Can't find the website {p.hostname}. Check the link.") from None
+    for a in addrs:
+        ip = ipaddress.ip_address(a.split("%")[0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast \
+                or ip.is_unspecified:
+            raise VideoError("That link points inside a private network, which this app doesn't open.")
+    return url
+
+
+# ── Download ─────────────────────────────────────────────────────────────────────────────────
+def _ydl_opts(folder, cookies=None):
+    o = {"quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True, "logger": _Quiet(),
+         "outtmpl": str(Path(folder) / "video.%(ext)s"),
+         "format": "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b",
+         "merge_output_format": "mp4", "max_filesize": 1500 * 1024 * 1024,
+         "socket_timeout": 30, "retries": 3, "playlist_items": "1"}
+    if cookies and Path(cookies).exists():
+        o["cookiefile"] = str(cookies)
+    return o
+
+
+def _friendly(e):
+    t = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
+    low = t.lower()
+    if "sign in to confirm" in low or "not a bot" in low:
+        return ("YouTube asked this server to sign in (it does this to servers now and then). Add YouTube cookies in "
+                "Settings, or try again later.")
+    if "login" in low or "log in" in low or "private" in low or "cookies" in low:
+        return "This video needs a sign-in to watch. Add that site's cookies in Settings and try again. (" + t[:200] + ")"
+    if "unsupported url" in low or "no video" in low:
+        return "No video found at that link."
+    if "http error 404" in low or "not found" in low:
+        return "That page or video doesn't exist (any more)."
+    if "unable to download" in low or "urlopen error" in low or "timed out" in low:
+        return "Couldn't open that website just now. Try again later."
+    t = t.split("; please report this issue")[0]
+    if "is live" in low or "live event" in low:
+        return "This is a live stream. Try again once it has ended."
+    return t[:400]
+
+
+def pick_subtitles(info):
+    """(language key, is it the site's own subtitles?) for the language the video is spoken in, or (None, None)."""
+    lang = (info.get("language") or "").split("-")[0].lower()
+    manual = {k: v for k, v in (info.get("subtitles") or {}).items() if k != "live_chat" and v}
+    auto = {k: v for k, v in (info.get("automatic_captions") or {}).items() if v}
+    if manual:
+        for k in manual:
+            if lang and k.split("-")[0].lower() == lang:
+                return k, True
+        if len(manual) == 1 or not lang:
+            return next(iter(manual)), True
+    for k in auto:                                  # YouTube marks the spoken language "<lang>-orig"
+        if k.endswith("-orig"):
+            return k, False
+    if lang and lang in auto:
+        return lang, False
+    return None, None
+
+
+def fetch(url, folder, cookies=None, max_minutes=90, progress=lambda s: None):
+    """Downloads the video into folder. Returns {info, video, subs} (subs: path of a .vtt or None)."""
+    try:
+        import yt_dlp
+    except ImportError:
+        raise VideoError("yt-dlp is not installed on the server (pip install yt-dlp).") from None
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    progress("Reading the link")
+    try:
+        with yt_dlp.YoutubeDL(_ydl_opts(folder, cookies)) as y:
+            info = y.extract_info(url, download=False)
+    except Exception as e:  # noqa: BLE001 (yt-dlp raises many kinds)
+        raise VideoError(_friendly(e)) from None
+    if info.get("_type") == "playlist":
+        entries = [e for e in (info.get("entries") or []) if e]
+        if not entries:
+            raise VideoError("No video found at that link.")
+        info = entries[0]
+    if info.get("is_live"):
+        raise VideoError("This is a live stream. Try again once it has ended.")
+    dur = info.get("duration") or 0
+    if max_minutes and dur > max_minutes * 60:
+        raise VideoError(f"The video is {fmt_time(dur)} long; this app takes up to {max_minutes} minutes "
+                         "(change it in Settings).")
+    sub_key, _ = pick_subtitles(info)
+    opts = _ydl_opts(folder, cookies)
+    if sub_key:
+        opts.update(writesubtitles=True, writeautomaticsub=True, subtitleslangs=[sub_key],
+                    subtitlesformat="vtt/best")
+    progress(f"Downloading the video{' (' + fmt_time(dur) + ')' if dur else ''}")
+    try:
+        with yt_dlp.YoutubeDL(opts) as y:
+            info = y.extract_info(info.get("webpage_url") or url, download=True)
+    except Exception as e:  # noqa: BLE001
+        raise VideoError(_friendly(e)) from None
+    if info.get("_type") == "playlist":
+        info = next(e for e in info.get("entries") or [] if e)
+    videos = [p for p in folder.glob("video.*") if p.suffix not in (".vtt", ".srt", ".part", ".json", ".ytdl")]
+    if not videos:
+        raise VideoError("The download didn't produce a video file.")
+    subs = next(iter(sorted(folder.glob("video.*.vtt"))), None)
+    keep = ("title", "uploader", "channel", "duration", "upload_date", "description", "webpage_url",
+            "extractor_key", "language", "thumbnail", "view_count")
+    meta = {k: info.get(k) for k in keep if info.get(k) is not None}
+    meta["description"] = (meta.get("description") or "")[:4000]
+    video = max(videos, key=lambda p: p.stat().st_size)
+    if not meta.get("duration"):
+        meta["duration"] = round(probe_duration(video), 1) or None
+        if max_minutes and (meta["duration"] or 0) > max_minutes * 60:
+            raise VideoError(f"The video is {fmt_time(meta['duration'])} long; this app takes up to {max_minutes} "
+                             "minutes (change it in Settings).")
+    meta["subtitle_lang"] = sub_key if subs else None
+    return {"info": meta, "video": video, "subs": subs}
+
+
+# ── Frames ───────────────────────────────────────────────────────────────────────────────────
+def probe_duration(video):
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(video)],
+                             capture_output=True, text=True, timeout=60).stdout
+        return float(json.loads(out)["format"]["duration"])
+    except (ValueError, KeyError, subprocess.SubprocessError, OSError):
+        return 0.0
+
+
+def has_video_stream(video):
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_type",
+                              "-of", "csv=p=0", str(video)], capture_output=True, text=True, timeout=60).stdout
+        return "video" in out
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def scene_times(video):
+    """Times (seconds) where the picture changes."""
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-i", str(video), "-an", "-sn",
+           "-vf", f"scale=320:-2,select='gt(scene,{SCENE})',showinfo", "-f", "null", "-"]
+    try:
+        err = subprocess.run(cmd, capture_output=True, text=True, timeout=1800).stderr
+    except subprocess.TimeoutExpired:
+        return []
+    return [float(t) for t in re.findall(r"pts_time:([0-9.]+)", err)]
+
+
+def choose_times(scenes, duration, max_frames=MAX_FRAMES):
+    """The moments to take a picture of: the start, each scene change (merged when close), and at least one
+    every `step` seconds so a long shot that keeps moving still gets pictures. At most max_frames, spread out."""
+    if duration <= 0:
+        return [0.0]
+    step = max(20.0, duration / 12)
+    times = [min(1.0, duration / 2)]
+    for t in sorted(scenes):
+        if t - times[-1] >= MIN_GAP and t < duration - 0.3:
+            times.append(t + 0.4)                   # just after the cut, once the new picture has settled
+    filled = []
+    for a, b in zip(times, times[1:] + [duration]):
+        filled.append(a)
+        n = int((b - a) // step)
+        filled += [a + step * i for i in range(1, n + 1) if b - (a + step * i) >= MIN_GAP]
+    filled = sorted({round(min(t, max(0.0, duration - 0.2)), 2) for t in filled})
+    if len(filled) > max_frames:                    # keep max_frames spread evenly through the video
+        idx = {round(i * (len(filled) - 1) / (max_frames - 1)) for i in range(max_frames)}
+        filled = [filled[i] for i in sorted(idx)]
+    return filled
+
+
+def grab(video, t, out):
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", "-i", str(video),
+                    "-frames:v", "1", "-vf", "scale='min(640,iw)':-2", "-q:v", "4", str(out)],
+                   capture_output=True, timeout=120)
+    return Path(out).exists() and Path(out).stat().st_size > 0
+
+
+def frames(video, folder, progress=lambda s: None):
+    """[{id, t, file}] pictures from the video, written to folder/frames/."""
+    if not shutil.which("ffmpeg"):
+        raise VideoError("ffmpeg is not installed on the server.")
+    out = Path(folder) / "frames"
+    out.mkdir(parents=True, exist_ok=True)
+    if not has_video_stream(video):
+        return []
+    duration = probe_duration(video)
+    progress("Finding the pictures")
+    times = choose_times(scene_times(video), duration)
+    result = []
+    for t in times:
+        name = f"f{len(result) + 1:03d}.jpg"
+        if grab(video, t, out / name):
+            result.append({"id": f"F{len(result) + 1}", "t": t, "file": name})
+    return result
+
+
+# ── Transcript ───────────────────────────────────────────────────────────────────────────────
+def _vtt_time(s):
+    parts = s.strip().replace(",", ".").split(":")
+    parts = [float(p) for p in parts]
+    while len(parts) < 3:
+        parts.insert(0, 0.0)
+    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+
+
+def parse_vtt(text):
+    """[{start, end, text}] from WebVTT. YouTube's automatic captions repeat each line in the next cue
+    ("rolling" captions); the repeats are dropped."""
+    segs, last = [], ""
+    for block in re.split(r"\n\s*\n", text.replace("\r", "")):
+        lines = block.strip().split("\n")
+        i = next((n for n, line in enumerate(lines) if "-->" in line), None)
+        if i is None:
+            continue
+        a, b = lines[i].split("-->")[:2]
+        try:
+            start, end = _vtt_time(a), _vtt_time(b.split()[0])
+        except (ValueError, IndexError):
+            continue
+        new = []
+        for line in lines[i + 1:]:
+            line = re.sub(r"<[^>]+>", "", line)
+            line = (line.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                    .replace("&nbsp;", " ").replace("&#39;", "'").replace("&quot;", '"')).strip()
+            if line and line != last and line not in new:
+                new.append(line)
+        if not new:
+            continue
+        last = new[-1]
+        segs.append({"start": round(start, 2), "end": round(end, 2), "text": " ".join(new)})
+    return segs
+
+
+def whisper_available():
+    try:
+        import faster_whisper  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+_models = {}
+
+
+def whisper(video, model="small", models_dir=None, progress=lambda s: None, duration=0):
+    """(segments, language code) by speech-to-text on this machine. Any language; faster-whisper finds which."""
+    from faster_whisper import WhisperModel
+    if model not in _models:
+        progress("Loading speech-to-text")
+        _models[model] = WhisperModel(model, device="cpu", compute_type="int8",
+                                      download_root=str(models_dir) if models_dir else None,
+                                      cpu_threads=max(1, (os.cpu_count() or 2)))
+    segments, info = _models[model].transcribe(str(video), vad_filter=True, beam_size=1)
+    out = []
+    for s in segments:
+        out.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()})
+        if duration:
+            progress(f"Writing down what is said ({int(100 * min(1, s.end / duration))}%)")
+    return [s for s in out if s["text"]], info.language
+
+
+def transcript(fetched, model="small", models_dir=None, progress=lambda s: None):
+    """{segments, language, source} — source is 'subtitles', 'speech-to-text' or 'none'."""
+    subs = fetched.get("subs")
+    if subs:
+        segs = parse_vtt(Path(subs).read_text(encoding="utf-8", errors="replace"))
+        if segs:
+            return {"segments": segs, "language": fetched["info"].get("subtitle_lang"), "source": "subtitles"}
+    if not whisper_available():
+        return {"segments": [], "language": None, "source": "none"}
+    progress("Writing down what is said")
+    try:
+        segs, lang = whisper(fetched["video"], model, models_dir, progress, fetched["info"].get("duration") or 0)
+    except Exception as e:  # noqa: BLE001 (no audio track, model download failed, ...)
+        return {"segments": [], "language": None, "source": "none", "error": str(e)[:300]}
+    return {"segments": segs, "language": lang, "source": "speech-to-text"}

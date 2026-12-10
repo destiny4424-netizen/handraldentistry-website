@@ -1,0 +1,119 @@
+"""The whole app: a link to a test video goes in, an illustrated report comes out (pretend Claude API)."""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+TMP = tempfile.mkdtemp()
+os.environ.update(VN_DATA_DIR=TMP, VN_ALLOW_LOCAL="1")
+os.environ.pop("ANTHROPIC_API_KEY", None)
+import fakeclaude  # noqa: E402
+import server  # noqa: E402
+
+try:
+    import anthropic  # noqa: F401
+    import yt_dlp  # noqa: F401
+    READY = bool(shutil.which("ffmpeg"))
+except ImportError:
+    READY = False
+
+
+@unittest.skipUnless(READY, "needs ffmpeg, yt-dlp and anthropic")
+class App(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import testvideo
+        cls.video, cls.video_url = testvideo.serve()
+        cls.fake, server.BASE_URL = fakeclaude.start()
+        threading.Thread(target=server.worker, daemon=True).start()
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+
+    @classmethod
+    def tearDownClass(cls):
+        for s in (cls.srv, cls.fake, cls.video):
+            s.shutdown()
+
+    def call(self, path, body=None, raw=False):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode() if body is not None else None,
+                                     method="POST" if body is not None else "GET",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = r.read()
+                return r.status, (data.decode() if raw else json.loads(data))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def wait(self, jid):
+        for _ in range(240):
+            st, j = self.call(f"/api/jobs/{jid}")
+            if j["status"] in ("done", "error"):
+                return j
+            time.sleep(0.5)
+        self.fail("job never finished")
+
+    def test_flow(self):
+        self.assertEqual(self.call("/healthz", raw=True), (200, "ok"))
+        st, s = self.call("/api/state")
+        self.assertFalse(s["settings"]["has_key"])
+        self.assertEqual(self.call("/api/jobs", {"url": "nope"})[0], 400)
+
+        # No key: the plain report
+        st, j = self.call("/api/jobs", {"url": self.video_url})
+        self.assertEqual(st, 202)
+        j = self.wait(j["id"])
+        self.assertEqual(j["status"], "done", j.get("error"))
+        st, page = self.call(f"/api/jobs/{j['id']}/report", raw=True)
+        self.assertIn("plain (no Claude key)", page)
+        self.assertEqual(page.count("<img"), 3)
+        self.assertFalse(list((Path(TMP) / "jobs" / j["id"]).glob("download*")))   # the video isn't kept
+
+        # With a key: Claude writes it again from the kept pictures
+        self.assertEqual(self.call("/api/settings", {"anthropic_key": "good-key", "report_language": "Kannada"})[0], 200)
+        self.assertNotIn("good-key", json.dumps(self.call("/api/state")[1]))
+        self.assertEqual(self.call(f"/api/jobs/{j['id']}/reanalyse", {})[0], 202)
+        j = self.wait(j["id"])
+        self.assertEqual(j["status"], "done", j.get("error"))
+        self.assertIn("Kannada", fakeclaude.LAST["req"]["system"])
+        st, page = self.call(f"/api/jobs/{j['id']}/report", raw=True)
+        self.assertIn("Coloured test card", page)
+        self.assertIn("&lt;b&gt;not html&lt;/b&gt;", page)                   # Claude's text is escaped
+        self.assertIn("Picture F2", page)
+        st, text = self.call(f"/api/jobs/{j['id']}/text", raw=True)
+        self.assertIn("SUMMARY", text)
+        st, dl = self.call(f"/api/jobs/{j['id']}/download", raw=True)
+        self.assertIn("data:image/jpeg;base64,", dl)
+        st, img = 200, urllib.request.urlopen(self.base + f"/api/jobs/{j['id']}/frames/f001.jpg").read()
+        self.assertEqual(img[:2], b"\xff\xd8")
+        self.assertEqual(self.call(f"/api/jobs/{j['id']}/frames/../../settings.json")[0], 404)
+
+        # Wrong key: a clear error, and Try again works once fixed
+        self.call("/api/settings", {"anthropic_key": "bad"})
+        self.call(f"/api/jobs/{j['id']}/reanalyse", {})
+        j = self.wait(j["id"])
+        self.assertEqual(j["status"], "error")
+        self.assertIn("key", j["error"])
+
+        # Daily limit, then delete
+        self.call("/api/settings", {"daily_limit": 1})
+        self.assertEqual(self.call("/api/jobs", {"url": self.video_url})[0], 429)
+        self.assertEqual(self.call(f"/api/jobs/{j['id']}/delete", {})[0], 200)
+        self.assertFalse((Path(TMP) / "jobs" / j["id"]).exists())
+        self.assertEqual(self.call(f"/api/jobs/{j['id']}")[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
