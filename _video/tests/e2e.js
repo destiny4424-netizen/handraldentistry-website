@@ -72,6 +72,16 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
   await p.waitForSelector("#listView:not([hidden]) .empty");
   assert(true, "deleted");
 
+  // opened by the iPhone share shortcut: starts by itself, and a reload doesn't start it again
+  await p.goto(base + "/?url=" + encodeURIComponent("Check this out " + video));
+  await p.waitForSelector("#jobBody .vn-report", { timeout: 120000 });
+  assert(!p.url().includes("?url="), "share link starts the notes and leaves the address");
+  await p.reload();
+  await p.waitForSelector("#jobBody .vn-report");
+  await p.click("#backBtn");
+  await p.waitForSelector("#listView:not([hidden]) .job");
+  assert(await p.locator(".job").count() === 1, "reload didn't start it twice");
+
   assert(errors.length === 0, "no page errors " + errors.join(" | "));
   await b.close();
 })().catch(e => { console.error(e); process.exit(1); });
