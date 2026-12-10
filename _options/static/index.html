@@ -338,6 +338,24 @@
       <div class="bar" id="btBar" style="margin-top:10px;display:none"><span style="width:0;background:var(--gold)"></span></div>
     </div>
     <div id="btOut"></div>
+    <div class="panel" style="margin-top:14px" id="dsPanel">
+      <h2>The index day setup: noise-area breakout</h2>
+      <p class="sub keep-ix">The only setup the paper account and the alerts now trade on NIFTY and BANK NIFTY (the wall setups, sell on rise /
+        buy on dip and BTST are switched off). Built from the published research on intraday index trading: a close outside the day's
+        <b>noise area</b> (the usual move from the open at that time of day, over the last 14 sessions) on a 10:00, 10:30 … 14:30 candle
+        buys the at-the-money call (above) or put (below). Fixed stop one noise width past the boundary; no target; out when a half-hour
+        close falls back inside the area or across the day's average price, else at 15:15. Tested here on the index's own 5-minute candles,
+        per futures lot after costs, with four variants beside it: the same exit every 5 minutes, only with the first half hour, a
+        liquidity sweep (failed break) and an order-block pullback. Bar set before testing: 60+ trades, profit factor 1.3+, no losing year.</p>
+      <div class="row">
+        <label class="field" style="flex:0 1 160px">Trading sessions<input type="number" id="dsN" min="60" max="1200" step="20" value="500"></label>
+        <button id="dsRun">Run test</button>
+        <span class="mut" id="dsStatus" style="font-size:13px"></span>
+      </div>
+      <div class="bar" id="dsBar" style="margin-top:10px;display:none"><span style="width:0;background:var(--gold)"></span></div>
+      <div id="dsToday"></div>
+      <div id="dsOut"></div>
+    </div>
     <div class="panel" style="margin-top:14px" id="vtPanel">
       <h2>YouTube strategy test: NIFTY previous-day high / low breakout</h2>
       <p class="sub">The NIFTY rules from Booming Bulls' video "My High Accuracy Gold Trading Strategy", tested on NIFTY's own 5-minute
@@ -1170,7 +1188,7 @@ function btRender() {
   $("btF").onchange = () => { btFilter = $("btF").value; btRender(); };
 }
 const hmOf = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-const SETUP = {sor: "Sell on rise (trend down)", bod: "Buy on dip (trend up)", btst: "BTST: strong close (buy call)", stbt: "STBT: weak close (buy put)", bounce: "Bounce off the put wall", reject: "Rejection at the call wall", breakout: "Short-covering breakout", breakdown: "Put-wall breakdown",
+const SETUP = {nab: "Noise-area breakout (index day setup)", sor: "Sell on rise (trend down)", bod: "Buy on dip (trend up)", btst: "BTST: strong close (buy call)", stbt: "STBT: weak close (buy put)", bounce: "Bounce off the put wall", reject: "Rejection at the call wall", breakout: "Short-covering breakout", breakdown: "Put-wall breakdown",
   condor: "Iron condor at the walls", bullput: "Bull put spread under support", bearcall: "Bear call spread over resistance"};
 
 // ── Price lab ─────────────────────────────────────────────────────────────────────────────────
@@ -1381,7 +1399,7 @@ $("ixSwitch").addEventListener("click", e => {
   IX = b.dataset.ix; store.set("index", IX); D = null; BT = null; seeded = false; legs = []; chainTable.done = false;
   $("expiry").innerHTML = ""; $("btOut").innerHTML = ""; $("summary").innerHTML = '<li class="mut">Loading…</li>';
   ["kpis", "oiChart", "painChart", "flowSplit", "flowTbl", "chainTbl", "buyPlans", "spreadPlans", "gexBox"].forEach(id => $(id).innerHTML = "");
-  relabel(); load(); btLoad(); loadSignals(); loadBtst(); OF = null; $("ofGrid").innerHTML = ""; if ($("p-flow").classList.contains("on")) loadFlow();
+  relabel(); load(); btLoad(); dsLoad(); loadSignals(); loadBtst(); OF = null; $("ofGrid").innerHTML = ""; if ($("p-flow").classList.contains("on")) loadFlow();
 });
 async function status() {
   try { const r = await fetch("/api/status", {credentials: "same-origin"}); if (!r.ok) return; const d = await r.json();
@@ -1455,6 +1473,61 @@ function vtRender() {
 }
 $("vtRun").onclick = vtRun;
 vtLoad();
+// ── The index day setup ───────────────────────────────────────────────────────────────────────
+let DSR = null, dsPoll = null;
+async function dsLoad() {
+  try {
+    const ix = IX, r = await fetch(`/api/daysetup?index=${ix}`, {credentials: "same-origin"}); if (!r.ok) return;
+    const d = await r.json(), bar = $("dsBar");
+    if (ix !== IX) return;
+    $("dsRun").disabled = d.running;
+    bar.style.display = d.running ? "" : "none";
+    if (d.running && d.total) bar.firstElementChild.style.width = `${Math.round(d.done / d.total * 100)}%`;
+    $("dsStatus").textContent = d.running ? `${d.step || "Working"}…` : (d.error || "");
+    $("dsStatus").className = d.error && !d.running ? "neg" : "mut";
+    $("dsToday").innerHTML = d.today && d.today.length ? `<h2 style="margin-top:16px">Today</h2><div class="tbl"><table>
+      <tr><th style="text-align:left">Option</th><th>In</th><th>Index in</th><th>Stop</th><th style="text-align:left">Status</th></tr>` +
+      d.today.map(t => `<tr><td style="text-align:left">${t.leg.strike} ${t.leg.kind} @ ₹${fmt(t.leg.px_in, 1)}</td><td>${t.in}</td>
+        <td>${fmt(t.entry, 1)}</td><td>${fmt(t.stop, 0)}</td><td style="text-align:left">${t.why === "open" ? "Open" : esc(t.why) + " at " + t.out}</td></tr>`).join("") +
+      `</table></div>` : "";
+    DSR = d.report; dsRender();
+    clearTimeout(dsPoll); if (d.running) dsPoll = setTimeout(dsLoad, 1500);
+  } catch (e) {}
+}
+async function dsRun() {
+  $("dsRun").disabled = true;
+  const r = await fetch("/api/daysetup", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({index: IX, sessions: +$("dsN").value || 500})});
+  if (!r.ok) { const d = await r.json().catch(() => ({})); $("dsStatus").textContent = d.error || "Couldn't start"; $("dsRun").disabled = false; return; }
+  dsLoad();
+}
+function dsRender() {
+  const R = DSR;
+  if (!R) { $("dsOut").innerHTML = `<p class="mut" style="margin-top:10px">Not tested yet on ${IX === "NIFTY" ? "NIFTY" : "BANK NIFTY"}: press Run test.</p>`; return; }
+  $("dsOut").innerHTML = `
+    <h2 style="margin-top:16px">Result: ${esc(R.index)} ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
+    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. Lot ${R.lot}. Run ${esc(R.at)}.</p>
+    <ul class="summary">${R.verdict.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+    <div class="tbl"><table><tr><th style="text-align:left">Rules</th><th>Trades</th><th>Win %</th><th>Trend exits</th><th>Stops</th><th>Points</th>
+      <th>Avg R</th><th>Profit factor</th><th>Net / lot</th><th>Per trade</th><th>Max drawdown</th><th>Losers in a row</th></tr>` +
+      R.rows.map(r => `<tr style="${r.key === "nab" ? "font-weight:700" : ""}"><td style="text-align:left">${esc(r.name)}</td><td>${r.trades}</td>
+      <td>${r.win_rate ?? "–"}</td><td>${r.trend_exits}</td><td>${r.stops}</td><td class="${cls(r.pts)}">${fmt(r.pts)}</td><td class="${cls(r.avg_r)}">${r.avg_r ?? "–"}</td>
+      <td>${r.pf ?? "–"}</td><td class="${cls(r.net)}">${rs(r.net)}</td><td class="${cls(r.per_trade)}">${rs(r.per_trade)}</td><td class="neg">${rs(r.max_dd)}</td>
+      <td>${r.losing_streak}</td></tr>`).join("") + `</table></div>
+    <div id="dsEq" style="margin-top:12px"></div>
+    <h2 style="margin-top:16px">By year (the setup)</h2>
+    <div class="tbl"><table><tr><th style="text-align:left">Year</th><th>Trades</th><th>Win %</th><th>Net / lot</th></tr>` +
+      R.years.map(y => `<tr><td style="text-align:left">${y.year}</td><td>${y.trades}</td><td>${y.win_rate}</td><td class="${cls(y.net)}">${rs(y.net)}</td></tr>`).join("") + `</table></div>
+    <h2 style="margin-top:16px">Trades (the setup, newest first)</h2>
+    <div class="tbl" style="max-height:460px"><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Side</th>
+      <th>Boundary</th><th>In → out</th><th>Index in → out</th><th>Stop</th><th style="text-align:left">Exit</th><th>Points</th><th>Net / lot</th></tr>` +
+      R.trades.slice().reverse().map(t => `<tr><td style="text-align:left">${t.date}</td><td style="text-align:left">${t.side}</td>
+      <td>${fmt(t.level, 0)}</td><td>${t.in} → ${t.out}</td><td>${fmt(t.entry, 1)} → ${fmt(t.exit, 1)}</td><td>${fmt(t.stop, 0)}</td><td style="text-align:left">${esc(t.why)}</td>
+      <td class="${cls(t.pts)}">${fmt(t.pts, 1)}</td><td class="${cls(t.net)}">${rs(t.net)}</td></tr>`).join("") + `</table></div>`;
+  btCurve($("dsEq"), R.rows);
+}
+$("dsRun").onclick = dsRun;
+dsLoad();
 // ── Today's signals and trade alerts ──────────────────────────────────────────────────────────
 const isStandalone = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);

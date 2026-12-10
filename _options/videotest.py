@@ -71,14 +71,14 @@ def windows(start, end):
         a += timedelta(days=WINDOW_DAYS)
 
 
-def fetch(post, sid, sessions, today, cache_dir=None, progress=None):
+def fetch(post, sid, sessions, today, cache_dir=None, progress=None, label="NIFTY"):
     """{date: [(minute, o, h, l, c)]} for about `sessions` trading days before today (today excluded)."""
     start = today - timedelta(days=int(sessions * 7 / 5) + 20)
     wins = list(windows(start, today))
     rows = []
     for i, (a, b) in enumerate(wins):
         if progress:
-            progress(i, len(wins), f"NIFTY candles from {a:%d %b %Y}")
+            progress(i, len(wins), f"{label} candles from {a:%d %b %Y}")
         f = cache_dir / f"idx5_{sid}_{a.isoformat()}.json.gz" if cache_dir else None
         got = None
         if f and f.exists():
