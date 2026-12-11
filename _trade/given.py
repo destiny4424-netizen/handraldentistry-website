@@ -25,7 +25,7 @@ BAR = 300                                   # the stop needs a 5-minute candle t
 NEAR = 0.25                                 # within a quarter of the risk of the stop: "near the stop"
 NO_NEW_ENTRY = (15, 0)
 SQUARE_OFF = (15, 15)
-KEEP_DAYS = 15
+KEEP_DAYS = 120                                          # ★ Best's record (stratbt.best_record) builds from these
 DONE = ("SL hit", "Stopped at cost", "T2 hit", "Closed at 3:15", "Not triggered", "Cancelled")
 
 

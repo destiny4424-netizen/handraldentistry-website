@@ -47,11 +47,12 @@ import catalyst                                         # noqa: E402
 import given                                            # noqa: E402
 import indexsetup                                       # noqa: E402
 import openbreak                                        # noqa: E402
+import stratbt                                          # noqa: E402
 import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "11 Dec 2026 · 2D High: Trade only with sector + volume strong; T1 1R or 2R and buys/sells by the backtest"
+VERSION = "11 Dec 2026 · A backtest on every strategy: Index, HTF-KLB, Retest ✓, News, and ★ Best's record"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1810,6 +1811,81 @@ def openbreak_backtest():
         OPENB_BT.update(running=False, job="")
 
 
+# ---- a backtest for every strategy (stratbt.py; owner, 11 Dec 2026: "keep [it] on all strategies so we can improvise")
+BT = {}
+BT_NAMES = ("retest", "klb", "index", "news")
+NEWS_KEEP_DAYS = 120
+
+
+def bt_state(name):
+    st = BT.setdefault(name, {"running": False, "job": "", "error": None, "result": None, "loaded": False})
+    if not st["loaded"]:
+        st["loaded"] = True
+        st["result"] = _ob_json(f"bt_{name}.json")
+    return st
+
+
+def news_archive():
+    """Every story the News tab has kept, saved beyond its 3 days (for the News backtest). {id: story + sym}."""
+    arc = _ob_json("news_archive.json") or {}
+    if RADAR:
+        for sym, rows in list(RADAR.s.get("items", {}).items()):
+            for r in rows:
+                arc.setdefault(r["id"], {"sym": sym, **{k: r.get(k) for k in ("ts", "type", "label", "w", "cr", "title")}})
+    cut = time.time() - NEWS_KEEP_DAYS * 86400
+    arc = {k: v for k, v in arc.items() if (v.get("ts") or 0) >= cut}
+    _ob_json("news_archive.json", arc)
+    return arc
+
+
+def bt_c15():
+    c15 = {sym: cl for sym, (_k, cl) in list((MOVERS.c15 if MOVERS else {}).items()) if cl}
+    if not c15:
+        raise ValueError("The scanner's 15-minute candles aren't in yet: they come with its first scan, a few minutes after the desk starts.")
+    return c15
+
+
+def bt_run(name):
+    st = bt_state(name)
+    st.update(running=True, error=None, job="starting")
+    job = lambda x: st.__setitem__("job", x)
+    try:
+        daily = (MOVERS.daily_fn() or {}) if MOVERS else {}
+        if name == "retest":
+            res = stratbt.retest_bt(bt_c15(), daily, job)
+        elif name == "klb":
+            res = stratbt.klb_bt(bt_c15(), daily, SETTINGS.get("klb") or {}, job)
+        elif name == "index":
+            bars = {}
+            for ul, nm in indexsetup.INDICES:
+                k = INST.under.get(ul)
+                if k:
+                    job(f"{nm}: 5-minute candles")
+                    bars[(ul, nm)] = ob_bars(k, 85)
+            res = stratbt.index_bt(bars, indexsetup.analyse, job)
+        elif name == "news":
+            res = stratbt.news_bt(list(news_archive().values()), bt_c15(), lambda sym: radar_mcap(sym) if RADAR else None, job)
+        else:
+            raise ValueError("Unknown backtest")
+        res["at"] = now().strftime("%Y-%m-%d %H:%M")
+        st["result"] = res
+        _ob_json(f"bt_{name}.json", res)
+    except Exception as e:
+        traceback.print_exc()
+        st["error"] = str(e)
+    finally:
+        st.update(running=False, job="")
+
+
+def bt_view(name):
+    if name == "best":                                   # the trades ★ Best gave: no replay, its own record
+        res = stratbt.best_record(GIVEN.s["days"] if GIVEN else {})
+        res["at"] = now().strftime("%Y-%m-%d %H:%M")
+        return {"running": False, "job": "", "error": None, "result": res}
+    st = bt_state(name)
+    return {k: st[k] for k in ("running", "job", "error", "result")}
+
+
 def openbreak_view():
     return dict(OPENB, rule=openbreak.choose(OPENB_BT["result"]), bt={k: OPENB_BT[k] for k in ("running", "job", "error")} | {"result": OPENB_BT["result"]})
 
@@ -1972,6 +2048,7 @@ def news_loop():
                     if not names or sym in names:
                         RADAR.add(sym, title, ts, "NSE filing", link, text, name=names.get(sym), own=True)
                 RADAR_STATE["nse_at"] = now().strftime("%d %b %H:%M")
+                news_archive()                             # keep the stories past their 3 days, for the News backtest
                 RADAR.prune()
                 RADAR.save()
             due = [s for s in names if time.time() - RADAR.s["swept"].get(s, 0) > 3 * 3600]
@@ -2439,6 +2516,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, BOT.view())
         if path == "/api/pin":
             return self.send(200, {"set": pin_set(), "hours": PIN_HOURS})
+        if path.startswith("/api/bt/") and path[8:] in BT_NAMES + ("best",):
+            return self.send(200, bt_view(path[8:]))
         if path == "/api/openbreak":
             if (q.get("now") or not OPENB.get("at")) and not OPENB.get("job"):   # a first pass takes a while: in the background
                 threading.Thread(target=openbreak_once, daemon=True).start()
@@ -2522,6 +2601,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": "Bad request."})
         if path == "/api/login":
             return self.login(b)
+        if path.startswith("/api/bt/") and path[8:] in BT_NAMES:
+            st = bt_state(path[8:])
+            if not st["running"]:
+                st["running"] = True
+                threading.Thread(target=bt_run, args=(path[8:],), daemon=True).start()
+            return self.send(200, {"ok": True, "running": True})
         if path == "/api/openbreak/backtest":
             if not OPENB_BT["running"]:
                 OPENB_BT["running"] = True

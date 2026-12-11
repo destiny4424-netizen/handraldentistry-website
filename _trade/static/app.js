@@ -2026,6 +2026,44 @@ function renderIndex(el) {
     </div>`;
   }).join('') + `<div class="muted small sc-day">${v.at ? `Checked ${esc(v.at)}, every minute in market hours. ` : ''}Setups: opening range, yesterday's high / low / close, last week's high / low, swings, CPR, pivots R1 / S1 and 50/200 EMA crosses (each must break on a 15-min close, be retested and hold, then confirm), HTF-KLB, and the noise-area momentum. Stop only on a 5-min close; T1 moves it to cost; no new trade after 3:00, out at 3:15; not chased past 0.6R; both sides at once = no trade. Odds: the rest of the day replayed 3,000 times on the index's 5-min candles. Option: at the money, nearest expiry with 2+ days left; its levels = index distance × delta.</div>`;
 }
+// ---- a backtest card on every strategy (stratbt.py; owner, 11 Dec 2026: "keep [it] on all strategies so we can improvise")
+const BT_INFO = {
+  best: ['★ Best: its track record', 'Every trade ★ Best actually gave, followed to its end (stop on a 5-min close, half at T1, T2, out at 3:15). It is a pick of the other lists, so there is nothing to replay: the record grows every day (kept 120 days).'],
+  index: ['Backtest: NIFTY & BANK NIFTY setups', 'About 60 sessions of 5-minute candles: each past session run through this screen at 3:30, every setup that confirmed and ended counted with the result it showed (same rules: 15-min break, retest, confirm; stop on a 5-min close; odds; no trade after 3:00).'],
+  klb: ['Backtest: HTF-KLB', 'The indicator’s own trades (its stop, target, trail and time-out) with your saved settings, on every good-volume F&amp;O stock’s 15-minute candles (about 20 days), and the same with the retest switch flipped. Your settings only take R:R in their band, so signals are rare; the line-cross row trades every close past the green / red line instead.'],
+  retest: ['Backtest: Retest ✓', 'Every good-volume F&amp;O stock’s 15-minute candles (about 20 days), each session replayed: break on a 15-min close, retest within 2 hours that holds, confirm; entry at the confirming close, out on a 15-min close past the stop, at the target, or at 3:15.'],
+  news: ['Backtest: News', 'Every story the desk kept (big or medium news), traded the News tab’s way on the first session after it: the plan’s level, only after its retest holds; out on a 15-min close past the stop, at the target, or at 3:15. Stories are archived from 11 Dec 2026 (before, only 3 days were kept), so this grows with time.'],
+};
+async function loadBt(name) {
+  S.bt = S.bt || {};
+  try { S.bt[name] = await api('/api/bt/' + name); } catch (e) { S.bt[name] = {error: e.message}; }
+  const segOf = {best: 'best', index: 'index', klb: 'klb', retest: 'retest', news: 'news'};
+  if (S.tab === 'screener' && S.scSeg === segOf[name]) {
+    const c = $('#btCard-' + name); if (c) c.outerHTML = btCard(name);
+    if (S.bt[name] && S.bt[name].running) setTimeout(() => { if (S.scSeg === segOf[name]) loadBt(name); }, 4000);
+  }
+}
+function addBt(el, name) {
+  S.bt = S.bt || {};
+  el.insertAdjacentHTML('beforeend', btCard(name));
+  if (!S.bt[name] || (name === 'best' && !S.bt[name].fetched)) { S.bt[name] = Object.assign(S.bt[name] || {}, {fetched: true}); loadBt(name); }
+}
+function btCard(name) {
+  const b = (S.bt || {})[name] || {}, R = b.result, [title, how] = BT_INFO[name] || [name, ''];
+  const Rv = v => v === undefined || v === null ? '–' : `<b class="${v > 0 ? 'up' : 'down'}">${v > 0 ? '+' : ''}${v}R</b>`;
+  const row = x => !x.n ? `<tr><td>${esc(x.name)}</td><td colspan="4" class="muted">no trades</td></tr>`
+    : `<tr><td>${esc(x.name)}</td><td>${x.n}</td><td>${x.win_pct}%</td><td>${Rv(x.avg_r)}</td><td>${x.pf ?? '–'}</td></tr>`;
+  const H = (R && R.halves) || [];
+  const half = H.length === 2 && H[0].n && H[1].n ? `<div class="small">Split in two (same rules, different weeks): first half ${H[0].n} trades ${Rv(H[0].avg_r)} a trade, second half ${H[1].n} trades ${Rv(H[1].avg_r)}. ${(H[0].avg_r > 0) === (H[1].avg_r > 0) ? 'Both halves agree.' : '<span class="warn-t">The halves disagree: the edge may be luck.</span>'}</div>` : '';
+  const btn = name === 'best' ? '' : b.running ? `<div class="muted small">Running… ${esc(b.job || '')}</div>` : `<button class="ghost sm" data-btrun="${name}">${R ? 'Run again' : 'Run the backtest'}</button>`;
+  return `<div class="card ob-bt st-bt" id="btCard-${name}"><div class="section-title">${title}</div>${btn}
+    ${b.error ? `<div class="badbox">${esc(b.error)}</div>` : ''}
+    ${R ? `<div class="muted small">${R.stocks ? R.stocks + ' stocks · ' : ''}${R.stories !== undefined ? R.stories + ' stories kept · ' : ''}${R.days} sessions${R.from ? ` (${esc(R.from)} to ${esc(R.to)})` : ''} · ${name === 'best' ? 'as of' : 'run'} ${esc(R.at || '')} · after costs</div>
+      ${(R.rows || []).length && R.rows[0].n ? '' : '<div class="muted small sc-empty">No finished trades in this period yet.</div>'}
+      <div class="ob-tbl"><table><tr><th></th><th>Trades</th><th>Won</th><th>Avg</th><th>PF</th></tr>${(R.rows || []).map(row).join('')}</table></div>${half}
+      <details class="small"><summary class="muted">Every trade (${(R.trades || []).length})</summary>${(R.trades || []).slice().reverse().map(t => `<div><span class="lg-at">${esc(String(t.day).slice(5))} ${esc(t.at || '')}</span> ${esc(t.sym)} ${t.side}${t.name || t.type ? ' · ' + esc(t.name || t.type) : ''} · ${esc(t.status || '')} · ${Rv(t.r)}</div>`).join('')}</details>` : ''}
+    <div class="muted small">${how} Avg = average result per trade in R (1R = the stop’s distance) after 0.05% costs; above 0 = it made money in this period. PF = rupees won ÷ rupees lost. Rows with under ~30 trades are a hint, not proof.</div></div>`;
+}
 // ⏰ 2D High: the opening-minutes breakout (owner's PDF of SwingRadar's reel, 11 Dec 2026; openbreak.py)
 async function loadOpenb(now) {
   try { S.openb = await api('/api/openbreak' + (now ? '?now=1' : '')); } catch (e) { S.openb = {rows: [], error: e.message}; }
@@ -2129,11 +2167,11 @@ function renderRadar(el) {
 function renderScreener() {
   const v = S.sc, seg = S.scSeg, el = $('#scBody');
   $$('#scSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === seg));
-  if (seg === 'best') { if (!S.best) loadBest(); return renderBest(el); }
-  if (seg === 'klb') { if (!S.klbScan) loadKlbScan(); return renderKlbScan(el); }
-  if (seg === 'retest') { if (!S.retest) loadRetest(); return renderRetest(el); }
-  if (seg === 'news') { if (!S.radar) loadRadar(); return renderRadar(el); }
-  if (seg === 'index') { if (!S.index) loadIndex(); return renderIndex(el); }
+  if (seg === 'best') { if (!S.best) loadBest(); renderBest(el); return addBt(el, 'best'); }
+  if (seg === 'klb') { if (!S.klbScan) loadKlbScan(); renderKlbScan(el); return addBt(el, 'klb'); }
+  if (seg === 'retest') { if (!S.retest) loadRetest(); renderRetest(el); return addBt(el, 'retest'); }
+  if (seg === 'news') { if (!S.radar) loadRadar(); renderRadar(el); return addBt(el, 'news'); }
+  if (seg === 'index') { if (!S.index) loadIndex(); renderIndex(el); return addBt(el, 'index'); }
   if (seg === 'open') { if (!S.openb) loadOpenb(); return renderOpenb(el); }
   if (!v) return;
   if (!v.ok) { el.innerHTML = `<div class="badbox">${esc(v.error || 'The scanner is not available.')}</div>`; return; }
@@ -2252,6 +2290,12 @@ $('#scBody').onclick = async e => {
     return;
   }
   if (e.target.closest('#bestLog')) return openBestLog();
+  const btr = e.target.closest('[data-btrun]');
+  if (btr) {
+    try { await api('/api/bt/' + btr.dataset.btrun, {}); toast('Backtest started. It takes a minute or two.', 'ok', 5000); loadBt(btr.dataset.btrun); } catch (er) { toast(er.message, 'bad'); }
+    return;
+  }
+  if (e.target.closest('.st-bt details')) return;
   if (e.target.closest('#obRunBt')) {
     try { await api('/api/openbreak/backtest', {}); toast('Backtest started. It takes a few minutes.', 'ok', 5000); loadOpenb(); } catch (er) { toast(er.message, 'bad'); }
     return;

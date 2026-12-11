@@ -748,3 +748,25 @@ So the desk now follows the backtest (`openbreak.choose`):
 The table shows each row at both T1s. It also splits the filtered trades into the first and second half of the period, so you can see whether the edge held in both.
 
 Fix: a 2R trade whose day ran out of candles before 3:15 used to be left out (76 of 397). It now counts, closed at the last candle.
+
+## A backtest on every strategy (11 Dec 2026)
+
+The owner asked to "keep [a backtest] button on all strategies so that we can improvise". Intraday and Swing already had the scanner's backtest, and ⏰ 2D High has its own. Every other tab now ends with a backtest card (`stratbt.py`; `GET /api/bt/<name>`, `POST /api/bt/<name>` to run; results saved as `bt_<name>.json` in the data folder):
+
+- **Retest ✓:** every good-volume F&O stock's 15-minute candles (the scanner's copy, about 20 days), replayed session by session with `retest.scan`.
+  - Results are grouped by level (PDH, PDL, PWH…, crosses), buys/sells, and entry before or after noon.
+- **HTF-KLB:** the indicator's own trades with the saved settings, and again with the retest switch flipped.
+  - Your settings only take R:R 7–9, so signals are rare. An extra row trades every first close past the green or red line each day (1.5 ATR stop on a close, 2R target).
+- **📈 Index:** about 60 sessions of NIFTY and BANK NIFTY 5-minute candles. `indexsetup.analyse` runs at 3:30 of each past session, and every setup that confirmed and ended is counted.
+  - Results are grouped by index, setup, confluence, odds grade and side.
+- **📰 News:** every story the desk kept, traded the News tab's way on the first session after it (big or medium news, plan level, only after its retest holds).
+  - Stories are now archived for 120 days (`news_archive.json`). Before this, only 3 days were kept, so this backtest grows with time.
+- **★ Best:** nothing to replay, because it picks from the other lists. Instead it shows the record of the trades it actually gave (`given.json`, now kept 120 days).
+  - Results are grouped by source scan, score and side.
+
+**Shared exit rules:** unless a strategy has its own exits (HTF-KLB does), every trade is entered at the confirming close. It exits:
+- when a candle closes past the stop;
+- at the target when a candle touches it;
+- otherwise at 3:15.
+
+**What each table shows:** results are in R after 0.05% costs, with win %, average R and profit factor. The trades are also split into the first and second half of the period, so you can tell an edge from luck.

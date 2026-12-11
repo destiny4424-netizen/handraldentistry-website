@@ -694,6 +694,25 @@ function check(ok, what) {
   check(btOk && /Avg 1R/.test(await page.textContent('.ob-tbl')) && /Sector \+ vol, sells/.test(await page.textContent('.ob-tbl')) && /The desk goes by/.test(await page.textContent('.ob-bt')),
     '2D High: the backtest runs and shows trades, T1 hit %, average R and profit factor, with the variants');
   await shot('28d-2dhigh');
+  // a backtest card on every strategy: Best's record, and a Run button on Index, HTF-KLB, Retest ✓ and News
+  const cards = {};
+  for (const seg of ['best', 'index', 'klb', 'retest', 'news']) {
+    await page.click(`#scSeg button[data-v="${seg}"]`);
+    cards[seg] = await page.waitForSelector(`#btCard-${seg}`, {timeout: 20000}).then(() => true, () => false);
+  }
+  check(Object.values(cards).every(Boolean) && await page.$('#btCard-news [data-btrun="news"]'),
+    `backtest: every strategy has its backtest card (${Object.entries(cards).filter(([, v]) => v).map(([k]) => k).join(', ')})`);
+  await page.click('#scSeg button[data-v="retest"]');
+  await page.click('#btCard-retest [data-btrun="retest"]');
+  const rtBt = await page.waitForFunction(() => /Split in two|No finished trades/.test((document.querySelector('#btCard-retest') || {}).textContent || '') &&
+    document.querySelector('#btCard-retest table'), null, {timeout: 180000, polling: 1000}).then(() => true, () => false);
+  check(rtBt && /All/.test(await page.textContent('#btCard-retest table')) && /Buys|no trades/.test(await page.textContent('#btCard-retest table')),
+    'backtest: Retest ✓ replays its sessions and shows trades, win %, average R and PF, with its groups');
+  await shot('28e-retest-backtest');
+  await page.click('#scSeg button[data-v="best"]');
+  const bestRec = await page.waitForFunction(() => /track record/.test((document.querySelector('#btCard-best') || {}).textContent || '') &&
+    document.querySelector('#btCard-best table'), null, {timeout: 20000, polling: 500}).then(() => true, () => false);
+  check(bestRec && !(await page.$('#btCard-best [data-btrun]')), "backtest: ★ Best shows the record of the trades it gave (nothing to replay)");
   await page.click('#scSeg button[data-v="retest"]');
   await page.click('#scSeg button[data-v="intraday"]');
 
