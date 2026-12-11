@@ -119,38 +119,32 @@ class TradeBook:
                 continue
             last = c
             hi, lo = c["h"], c["l"]
-            hit_stop = lo <= stop if bull else hi >= stop
+            # The stop counts only when a 5-minute candle CLOSES past it, not on a touch (owner, 11 Dec 2026).
+            hit_stop = c["c"] <= stop if bull else c["c"] >= stop
             if state["triggered_at"] is None:
                 if _hm(c["t"]) >= NO_NEW_ENTRY:
                     state.update(status="Not triggered", exit_at=c["t"])
                     break
                 # A breakout whose level breaks before the entry is cancelled. An opening range breakout is a
                 # standing stop order: its stop only counts once it is in the trade.
-                if not eod and ((lo <= sl0) if bull else (hi >= sl0)):
-                    state.update(status="Cancelled: stop hit before entry", exit_at=c["t"])
+                if not eod and ((c["c"] <= sl0) if bull else (c["c"] >= sl0)):
+                    state.update(status="Cancelled: a candle closed past the stop before entry", exit_at=c["t"])
                     break
                 if (hi >= entry) if bull else (lo <= entry):
                     state.update(status="Triggered", triggered_at=c["t"])
                     # Already past the entry when the candle opened: filled at the open, not at the entry.
                     slip = max(0.0, ((c["o"] - entry) if bull else (entry - c["o"])) / risk)
-                    # Stopped in the same candle? A green candle goes open-low-high-close, a red one
-                    # open-high-low-close: after a buy entry near the high, a green candle only stops it if it
-                    # closes at the stop; a red one does if its low reaches it (mirror for a sell).
-                    green = c["c"] >= c["o"]
-                    if bull:
-                        hit_stop = (c["c"] <= stop) if green else (lo <= stop)
-                    else:
-                        hit_stop = (hi >= stop) if green else (c["c"] >= stop)
+                    # Stopped in the same candle only if it closed past the stop.
                     if hit_stop:                                 # same candle went both ways
-                        state.update(status="SL hit", exit_at=c["t"], exit=stop, result_r=r_of(stop))
+                        state.update(status="SL hit", exit_at=c["t"], exit=c["c"], result_r=r_of(c["c"]))
                         break
                 continue
             if hit_stop:                                         # stop first if a candle touches both
                 if state["t1_at"]:
-                    state.update(status="Stopped at cost after T1", exit_at=c["t"], exit=stop,
-                                 result_r=round(r_of(t1) / 2, 2))  # half booked at T1, half at cost
+                    state.update(status="Stopped at cost after T1", exit_at=c["t"], exit=c["c"],
+                                 result_r=round((r_of(t1) + r_of(c["c"])) / 2, 2))  # half at T1, half at the close
                 else:
-                    state.update(status="SL hit", exit_at=c["t"], exit=stop, result_r=r_of(stop))
+                    state.update(status="SL hit", exit_at=c["t"], exit=c["c"], result_r=r_of(c["c"]))
                 break
             if eod:
                 if _hm(c["t"]) >= SQUARE_OFF:

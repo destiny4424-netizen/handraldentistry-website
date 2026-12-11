@@ -1929,6 +1929,7 @@ function bxCards(rows, off, empty) {
   return rows.map((x, j) => { const i = off + j; return `<div class="bx" data-bxi="${i}" data-sym="${esc(x.sym)}">
     <div class="bx-top"><b class="bx-sym">${esc(x.sym)}</b><span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side}</span>
       <b class="bx-px" ${x.key ? `data-q="${esc(x.key)}"` : ''}>${px(S.quotes[x.key]?.ltp)}</b></div>
+    ${x.given ? `<div class="bx-gv ${/^(SL|Stopped)/.test(x.given.status) ? 'down' : /T1|T2/.test(x.given.status) ? 'up' : ''}" data-bxl="${esc(x.sym)}|${x.side}">📌 Given ${esc(x.given.at)} · <b>${esc(x.given.status)}</b>${x.given.note ? ` · ${esc(x.given.note)}` : ''}${x.given.listed === false ? ' · <span class="muted">off the fresh list, still followed</span>' : ''} <span class="muted">log ›</span></div>` : ''}
     ${bxLevels('Stock', x)}
     ${x.opt ? bxLevels(esc(x.opt.label) + (x.opt.lot ? ` <span class="muted">· lot ${x.opt.lot}</span>` : ''), x.opt, x.opt.key) : '<div class="muted bx-noopt">Option: no liquid strike right now</div>'}
     ${x.key || (x.opt && x.opt.key) ? `<div class="bx-btns">${x.key ? `<button class="${x.side === 'BUY' ? 'b-buy' : 'b-sell'}" data-bxs="${i}">${x.side === 'BUY' ? 'Buy' : 'Sell'} stock</button>` : ''}
@@ -1941,9 +1942,27 @@ function renderBest(el) {
   if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
   const a = v.intraday || [], b = v.swing || [];
   S.bestList = [...a, ...b];
-  el.innerHTML = `<div class="bx-head">Intraday</div>${bxCards(a, 0, v.market === false ? 'Intraday setups show from 9:30 to 3:15 on market days.' : 'No intraday setup passes every check right now.')}
+  const done = v.done || [];
+  el.innerHTML = `<div class="bx-head">Intraday <button class="ghost sm" id="bestLog">📜 Log</button></div>${bxCards(a, 0, v.market === false ? 'Intraday setups show from 9:30 to 3:15 on market days.' : 'No intraday setup passes every check right now.')}
+    ${done.length ? `<div class="bx-done"><div class="muted small">Done today</div>${done.map(d => `<div class="bx-dn" data-bxl="${esc(d.sym)}|${d.side}"><b>${esc(d.sym)}</b> <span class="pill ${d.side === 'BUY' ? 'buy' : 'sell'}">${d.side}</span> <span class="muted small">given ${esc(d.given)}</span> <span class="${d.r > 0 ? 'up' : d.r < 0 ? 'down' : ''}">${esc(d.status)}${d.r !== null && d.r !== undefined ? ` ${d.r > 0 ? '+' : ''}${d.r}R` : ''}</span> <span class="muted small">log ›</span></div>`).join('')}</div>` : ''}
     <div class="bx-head">Swing</div>${bxCards(b, a.length, 'No swing setup passes every check today.')}
-    ${v.at ? `<div class="muted small bx-at">Checked ${esc(v.at)} · tap a stock for its chart</div>` : ''}`;
+    ${v.at ? `<div class="muted small bx-at">Checked ${esc(v.at)} · tap a stock for its chart · a given trade stays until a 5-min candle closes past its stop, T2 or 3:15</div>` : ''}`;
+}
+// 📜 the given trades' log: when each was given, entry, touches of the stop, T1, the stop's 5-min close, off the list...
+async function openBestLog(day, only) {
+  let v;
+  try { v = await api('/api/best/log' + (day ? '?day=' + encodeURIComponent(day) : '')); } catch (e) { return toast(e.message, 'bad'); }
+  const rows = (v.rows || []).filter(r => !only || `${r.sym}|${r.side}` === only);
+  openSheet(`<div class="sh-head"><div><h2>📜 Best: given trades</h2><div class="muted small">${only ? esc(only.replace('|', ' ')) + ' · ' : ''}every step with its time · the stop counts only on a 5-minute close</div></div><button class="sh-close">✕</button></div>
+    ${(v.days || []).length > 1 && !only ? `<div class="lg-days">${v.days.map(d => `<button class="ghost sm ${d === v.day ? 'on' : ''}" data-lgd="${esc(d)}">${esc(d.slice(5))}</button>`).join('')}</div>` : ''}
+    ${rows.length ? rows.map(r => `<div class="lg">
+      <div class="lg-top"><b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span> <span class="muted small">given ${esc(r.given)}</span>
+        <b class="${r.r > 0 ? 'up' : r.r < 0 ? 'down' : ''}">${esc(r.status || '')}${r.r !== null && r.r !== undefined ? ` ${r.r > 0 ? '+' : ''}${r.r}R` : ''}</b></div>
+      <div class="muted small">Entry ${px(r.entry)} · SL ${px(r.sl)}${r.stop_now && r.stop_now !== r.sl ? ` (now ${px(r.stop_now)})` : ''} · T1 ${px(r.t1)} · T2 ${px(r.t2)}</div>
+      ${r.note ? `<div class="small warn-t">${esc(r.note)}</div>` : ''}
+      <div class="lg-ev">${r.log.map(x => `<div><span class="lg-at">${esc(x.at)}</span> ${esc(x.text)}</div>`).join('')}</div></div>`).join('')
+      : `<div class="muted">No trade given${v.day ? ' on ' + esc(v.day) : ''}.</div>`}`);
+  $$('[data-lgd]').forEach(b => b.onclick = () => openBestLog(b.dataset.lgd));
 }
 // 📰 News: every F&O stock's news sorted into what moves it (order wins, results, upgrades, SEBI action...)
 async function loadRadar() {
@@ -2104,6 +2123,9 @@ $('#scBody').onclick = async e => {
     try { await api('/api/screener/backtest', {}); toast('Backtest started on the scanner. It takes a few minutes.', 'ok', 6000); } catch (er) { toast(er.message, 'bad'); }
     return;
   }
+  if (e.target.closest('#bestLog')) return openBestLog();
+  const bxl = e.target.closest('[data-bxl]');
+  if (bxl) return openBestLog(null, bxl.dataset.bxl);
   const bxs = e.target.closest('[data-bxs]'), bxo = e.target.closest('[data-bxo]'), bxc = e.target.closest('[data-bxi]');
   if (bxs || bxo || bxc) {                                  // Best: trade the stock or its option, or open the chart
     const x = (S.bestList || [])[+(bxs || bxo || bxc).dataset[bxs ? 'bxs' : bxo ? 'bxo' : 'bxi']]; if (!x) return;
