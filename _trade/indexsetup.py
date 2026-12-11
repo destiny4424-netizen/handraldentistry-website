@@ -145,6 +145,11 @@ def analyse(sym, bars5, now, ltp=None, odds_n=3000):
     today = now.date()
     sess = lambda t: (9, 15) <= (_d(t).hour, _d(t).minute) < (15, 30) and _d(t).weekday() < 5
     bars5 = [b for b in bars5 if sess(b["t"]) and b["t"] <= now_ts]
+    is_live = True
+    if bars5 and not any(_d(b["t"]).date() == today for b in bars5):   # weekend, holiday, before 9:15: the last session
+        today = _d(bars5[-1]["t"]).date()
+        now = datetime(today.year, today.month, today.day, 15, 30, tzinfo=IST)
+        now_ts, is_live, ltp = now.timestamp(), False, None
     closed5 = [b for b in bars5 if b["t"] + 300 <= now_ts]
     t5 = [b for b in bars5 if _d(b["t"]).date() == today]
     t5_closed = [b for b in t5 if b["t"] + 300 <= now_ts]
@@ -232,7 +237,7 @@ def analyse(sym, bars5, now, ltp=None, odds_n=3000):
     order = {"trade": 0, "running": 1, "watch": 2, "done": 3, "skip": 4}
     rows.sort(key=lambda r: (order[r["verdict"]], -((r.get("odds") or {}).get("target") or 0), r.get("at") or r.get("broke") or ""))
     return {"sym": sym, "price": round(px, 2) if px else None, "levels": {k: round(v, 2) for k, v in lv.items()},
-            "area": area, "rows": rows, "at": now.strftime("%H:%M")}
+            "area": area, "rows": rows, "at": now.strftime("%H:%M"), "day": today.isoformat(), "live": is_live}
 
 
 def option_levels(side, r, opt, delta=None):

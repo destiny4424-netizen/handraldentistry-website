@@ -696,3 +696,11 @@ entry, the score dipped, a scan dropped it). Before this, Best was rebuilt every
 - **Phone alert** (kind "index", on by default) when a setup becomes a trade, once per setup a day; tapping it opens
   Index.
 - The Screener's seven segments sit in two rows (4 + 3).
+- (11 Dec, later) Each trade / running / done setup says whether a phone alert was sent ("📲 Alert sent 12:31") or
+  why not:
+  - the desk wasn't watching yet
+  - it confirmed before the desk started that day
+  - it never passed every check while live
+  Alerts sent and the time the desk started watching each day are kept in `index_alerts.json` (10 days). Outside a
+  session (weekend, holiday, before 9:15) the screen shows the last session, replayed and marked "market closed"; no
+  alerts are sent for it.
