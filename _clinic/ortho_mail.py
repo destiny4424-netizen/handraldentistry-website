@@ -531,9 +531,9 @@ def report_pdf(info, ceph, opg, lm, meas, pl, fname):
     return out.getvalue()
 
 
-def assess(key, pdf_bytes, fname):
+def assess(key, pdf_bytes, fname, x=None):
     """The whole pipeline for one report PDF -> (report pdf bytes, short summary, patient name)."""
-    x = extract(pdf_bytes, fname)
+    x = x or extract(pdf_bytes, fname)
     info, ceph, opg = x["info"], x["ceph"], x["opg"]
     if ceph is None and opg is None:
         raise RuntimeError("no lateral ceph or OPG found in the PDF")
@@ -666,23 +666,31 @@ class Watcher(threading.Thread):
                 con.execute("INSERT OR REPLACE INTO mail_log(msgid,at,subject,result,tries,done) VALUES(?,?,?,?,0,1)", (mid, time.time(), subj, "not sent to yourself — ignored"))
                 con.commit()
                 return
-            pdfs = list(_pdfs(msg))
+            # only PDFs that really hold a lateral ceph or OPG; anything else (statements, bills...) is left alone
+            pdfs = []
+            for fn, data in _pdfs(msg):
+                try:
+                    x = extract(data, fn)
+                except Exception:
+                    continue
+                if x["ceph"] is not None or x["opg"] is not None:
+                    pdfs.append((fn, data, x))
             if not pdfs:
-                con.execute("INSERT OR REPLACE INTO mail_log(msgid,at,subject,result,tries,done) VALUES(?,?,?,?,0,1)", (mid, time.time(), subj, "no PDF attached — ignored"))
+                con.execute("INSERT OR REPLACE INTO mail_log(msgid,at,subject,result,tries,done) VALUES(?,?,?,?,0,1)", (mid, time.time(), subj, "no X-ray report PDF — ignored"))
                 con.commit()
                 return
             r = con.execute("SELECT tries FROM mail_log WHERE msgid=?", (mid,)).fetchone()
             tries = (r["tries"] if r else 0) + 1
             if tries == 1:
-                for fn, data in pdfs:
+                for fn, data, _ in pdfs:
                     self.inbox(c.get("owner"), fn, data)        # filed into Ortho Assess on its next sync
             results, done = [], True
-            for fn, data in pdfs:
+            for fn, data, x in pdfs:
                 if not key:
                     results.append("%s: filed in Ortho Assess; no report (Claude AI key not set)" % fn)
                     continue
                 try:
-                    pdf, summary, name, pl = assess(key, data, fn)
+                    pdf, summary, name, pl = assess(key, data, fn, x)
                     self.reply(c, addr, msg, mid, fn, name, summary, pl, pdf)
                     results.append("%s: report sent%s" % (fn, " for " + name if name else ""))
                 except Exception as e:
