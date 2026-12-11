@@ -11,7 +11,9 @@ Not in the video's frames (rules 1, 3, 4), filled in here and said so on the scr
     counted only on a 5-minute CLOSE (the owner's rule), at least 0.3% away; a stop wider than 2.5% of the price: skipped
   - half booked at T1 (2R; 1R shown in the backtest too), the rest out on a 5-minute close back across the 9 EMA
     (5-minute) after T1; if T1 never comes, the stop or 3:15
-  - volume: the 9:15 candle against the usual 9:15 candle (10 sessions), shown, and tested in the backtest
+  - volume: the 9:15 candle against the usual 9:15 candle (10 sessions)
+Since the first real backtest (11 Dec 2026, see choose()): a Trade (and its alert) needs the sector strong AND the 9:15
+volume 1.5× the usual; T1 is 1R or 2R by the backtest; a side whose filtered trades lost doesn't alert.
 Costs in every R: 0.05% of the price for the round trip (brokerage, STT, charges, slippage), in R.
 """
 from datetime import datetime, timedelta, timezone
@@ -95,9 +97,10 @@ def signal(sym, today, lv, usual915=None, t1_r=T1_R):
     return out
 
 
-def follow(sig, today, now_ts=None, t1_r=None):
+def follow(sig, today, now_ts=None, t1_r=None, final=False):
     """The trade on today's closed 5-minute candles after 9:25: {status, r (after costs), events}.
-    Half at T1, the rest trailed on the 9 EMA; the stop only on a 5-minute close; out at 3:15."""
+    Half at T1, the rest trailed on the 9 EMA; the stop only on a 5-minute close; out at 3:15.
+    final: a past day (backtest): if the candles stop before 3:15, out at the last one."""
     s = 1 if sig["side"] == "BUY" else -1
     entry, sl = sig["entry"], sig["sl"]
     risk = abs(entry - sl) or 1e-9
@@ -138,6 +141,8 @@ def follow(sig, today, now_ts=None, t1_r=None):
     if st["r"] is None and today:                              # still open: what it's worth now
         p = today[-1]["c"]
         st["now_r"] = round((R(p) if half is None else (half + R(p)) / 2) - cost_r, 2)
+        if final:
+            st.update(status="Closed at the day's last candle", exit=p, r=st["now_r"])
     return st
 
 
@@ -183,13 +188,17 @@ def backtest(bars_by_sym, daily_by_sym, sector_of, days=None):
         for sg, today in sigs:
             s = 1 if sg["side"] == "BUY" else -1
             sp = sec.get(sector_of(sg["sym"]))
-            r2 = follow(sg, today)
-            r1 = follow(sg, today, t1_r=1.0)
+            r2 = follow(sg, today, t1_r=2.0, final=True)
+            r1 = follow(sg, today, t1_r=1.0, final=True)
             trades.append({"day": d.isoformat(), "sym": sg["sym"], "side": sg["side"], "entry": sg["entry"], "sl": sg["sl"],
                            "risk_pct": sg["risk_pct"], "vol_ok": sg["vol_ok"],
                            "sector_ok": sp is not None and sp * s >= SECTOR_PCT,
                            "r": r2["r"], "status": r2["status"], "t1": bool(r2["t1_at"]), "r_1r": r1["r"], "t1_1r": bool(r1["t1_at"])})
-    return {"trades": trades, "stats": stats(trades), "days": len(all_days),
+    filt = [t for t in trades if t["sector_ok"] and t["vol_ok"]]
+    mid = all_days[len(all_days) // 2].isoformat() if all_days else ""
+    halves = [dict(_st(h), r1=_st(h, "r_1r", "t1_1r"), days=sorted({t["day"] for t in h})[:1] + sorted({t["day"] for t in h})[-1:])
+              for h in ([t for t in filt if t["day"] < mid], [t for t in filt if t["day"] >= mid])]
+    return {"trades": trades, "stats": stats(trades), "days": len(all_days), "halves": halves,
             "from": all_days[0].isoformat() if all_days else None, "to": all_days[-1].isoformat() if all_days else None}
 
 
@@ -204,16 +213,52 @@ def _st(rows, key="r", hit="t1"):
             "best": round(max(rs), 2), "worst": round(min(rs), 2)}
 
 
+FILTERED = "Sector + vol"
+MIN_N = 20                                     # trades a backtest row needs before the desk goes by it
+
+
 def stats(trades):
-    return {
-        "All, T1 2R": _st(trades),
-        "All, T1 1R": _st(trades, "r_1r", "t1_1r"),
-        "Sector strong": _st([t for t in trades if t["sector_ok"]]),
-        "Volume strong": _st([t for t in trades if t["vol_ok"]]),
-        "Sector + vol": _st([t for t in trades if t["sector_ok"] and t["vol_ok"]]),
-        "Buys": _st([t for t in trades if t["side"] == "BUY"]),
-        "Sells": _st([t for t in trades if t["side"] == "SELL"]),
-    }
+    """Each row: the 2R result, and the same trades with T1 at 1R under "r1"."""
+    f = [t for t in trades if t["sector_ok"] and t["vol_ok"]]
+    rows = (("All", trades), ("Volume strong", [t for t in trades if t["vol_ok"]]),
+            ("Sector strong", [t for t in trades if t["sector_ok"]]), (FILTERED, f),
+            (FILTERED + ", buys", [t for t in f if t["side"] == "BUY"]),
+            (FILTERED + ", sells", [t for t in f if t["side"] == "SELL"]),
+            ("All buys", [t for t in trades if t["side"] == "BUY"]), ("All sells", [t for t in trades if t["side"] == "SELL"]))
+    return {k: dict(_st(v), r1=_st(v, "r_1r", "t1_1r")) for k, v in rows}
+
+
+def choose(bt):
+    """What the desk goes by, from the last backtest (owner, 11 Dec 2026: "Anything to be changed in setup", after
+    the first real run: the whole list lost, sector + volume made money, sells lost, T1 at 2R was rarely hit):
+      - only trades with a strong sector AND strong 9:15 volume are a Trade (alert); the rest are shown, no alert
+      - T1 at 1R or 2R: whichever did better on those trades (20+ of them), else 2R
+      - buys / sells: a side whose filtered trades lost money (20+ of them) doesn't alert"""
+    st = (bt or {}).get("stats") or {}
+    f = st.get(FILTERED) or {}
+    t1 = 2.0
+    if f.get("n", 0) >= MIN_N and "r1" in f and f["r1"].get("avg_r", -99) > f.get("avg_r", -99):
+        t1 = 1.0
+    sides = {}
+    for side, name in (("BUY", FILTERED + ", buys"), ("SELL", FILTERED + ", sells")):
+        x = st.get(name) or {}
+        x = x.get("r1") or {} if t1 == 1.0 else x
+        sides[side] = None if x.get("n", 0) < MIN_N else {"ok": x["avg_r"] > 0, "avg_r": x["avg_r"], "n": x["n"]}
+    return {"t1_r": t1, "sides": sides, "from_bt": f.get("n", 0) >= MIN_N and "r1" in f}
+
+
+def weak(sig, sector_ok, rule):
+    """Why a signal is not a Trade under the desk's rule (None if it is)."""
+    if not sector_ok and not sig.get("vol_ok"):
+        return "sector not strong the same way, and the 9:15 volume under 1.5× the usual"
+    if not sector_ok:
+        return "sector not strong the same way (0.5%+ by 9:25)"
+    if not sig.get("vol_ok"):
+        return "9:15 volume under 1.5× the usual"
+    sd = (rule or {}).get("sides", {}).get(sig["side"])
+    if sd and not sd["ok"]:
+        return f"the backtest's {sig['side'].lower()}s with sector + volume lost ({sd['avg_r']:+.2f}R a trade over {sd['n']})"
+    return None
 
 
 def daily_from(bars5):

@@ -129,11 +129,49 @@ class Backtest(unittest.TestCase):
         self.assertTrue(res["trades"])
         self.assertTrue(all(t["sym"] in ("A", "B") for t in res["trades"]))
         self.assertTrue(all(t["sector_ok"] for t in res["trades"]))
-        st = res["stats"]["All, T1 2R"]
+        st = res["stats"]["All"]
         self.assertEqual(st["n"], len(res["trades"]))
         self.assertEqual(st["t1_pct"], 100)
         self.assertGreater(st["avg_r"], 0)
-        self.assertIn("All, T1 1R", res["stats"])
+        self.assertEqual(res["stats"]["All"]["r1"]["n"], st["n"])          # both T1s count every trade
+        self.assertEqual(len(res["halves"]), 2)
+
+    def test_a_day_whose_candles_stop_early_still_counts(self):
+        sig = {"side": "BUY", "entry": 101.0, "sl": 100.0, "t1": 103.0, "t": ts(D0, "09:25")}
+        today = day5(D0, [100.6, 101.0, 101.5, 101.8])                    # no 3:15 candle
+        self.assertIsNone(ob.follow(sig, today)["r"])
+        st = ob.follow(sig, today, final=True)
+        self.assertEqual(st["status"], "Closed at the day's last candle")
+        self.assertGreater(st["r"], 0)
+
+
+class Rule(unittest.TestCase):
+    def bt(self, f2, f1, buys, sells):
+        mk = lambda a2, a1, n: {"n": n, "avg_r": a2, "r1": {"n": n, "avg_r": a1}}
+        return {"stats": {"Sector + vol": mk(f2, f1, 80), "Sector + vol, buys": mk(*buys), "Sector + vol, sells": mk(*sells)}}
+
+    def test_no_backtest_yet(self):
+        c = ob.choose(None)
+        self.assertEqual(c["t1_r"], 2.0)
+        self.assertEqual(c["sides"], {"BUY": None, "SELL": None})
+
+    def test_t1_and_sides_from_the_backtest(self):
+        c = ob.choose(self.bt(0.44, 0.5, (0.6, 0.7, 50), (-0.3, -0.2, 30)))
+        self.assertEqual(c["t1_r"], 1.0)
+        self.assertTrue(c["sides"]["BUY"]["ok"])
+        self.assertFalse(c["sides"]["SELL"]["ok"])
+        self.assertEqual(c["sides"]["SELL"]["avg_r"], -0.2)                # judged at the T1 chosen
+        c = ob.choose(self.bt(0.44, 0.1, (0.6, 0.7, 50), (0.1, 0.1, 10)))
+        self.assertEqual(c["t1_r"], 2.0)
+        self.assertIsNone(c["sides"]["SELL"])                              # 10 trades: too few to judge
+
+    def test_weak(self):
+        rule = ob.choose(self.bt(0.44, 0.5, (0.6, 0.7, 50), (-0.3, -0.2, 30)))
+        buy, sell = {"side": "BUY", "vol_ok": True}, {"side": "SELL", "vol_ok": True}
+        self.assertIsNone(ob.weak(buy, True, rule))
+        self.assertIn("sector", ob.weak(buy, False, rule))
+        self.assertIn("volume", ob.weak(dict(buy, vol_ok=False), True, rule))
+        self.assertIn("sells with sector + volume lost", ob.weak(sell, True, rule))
 
 
 if __name__ == "__main__":

@@ -731,3 +731,20 @@ From the owner's notes of SwingRadar's reel ("Intraday Opening-Minutes Breakout"
   - Variants: T1 at 2R and 1R, sector strong, volume strong, both, buys and sells.
   - The result is kept in `openbreak_bt.json` in the data folder.
 - **API:** `GET /api/openbreak` (`?now=1` rescans) and `POST /api/openbreak/backtest`.
+
+### After the first real backtest (11 Dec 2026)
+
+The owner's first real run covered 236 stocks over 32 sessions:
+- **All signals:** −0.15R a trade, PF 0.82.
+- **Sector strong + 9:15 volume strong:** +0.44R, PF 1.7, over 80 trades.
+- **Sells:** −0.56R.
+- **T1 at 2R:** reached only 20% of the time.
+
+So the desk now follows the backtest (`openbreak.choose`):
+- **Trades and alerts:** only signals with the sector **and** the 9:15 volume strong count as a Trade and send an alert. The rest are listed under "Filters not met", with no alert.
+- **T1:** set at 1R or 2R, whichever did better on those trades (once there are 20 or more), otherwise 2R.
+- **Buys and sells:** a side whose filtered trades lost money (20 or more trades) sends no alert.
+
+The table shows each row at both T1s. It also splits the filtered trades into the first and second half of the period, so you can see whether the edge held in both.
+
+Fix: a 2R trade whose day ran out of candles before 3:15 used to be left out (76 of 397). It now counts, closed at the last candle.

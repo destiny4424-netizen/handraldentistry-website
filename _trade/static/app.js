@@ -2032,16 +2032,20 @@ async function loadOpenb(now) {
   if (S.tab === 'screener' && S.scSeg === 'open') { renderScreener(); pollQuotes(); applyFocus('open'); }
   if (S.openb && ((S.openb.bt && S.openb.bt.running) || (S.openb.job && !S.openb.at))) setTimeout(() => { if (S.scSeg === 'open') loadOpenb(); }, 5000);
 }
-function obStats(name, x) {
+function obStats(name, x, rule) {
+  const R = v => v === undefined || v === null ? '–' : `<b class="${v > 0 ? 'up' : 'down'}">${v > 0 ? '+' : ''}${v}R</b>`;
   if (!x || !x.n) return `<tr><td>${esc(name)}</td><td colspan="5" class="muted">no trades</td></tr>`;
-  return `<tr><td>${esc(name)}</td><td>${x.n}</td><td>${x.t1_pct}%</td><td>${x.win_pct}%</td><td class="${x.avg_r > 0 ? 'up' : 'down'}"><b>${x.avg_r > 0 ? '+' : ''}${x.avg_r}R</b></td><td>${x.pf ?? '–'}</td></tr>`;
+  const one = x.r1 || {}, use1 = rule && rule.t1_r === 1;
+  return `<tr class="${name === 'Sector + vol' ? 'ob-mine' : ''}"><td>${esc(name)}</td><td>${x.n}</td><td>${use1 ? one.t1_pct ?? '–' : x.t1_pct}%</td>
+    <td class="${use1 ? '' : 'ob-use'}">${R(x.avg_r)}</td><td class="${use1 ? 'ob-use' : ''}">${R(one.avg_r)}</td><td>${(use1 ? one.pf : x.pf) ?? '–'}</td></tr>`;
 }
 function renderOpenb(el) {
   const v = S.openb;
   if (!v) { el.innerHTML = '<div class="muted">Checking the 9:15 and 9:20 candles…</div>'; return; }
   if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
   S.obList = [];
-  const TAG = {trade: ['✅', 'Trade'], running: ['🏃', 'Running (T1 done, trailing)'], done: ['🏁', 'Done'], skip: ['⛔', 'Skip']};
+  const TAG = {trade: ['✅', 'Trade'], running: ['🏃', 'Running (T1 done, trailing)'], done: ['🏁', 'Done'], weak: ['▫️', 'Filters not met'], skip: ['⛔', 'Skip']};
+  const rule = v.rule || {t1_r: 2, sides: {}};
   const dayName = v.day ? new Date(v.day + 'T00:00').toLocaleDateString('en-IN', {weekday: 'short', day: 'numeric', month: 'short'}) : '';
   const row = r => {
     const i = S.obList.push(r) - 1, [ic, word] = TAG[r.verdict] || ['', ''], o = r.opt;
@@ -2063,24 +2067,28 @@ function renderOpenb(el) {
       ${(r.events || []).length ? `<details class="small"><summary class="muted">Log (${r.events.length})</summary>${r.events.map(x => `<div><span class="lg-at">${esc(x[0])}</span> ${esc(x[1])}</div>`).join('')}</details>` : ''}
     </div>`;
   };
-  const rows = v.rows || [], skips = rows.filter(r => r.verdict === 'skip');
+  const rows = v.rows || [], skips = rows.filter(r => r.verdict === 'skip'), weaks = rows.filter(r => r.verdict === 'weak');
   const groups = [['trade', 'Trade now'], ['running', 'Running'], ['done', v.live ? 'Done today' : `Done on ${dayName} (the last session)`]];
   const bt = v.bt || {}, R = bt.result;
   const btCard = `<div class="card ob-bt"><div class="section-title">Backtest: is this setup worth it?</div>
     ${bt.running ? `<div class="muted small">Running… ${esc(bt.job || '')}</div>` : `<button class="ghost sm" id="obRunBt">${R ? 'Run again' : 'Run the backtest'}</button>`}
     ${bt.error ? `<div class="badbox">${esc(bt.error)}</div>` : ''}
     ${R ? `<div class="muted small">${R.stocks} good-volume F&amp;O stocks · ${R.days} sessions (${esc(R.from)} to ${esc(R.to)}) · run ${esc(R.at)} · after costs (0.05% a trade)</div>
-      <div class="ob-tbl"><table><tr><th></th><th>Trades</th><th>T1</th><th>Won</th><th>Avg</th><th>PF</th></tr>
-      ${Object.entries(R.stats || {}).map(([k, x]) => obStats(k, x)).join('')}</table></div>
-      <div class="muted small">Avg = average result per trade in R (1R = the stop's distance). Above 0 after costs = it made money over these days; PF = rupees won ÷ rupees lost. The video's "30% accuracy is enough" only holds if the winners run (look at Avg, not Won).</div>
+      <div class="ob-tbl"><table><tr><th></th><th>Trades</th><th>T1 hit</th><th>Avg 2R</th><th>Avg 1R</th><th>PF</th></tr>
+      ${Object.entries(R.stats || {}).map(([k, x]) => obStats(k, x, rule)).join('')}</table></div>
+      ${(R.halves || []).length === 2 && R.halves[0].n && R.halves[1].n ? `<div class="small">Sector + vol, split in two (same rule, different weeks): first half ${R.halves[0].n} trades ${(rule.t1_r === 1 ? R.halves[0].r1 : R.halves[0]).avg_r}R a trade, second half ${R.halves[1].n} trades ${(rule.t1_r === 1 ? R.halves[1].r1 : R.halves[1]).avg_r}R. ${((rule.t1_r === 1 ? R.halves[0].r1 : R.halves[0]).avg_r > 0) === ((rule.t1_r === 1 ? R.halves[1].r1 : R.halves[1]).avg_r > 0) ? 'Both halves agree.' : '<span class="warn-t">The halves disagree: the edge may be luck.</span>'}</div>` : ''}
+      <div class="small ob-rule"><b>The desk goes by:</b> Trade only with the sector and the 9:15 volume strong · T1 at <b>${rule.t1_r === 1 ? '1R' : '2R'}</b>${rule.from_bt ? ' (the better one on those trades)' : ' (too few sector + volume trades yet to choose)'}
+        ${['BUY', 'SELL'].map(sd => { const x = (rule.sides || {})[sd]; return x ? ` · ${sd === 'BUY' ? 'buys' : 'sells'}: ${x.ok ? 'alert' : '<span class="down">no alert</span>'} (${x.avg_r > 0 ? '+' : ''}${x.avg_r}R over ${x.n})` : ` · ${sd === 'BUY' ? 'buys' : 'sells'}: alert (too few trades to judge)`; }).join('')}</div>
+      <div class="muted small">Avg = average result per trade in R (1R = the stop's distance), after costs; above 0 = it made money over these days. PF = rupees won ÷ rupees lost. The highlighted row is the desk's rule.</div>
       <details class="small"><summary class="muted">Every trade (${(R.trades || []).length})</summary>${(R.trades || []).slice().reverse().map(t => `<div><span class="lg-at">${esc(t.day.slice(5))}</span> ${esc(t.sym)} ${t.side} · ${esc(t.status)} · <b class="${t.r > 0 ? 'up' : 'down'}">${t.r > 0 ? '+' : ''}${t.r}R</b>${t.sector_ok ? ' · sector ✓' : ''}${t.vol_ok ? ' · vol ✓' : ''}</div>`).join('')}</details>` : '<div class="muted small">Replays about 30 sessions of 5-minute candles of every good-volume F&amp;O stock (a few minutes on Dhan).</div>'}</div>`;
   el.innerHTML = `${!v.live && v.day ? `<div class="small warn-t ix-past">Market closed: this is ${esc(dayName)}'s session, replayed. Nothing here is live.</div>` : ''}
     ${groups.map(([k, t]) => { const g = rows.filter(r => r.verdict === k); return g.length ? `<div class="section-title">${t}</div><div class="list">${g.map(row).join('')}</div>` : ''; }).join('')}
-    ${!rows.some(r => r.verdict !== 'skip') ? `<div class="muted small sc-empty">${v.job ? `Checking ${esc(v.job)}…` : v.day ? 'No stock opened with both candles past its 2-day high or low.' : 'The scan runs at 9:26, once the 9:20 candle has closed.'}</div>` : ''}
+    ${!rows.some(r => !['skip', 'weak'].includes(r.verdict)) ? `<div class="muted small sc-empty">${v.job ? `Checking ${esc(v.job)}…` : v.day ? 'No stock passed every check (both candles past the 2-day high or low, sector strong, volume strong).' : 'The scan runs at 9:26, once the 9:20 candle has closed.'}</div>` : ''}
+    ${weaks.length ? `<details class="ix-skip"><summary class="muted small">Filters not met (${weaks.length}): sector or 9:15 volume not strong, no alert</summary><div class="list">${weaks.map(row).join('')}</div></details>` : ''}
     ${skips.length ? `<details class="ix-skip"><summary class="muted small">Skipped (${skips.length}): stop too wide or odds say avoid</summary><div class="list">${skips.map(row).join('')}</div></details>` : ''}
     ${btCard}
     <div class="muted small sc-day">${v.at ? `Checked ${esc(v.at)} (${v.checked} good-volume F&amp;O stocks), every minute in market hours. ` : ''}<b>From the video:</b> the 9:15 and 9:20 five-minute candles both close above the previous 2 days' high; sector strong too is a bonus; book half at 1:1–1:2, trail the rest on the 9 EMA.
-      <b>Added (the video's other rules weren't shown):</b> good-volume F&amp;O stocks only; sells are the mirror (below the 2-day low); entry at the 9:20 close; stop just past the opening low (high), at least 0.3% away, counted only on a 5-min close; stop wider than 2.5% = skip; half at T1 = 2R (the backtest shows 1R too), the rest out on a 5-min close back across the 9 EMA, or at 3:15. Sector strong = its F&amp;O stocks average ${'≥'}0.5% the same way by 9:25. Odds: the rest of the day replayed 3,000 times on the stock's 5-min candles.</div>`;
+      <b>Added (the video's other rules weren't shown):</b> good-volume F&amp;O stocks only; sells are the mirror (below the 2-day low); entry at the 9:20 close; stop just past the opening low (high), at least 0.3% away, counted only on a 5-min close; stop wider than 2.5% = skip; half at T1 (1R or 2R, whichever the backtest found better), the rest out on a 5-min close back across the 9 EMA, or at 3:15. Sector strong = its F&amp;O stocks average ${'≥'}0.5% the same way by 9:25; volume strong = the 9:15 candle 1.5× its usual. <b>After the first backtest:</b> only those two together make a Trade and an alert. Odds: the rest of the day replayed 3,000 times on the stock's 5-min candles.</div>`;
 }
 // 📰 News: every F&O stock's news sorted into what moves it (order wins, results, upgrades, SEBI action...)
 async function loadRadar() {

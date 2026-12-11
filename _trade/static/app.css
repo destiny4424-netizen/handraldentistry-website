@@ -528,3 +528,6 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .ob-tbl table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .ob-tbl th, .ob-tbl td { padding: 4px 3px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .ob-tbl th:first-child, .ob-tbl td:first-child { text-align: left; }
+.ob-tbl tr.ob-mine td { background: color-mix(in srgb, var(--card) 85%, #22a06b); font-weight: 600; }
+.ob-tbl td.ob-use { text-decoration: underline; text-underline-offset: 3px; }
+.ob-rule { margin: 6px 0; }
