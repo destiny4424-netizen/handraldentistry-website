@@ -25,6 +25,9 @@ same logins; each login sees only its own cases (kept in ortho.db next to clinic
   GET  /api/ortho/blobs             keys of the photos, scans and X-rays already stored
   GET/POST /api/ortho/blob?k=       download / upload one (uploaded in pieces of up to 8 MB)
   POST /api/ortho/blobs/delete      remove files of deleted cases
+  POST /api/ortho/inbox-key         make this login's inbox key (for the iPhone share shortcut)
+  POST /api/ortho/inbox             a report PDF from the share shortcut (Bearer <inbox key>)
+  GET  /api/ortho/inbox(/file?id=)  waiting reports / download one; POST /api/ortho/inbox/done
 
 Settings (environment):
   CLINIC_DB       database file   (default ./clinic.db)
@@ -564,6 +567,11 @@ def init_ortho_db():
     CREATE TABLE IF NOT EXISTS blobs(
       owner INTEGER NOT NULL, k TEXT NOT NULL, mime TEXT NOT NULL, body BLOB NOT NULL,
       size INTEGER NOT NULL, created REAL NOT NULL, PRIMARY KEY(owner, k));
+    CREATE TABLE IF NOT EXISTS inbox(
+      id TEXT PRIMARY KEY, owner INTEGER NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL,
+      body BLOB NOT NULL, size INTEGER NOT NULL, created REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS inbox_keys(
+      owner INTEGER PRIMARY KEY, keyhash TEXT NOT NULL UNIQUE, created REAL NOT NULL);
     CREATE TABLE IF NOT EXISTS parts(
       owner INTEGER NOT NULL, k TEXT NOT NULL, i INTEGER NOT NULL, n INTEGER NOT NULL,
       body BLOB NOT NULL, created REAL NOT NULL, PRIMARY KEY(owner, k, i));
@@ -695,6 +703,112 @@ def ortho_blob_get(h, con, q):
     h.wfile.write(r["body"])
 
 
+# ── Ortho Assess inbox: one tap from the phone's share menu ─────────────────
+# An iPhone shortcut ("Send to Ortho Assess") posts a report PDF here with the doctor's
+# personal inbox key; Ortho Assess collects it on its next sync and files it into the case.
+INBOX_MAX = 25 * 1024 * 1024
+_inbox_hits = {}  # ip -> [timestamps]
+
+
+def ortho_inbox_key(h, con, q):
+    """Make (or replace) this login's inbox key. Shown once; only its hash is kept."""
+    u = h.auth(con)
+    key = "oa_" + secrets.token_urlsafe(30)
+    oc = odb()
+    try:
+        oc.execute("INSERT INTO inbox_keys(owner,keyhash,created) VALUES(?,?,?) "
+                   "ON CONFLICT(owner) DO UPDATE SET keyhash=excluded.keyhash, created=excluded.created",
+                   (u["id"], token_key(key), time.time()))
+        oc.commit()
+    finally:
+        oc.close()
+    h.send_json(200, {"key": key})
+
+
+def ortho_inbox_post(h, con, q):
+    """Receive one PDF (or a ZIP of them) from the share menu. Auth: Bearer <inbox key>."""
+    ip = h.client_ip()
+    now = time.time()
+    with _lock:
+        recent = [t for t in _inbox_hits.get(ip, []) if t > now - 3600]
+        _inbox_hits[ip] = recent
+        if len(recent) >= 300:
+            raise ApiError(429, "Too many files this hour")
+        recent.append(now)
+    auth = h.headers.get("Authorization", "")
+    key = auth[7:] if auth.startswith("Bearer ") else (h.headers.get("X-Inbox-Key") or "")
+    if not key.startswith("oa_"):
+        raise ApiError(401, "Inbox key missing")
+    oc = odb()
+    try:
+        r = oc.execute("SELECT owner FROM inbox_keys WHERE keyhash=?", (token_key(key.strip()),)).fetchone()
+        if not r:
+            raise ApiError(401, "Inbox key not recognised - make a new one in Ortho Assess")
+        body = h.read_body(INBOX_MAX)
+        if body[:4] == b"%PDF":
+            mime, ext = "application/pdf", ".pdf"
+        elif body[:4] == b"PK\x03\x04":
+            mime, ext = "application/zip", ".zip"
+        else:
+            raise ApiError(415, "Send a PDF report (or a ZIP of them)")
+        name = re.sub(r"[\x00-\x1f/\\]", " ", (h.headers.get("X-File-Name") or q.get("name") or "").strip())[:120]
+        if not name:
+            name = "report-" + time.strftime("%Y%m%d-%H%M%S") + ext
+        elif not name.lower().endswith(ext):
+            name += ext
+        iid = secrets.token_hex(10)
+        oc.execute("INSERT INTO inbox(id,owner,name,mime,body,size,created) VALUES(?,?,?,?,?,?,?)",
+                   (iid, r["owner"], name, mime, body, len(body), now))
+        oc.execute("DELETE FROM inbox WHERE created<?", (now - 60 * 86400,))   # never collected: gone after 60 days
+        oc.commit()
+    finally:
+        oc.close()
+    h.send_json(200, {"ok": True, "message": "Sent to Ortho Assess"})
+
+
+def ortho_inbox_list(h, con, q):
+    u = h.auth(con)
+    oc = odb()
+    try:
+        rows = oc.execute("SELECT id,name,size,created FROM inbox WHERE owner=? ORDER BY created LIMIT 200", (u["id"],)).fetchall()
+        has_key = bool(oc.execute("SELECT 1 FROM inbox_keys WHERE owner=?", (u["id"],)).fetchone())
+    finally:
+        oc.close()
+    h.send_json(200, {"items": [dict(r) for r in rows], "has_key": has_key})
+
+
+def ortho_inbox_file(h, con, q):
+    u = h.auth(con)
+    oc = odb()
+    try:
+        r = oc.execute("SELECT name,mime,body FROM inbox WHERE owner=? AND id=?", (u["id"], q.get("id") or "")).fetchone()
+    finally:
+        oc.close()
+    if not r:
+        raise ApiError(404, "Not found")
+    h.send_response(200)
+    h.cors()
+    h.send_header("Content-Type", r["mime"])
+    h.send_header("Cache-Control", "private, no-store")
+    h.send_header("Content-Length", str(len(r["body"])))
+    h.end_headers()
+    h.wfile.write(r["body"])
+
+
+def ortho_inbox_done(h, con, q):
+    u = h.auth(con)
+    ids = h.read_json().get("ids")
+    if not isinstance(ids, list) or len(ids) > 200 or not all(isinstance(i, str) and len(i) <= 40 for i in ids):
+        raise ApiError(400, "Bad ids")
+    oc = odb()
+    try:
+        oc.executemany("DELETE FROM inbox WHERE owner=? AND id=?", [(u["id"], i) for i in ids])
+        oc.commit()
+    finally:
+        oc.close()
+    h.send_json(200, {"ok": True})
+
+
 def ortho_blob_delete(h, con, q):
     u = h.auth(con)
     keys = h.read_json().get("keys")
@@ -728,6 +842,11 @@ ROUTES = {
     ("GET", "/api/ortho/blob"): ortho_blob_get,
     ("POST", "/api/ortho/blob"): ortho_blob_post,
     ("POST", "/api/ortho/blobs/delete"): ortho_blob_delete,
+    ("POST", "/api/ortho/inbox-key"): ortho_inbox_key,
+    ("POST", "/api/ortho/inbox"): ortho_inbox_post,
+    ("GET", "/api/ortho/inbox"): ortho_inbox_list,
+    ("GET", "/api/ortho/inbox/file"): ortho_inbox_file,
+    ("POST", "/api/ortho/inbox/done"): ortho_inbox_done,
 }
 
 
