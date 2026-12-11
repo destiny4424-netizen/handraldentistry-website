@@ -704,3 +704,30 @@ entry, the score dipped, a scan dropped it). Before this, Best was rebuilt every
   Alerts sent and the time the desk started watching each day are kept in `index_alerts.json` (10 days). Outside a
   session (weekend, holiday, before 9:15) the screen shows the last session, replayed and marked "market closed"; no
   alerts are sent for it.
+
+## ⏰ 2D High: the opening-minutes breakout (11 Dec 2026)
+
+From the owner's notes of SwingRadar's reel ("Intraday Opening-Minutes Breakout"), as a screener segment (`openbreak.py`):
+
+- **The setup (from the video):** the 9:15 and the 9:20 five-minute candles both close above the previous 2 days' high.
+  A strong sector is a bonus. Book half at 1:1 to 1:2 and trail the rest on the 9 EMA.
+- **Filled in (the video's rules 1, 3 and 4 weren't visible):**
+  - Good-volume F&O stocks only (₹200 crore and 5 lakh shares a day).
+  - Sells are the mirror: both candles close below the 2-day low.
+  - Entry at the 9:20 close.
+  - The stop is just past the opening low (or high for sells) and at least 0.3% away. It counts only on a 5-minute close.
+  - A stop wider than 2.5% means the trade is skipped.
+  - Half is booked at T1 = 2R. The rest exits on a 5-minute close back across the 9 EMA, or at 3:15.
+- **Tags:** "sector strong" means the sector's F&O stocks average 0.5% the same way by 9:25. "Volume" compares the 9:15 candle with the usual 9:15 candle.
+- **Odds:** the rest of the day replayed 3,000 times on the stock's 5-minute candles, with the close-only stop (`odds.grade`).
+- **Alerts:**
+  - The scan runs at 9:26, then every minute while trades are on.
+  - Alert kind `opening` taps open `/#open/<SYM>`.
+  - Each row says whether an alert was sent, or why not.
+  - On weekends and before the open, the screen shows the last session.
+- **Backtest:**
+  - The **Run the backtest** button replays about 30 sessions of every good-volume F&O stock's 5-minute candles.
+  - It reports trades, T1-hit %, won %, average R after costs (0.05% a trade) and profit factor.
+  - Variants: T1 at 2R and 1R, sector strong, volume strong, both, buys and sells.
+  - The result is kept in `openbreak_bt.json` in the data folder.
+- **API:** `GET /api/openbreak` (`?now=1` rescans) and `POST /api/openbreak/backtest`.

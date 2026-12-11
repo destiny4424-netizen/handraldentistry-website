@@ -675,8 +675,25 @@ function check(ok, what) {
   const doneNotes = await page.evaluate(() => (S.ixList || []).filter(r => r.verdict === 'done').map(r => (r.alert || {}).text || ''));
   check(doneNotes.every(t => /Alert sent|No alert/.test(t)), `index: every finished setup says whether an alert was sent (${doneNotes.length})`);
   const segFits = await page.$eval('#scSeg', e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().height < 110);
-  check(segFits, 'screener: seven segments fit in two rows on the phone');
+  check(segFits, 'screener: eight segments fit in two rows on the phone');
   await shot('28c-index');
+  // ⏰ 2D High: the 9:15 and 9:20 candles past the 2-day high or low (the demo always has SBIN), and its backtest
+  await page.click('#scSeg button[data-v="open"]');
+  const obOk = await page.waitForFunction(() => (S.obList || []).some(r => r.sym === 'SBIN'), null, {timeout: 90000, polling: 1000})
+    .then(() => true, () => false);
+  const obText = obOk ? await page.textContent('#scBody') : '';
+  const obRows = await page.evaluate(() => (S.obList || []).map(r => [r.verdict, r.entry, r.sl, r.t1, r.status, (r.alert || {}).text || '', r.verdict === 'trade' ? (r.odds?.grade?.word || '') : '']));
+  check(obOk && /From the video/.test(obText) && /2-day high/.test(obText) && /Sector/.test(obText) && /9:15 volume/.test(obText) &&
+    obRows.every(([v, e, sl, t1, st]) => ['trade', 'running', 'done', 'skip'].includes(v) && e > 0 && sl > 0 && t1 > 0 && st) &&
+    obRows.every(([v, , , , , , g]) => v !== 'trade' || g !== 'avoid') &&
+    obRows.filter(([v]) => v === 'done').every(x => /Alert sent|No alert/.test(x[5])),
+    `2D High: each hit has entry, stop, T1, a status and (when done) whether an alert was sent (${obRows.length})`);
+  await page.click('#obRunBt');
+  const btOk = await page.waitForFunction(() => /Trades/.test((document.querySelector('.ob-tbl') || {}).textContent || ''), null, {timeout: 120000, polling: 1000})
+    .then(() => true, () => false);
+  check(btOk && /All, T1 2R/.test(await page.textContent('.ob-tbl')) && /Sector strong/.test(await page.textContent('.ob-tbl')),
+    '2D High: the backtest runs and shows trades, T1 hit %, average R and profit factor, with the variants');
+  await shot('28d-2dhigh');
   await page.click('#scSeg button[data-v="retest"]');
   await page.click('#scSeg button[data-v="intraday"]');
 

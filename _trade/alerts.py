@@ -19,7 +19,8 @@ KINDS = {"orders": "Orders filled or rejected", "pnl": "Loss steps and the daily
          "routine": "9 AM plan and 3:45 PM journal reminders", "klb": "HTF-KLB signals (15m, all F&O stocks)",
          "retest": "Breakouts / golden crosses confirmed by a retest (15m), and stocks in the news after their retest holds",
          "sector": "Sector surges: a whole group (e.g. defence) moving together on heavy volume",
-         "index": "NIFTY / BANK NIFTY setups confirmed with good or ok odds"}
+         "index": "NIFTY / BANK NIFTY setups confirmed with good or ok odds",
+         "opening": "2-day-high opening breakouts at 9:25 (the 9:15 and 9:20 candles past the previous 2 days' high or low)"}
 DEFAULTS = {"kinds": list(KINDS), "loss_step": 5000}
 
 
