@@ -51,7 +51,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "11 Dec 2026 · ⏰ 2D High: the 9:15 + 9:20 candles past the 2-day high or low, with odds, alerts and a backtest"
+VERSION = "11 Dec 2026 · 2D High: Trade only with sector + volume strong; T1 1R or 2R and buys/sells by the backtest"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1651,7 +1651,7 @@ def ob_first_pass(day_of=None):
         if not lv["liquid"]:
             continue
         ds = sorted(x for x in ss if x < d)[-10:]
-        sg = openbreak.signal(sym, today, lv, openbreak.usual_first(ss, ds))
+        sg = openbreak.signal(sym, today, lv, openbreak.usual_first(ss, ds), t1_r=openbreak.choose(OPENB_BT["result"])["t1_r"])
         if sg:
             sg.update(key=k, turnover_cr=lv["turnover_cr"])
             sigs[sym] = sg
@@ -1677,6 +1677,8 @@ def ob_alert_note(day, r):
         return {"text": f"No alert: {r['skip']}"}
     if r.get("avoid"):
         return {"text": f"No alert: the odds say avoid ({r['avoid']})"}
+    if r.get("weak"):
+        return {"text": f"No alert: {r['weak']}"}
     start = (OPENB_SEEN.get("_from") or {}).get(day)
     if not start:
         return {"text": "No alert: the desk wasn't watching at 9:25 that day (it is now, on market days)"}
@@ -1704,6 +1706,7 @@ def openbreak_once(alert=False):
         if not day:
             return OPENB
         rows = []
+        rule = openbreak.choose(OPENB_BT["result"])
         for sym, sg in OPENB_DAY["sigs"].items():
             try:
                 bars = ob_bars(sg["key"], 30)
@@ -1728,12 +1731,13 @@ def openbreak_once(alert=False):
             if g.get("word") == "avoid" and not r.get("skip"):
                 r["avoid"] = g.get("why") or "odds say avoid"
             done = r["r"] is not None
-            r["verdict"] = ("skip" if r.get("skip") or r.get("avoid") else "done" if done
+            r["weak"] = openbreak.weak(sg, r["sector_ok"], rule)
+            r["verdict"] = ("skip" if r.get("skip") or r.get("avoid") else "weak" if r["weak"] else "done" if done
                             else "trade" if not r["t1_at"] and OPENB_DAY.get("live") else "running")
             if r["verdict"] in ("trade", "running") and OPENB_DAY.get("live"):
                 r["opt"] = best_option(sym, sg["side"], {"entry": sg["entry"], "sl": sg["sl"], "t1": sg["t1"]})
             rows.append(r)
-        order = {"trade": 0, "running": 1, "done": 2, "skip": 3}
+        order = {"trade": 0, "running": 1, "done": 2, "weak": 3, "skip": 4}
         rows.sort(key=lambda r: (order.get(r.get("verdict"), 4), -(1 if r.get("sector_ok") else 0), r["sym"]))
         if alert and OPENB_DAY.get("live"):
             frm = OPENB_SEEN.setdefault("_from", {})
@@ -1743,7 +1747,7 @@ def openbreak_once(alert=False):
             openbreak_alerts(day, rows)
         for r in rows:
             r["alert"] = ob_alert_note(day, r)
-        OPENB.update(rows=rows, at=t.strftime("%H:%M"), day=day, live=bool(OPENB_DAY.get("live")),
+        OPENB.update(rows=rows, rule=rule, at=t.strftime("%H:%M"), day=day, live=bool(OPENB_DAY.get("live")),
                      checked=OPENB_DAY["checked"], sectors={k: round(v, 2) for k, v in OPENB_DAY["sector"].items()})
         want([r["key"] for r in rows if r.get("key")])
         return OPENB
@@ -1807,7 +1811,7 @@ def openbreak_backtest():
 
 
 def openbreak_view():
-    return dict(OPENB, bt={k: OPENB_BT[k] for k in ("running", "job", "error")} | {"result": OPENB_BT["result"]})
+    return dict(OPENB, rule=openbreak.choose(OPENB_BT["result"]), bt={k: OPENB_BT[k] for k in ("running", "job", "error")} | {"result": OPENB_BT["result"]})
 
 
 def openbreak_loop():
