@@ -10,6 +10,15 @@ How a replay is built:
   - A candle that reaches both counts as the stop (we can't know which came first: the cautious answer).
   - A replay that hits neither ends at the last candle (15:15), as an intraday trade would be squared off.
 Standard library only; random with a fixed seed so the same question gives the same answer.
+
+5-minute mode (step=5, stop_close=True; the ticket and the index setups, owner's rule of 11 Dec 2026): the same
+replay on 5-minute candles, and the stop counts only when a replayed candle CLOSES past it (out at that close, so a
+loss can be a little more than 1R); a wick through that closes back goes on. Replays end at 15:15.
+
+grade(): how good the odds are for the trade's own risk:reward (owner, 11 Dec 2026: "if target first is how much
+percentage is good to trade, at what percentage to avoid"). Break-even = the target-first share at which wins pay for
+losses (1:2 needs 33%, 1:1 needs 50%); good from 10 points above it with +0.15R a trade on average; avoid below
+3 points above it, or when the average trade loses.
 """
 import random
 from datetime import datetime, timedelta, timezone
@@ -17,6 +26,12 @@ from datetime import datetime, timedelta, timezone
 IST = timezone(timedelta(hours=5, minutes=30))
 FIRST, LAST = 9 * 60 + 15, 15 * 60 + 15         # first and last 15-minute candle of a session (minutes after midnight)
 SLOTS = list(range(FIRST, LAST + 1, 15))        # 25 candles a day
+GOOD_EDGE, OK_EDGE, GOOD_AVG = 10, 3, 0.15      # grade(): points above break-even, and average R a trade
+
+
+def slots_for(step):
+    """Candle start times of a session: 15-minute candles to 15:15 (as before), 5-minute ones to 15:10 (square-off)."""
+    return SLOTS if step == 15 else list(range(FIRST, LAST, step))
 MIN_DAYS = 5
 FAN = 60                                        # paths kept for the picture
 
@@ -25,21 +40,21 @@ def _ist(t):
     return datetime.fromtimestamp(t, IST)
 
 
-def _slot(t):
+def _slot(t, slots=SLOTS):
     d = _ist(t)
     m = d.hour * 60 + d.minute
-    return SLOTS.index(m) if m in SLOTS else None
+    return slots.index(m) if m in slots else None
 
 
-def library(bars, today):
+def library(bars, today, slots=SLOTS):
     """Past sessions' candles as ratios to the previous close, by slot index; and the usual range per slot."""
-    by_slot, rng = {i: [] for i in range(len(SLOTS))}, {i: [] for i in range(len(SLOTS))}
+    by_slot, rng = {i: [] for i in range(len(slots))}, {i: [] for i in range(len(slots))}
     prev, days = None, set()
     for b in bars:
         if prev is None or not prev["c"]:
             prev = b
             continue
-        i, day = _slot(b["t"]), _ist(b["t"]).date()
+        i, day = _slot(b["t"], slots), _ist(b["t"]).date()
         if i is not None and day != today:
             pc = prev["c"]
             by_slot[i].append((b["o"] / pc, b["h"] / pc, b["l"] / pc, b["c"] / pc))
@@ -50,12 +65,12 @@ def library(bars, today):
     return by_slot, avg, len(days)
 
 
-def vol_scale(bars, today, avg):
+def vol_scale(bars, today, avg, slots=SLOTS):
     """Today's candle ranges against the usual ones at the same times (1.0 if nothing to compare yet)."""
     r, prev = [], None
     for b in bars:
         if prev and _ist(b["t"]).date() == today and prev["c"]:
-            i = _slot(b["t"])
+            i = _slot(b["t"], slots)
             if i is not None and avg.get(i):
                 r.append(((b["h"] - b["l"]) / prev["c"]) / avg[i])
         prev = b
@@ -64,17 +79,43 @@ def vol_scale(bars, today, avg):
     return max(0.5, min(2.0, sum(r) / len(r)))
 
 
-def next_slot(now):
+def next_slot(now, step=15):
     """Index of the next candle still to come today, and whether that's today (False: the next session from 09:15)."""
+    slots = slots_for(step)
     m = now.hour * 60 + now.minute
-    if now.weekday() >= 5 or m >= LAST + 15:
+    end = LAST + 15 if step == 15 else LAST
+    if now.weekday() >= 5 or m >= end:
         return 0, False
     if m < FIRST:
         return 0, True
+    if step != 15:
+        return min(len(slots) - 1, (m - FIRST) // step + 1), True
     return min(len(SLOTS) - 1, (m - FIRST) // 15 + 1 if m < LAST else len(SLOTS) - 1), True
 
 
-def simulate(bars, side, entry, sl, tgt, now, n=10000, seed=7):
+def grade(o):
+    """{"word": good / ok / avoid, "need", "good_from", "avoid_below", "why"} for a simulate() result."""
+    if not o or o.get("error"):
+        return None
+    loss = o.get("loss_r") or 1.0                       # the average loss in R when the stop comes first
+    need = 100 * loss / (o["rr"] + loss)                 # target-first share that breaks even
+    good_from, avoid_below = need + GOOD_EDGE, need + OK_EDGE
+    tp, avg = o["target"], o["avg_r"]
+    if avg <= 0 or tp < avoid_below:
+        word = "avoid"
+        why = ("the average trade loses" if avg <= 0 else
+               f"target first {tp}% is below break-even ({need:.0f}%)" if tp < need else
+               f"target first {tp}% is too close to break-even ({need:.0f}%)")
+    elif tp >= good_from and avg >= GOOD_AVG:
+        word, why = "good", f"target first {tp}%, {tp - need:.0f} points above break-even"
+    else:
+        word, why = "ok", f"target first {tp}%: a small edge only, trade smaller"
+    if word != "avoid" and o.get("open", 0) >= 50:
+        word, why = "ok", f"{o['open']}% of the replays reach neither by 3:15: a slow trade"
+    return {"word": word, "need": round(need), "good_from": round(good_from), "avoid_below": round(avoid_below), "why": why}
+
+
+def simulate(bars, side, entry, sl, tgt, now, n=10000, seed=7, step=15, stop_close=False):
     side = 1 if str(side).upper() in ("BUY", "1", "LONG") else -1
     if not (entry > 0 and sl > 0 and tgt > 0):
         return {"error": "Fill in a stop-loss and a target first"}
@@ -85,29 +126,33 @@ def simulate(bars, side, entry, sl, tgt, now, n=10000, seed=7):
     if (entry - sl) * side <= 0:
         return {"error": f"The price ({entry:,.2f}) is already past the stop-loss"}
     today = now.date()
-    by_slot, avg, days = library(bars, today)
+    slots = slots_for(step)
+    by_slot, avg, days = library(bars, today, slots)
     if days < MIN_DAYS:
-        return {"error": f"Not enough history ({days} sessions of 15-minute candles; need {MIN_DAYS})"}
-    start, same_day = next_slot(now)
-    k = vol_scale(bars, today, avg) if same_day else 1.0
+        return {"error": f"Not enough history ({days} sessions of {step}-minute candles; need {MIN_DAYS})"}
+    start, same_day = next_slot(now, step)
+    k = vol_scale(bars, today, avg, slots) if same_day else 1.0
     pools = []
-    for i in range(start, len(SLOTS)):
+    for i in range(start, len(slots)):
         # the 09:15 candle carries the overnight gap: never mixed with its neighbours
         pool = by_slot[0] if i == 0 else by_slot[i] + (by_slot[i - 1] if i > 1 else []) + by_slot.get(i + 1, [])
         pools.append(pool or [(1, 1, 1, 1)])
     risk = abs(entry - sl)
     rnd = random.Random(seed)
     win = loss = 0
-    t_win, end_r, fan = [], [], []
+    t_win, end_r, fan, loss_r = [], [], [], []
     for p in range(n):
         px, path, res = entry, [entry], None
         for j, pool in enumerate(pools):
             o, h, l, c = rnd.choice(pool)
             hi, lo, cl = px * (1 + (h - 1) * k), px * (1 + (l - 1) * k), px * (1 + (c - 1) * k)
-            hit_sl = lo <= sl if side == 1 else hi >= sl
+            if stop_close:                               # only a close past the stop counts; out at that close
+                hit_sl = cl <= sl if side == 1 else cl >= sl
+            else:
+                hit_sl = lo <= sl if side == 1 else hi >= sl
             hit_tg = hi >= tgt if side == 1 else lo <= tgt
             if hit_sl:
-                res, px = "stop", sl
+                res, px = "stop", (cl if stop_close else sl)
             elif hit_tg:
                 res, px = "target", tgt
             else:
@@ -121,19 +166,23 @@ def simulate(bars, side, entry, sl, tgt, now, n=10000, seed=7):
             end_r.append((tgt - entry) * side / risk)
         elif res == "stop":
             loss += 1
-            end_r.append(-1.0)
+            end_r.append((px - entry) * side / risk)
+            loss_r.append(-(px - entry) * side / risk)
         else:
             end_r.append((px - entry) * side / risk)
         if p < FAN:
             fan.append([round(x, 2) for x in path])
     t_win.sort()
-    first = (SLOTS[start] if same_day else FIRST)
-    return {
+    first = (slots[start] if same_day else FIRST)
+    out = {
         "n": n, "target": round(100 * win / n, 1), "stop": round(100 * loss / n, 1),
         "open": round(100 * (n - win - loss) / n, 1), "avg_r": round(sum(end_r) / n, 2),
         "rr": round(abs(tgt - entry) / risk, 2),
-        "median_min": t_win[len(t_win) // 2] * 15 if t_win else None,
+        "median_min": t_win[len(t_win) // 2] * step if t_win else None,
+        "loss_r": round(sum(loss_r) / len(loss_r), 2) if loss_r else 1.0, "step": step, "stop_close": stop_close,
         "candles": len(pools), "from": "%02d:%02d" % divmod(first, 60), "today": same_day,
         "vol": round(k, 2), "days": days, "fan": fan,
         "entry": entry, "sl": sl, "tgt": tgt, "side": "BUY" if side == 1 else "SELL",
     }
+    out["grade"] = grade(out)
+    return out

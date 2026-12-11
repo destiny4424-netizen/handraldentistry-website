@@ -121,9 +121,10 @@ def follow(bars, i, side, level_at, hold_at, a, levels_beyond, kind, name):
     return ev
 
 
-def scan(bars):
+def scan(bars, extra=()):
     """Today's (the last session's) breakouts of key levels and golden / death crosses, each followed through
-    break -> retest -> confirm (or fake-out). bars: closed 15-minute candles, oldest first, several sessions."""
+    break -> retest -> confirm (or fake-out). bars: closed 15-minute candles, oldest first, several sessions.
+    extra: more levels ({"price", "name"}), e.g. the index setups' opening range, CPR and pivots."""
     if len(bars) < 30:
         return []
     d = _day(bars[-1]["t"])
@@ -131,7 +132,7 @@ def scan(bars):
     if first == 0:
         return []
     A = atr(bars)
-    levels = breakout.htf_levels(daily_from(bars), d)
+    levels = breakout.htf_levels(daily_from(bars), d) + [lv for lv in extra if lv.get("price")]
     prices = [lv["price"] for lv in levels]
     out = []
     for lv in levels:

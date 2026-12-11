@@ -661,3 +661,38 @@ entry, the score dipped, a scan dropped it). Before this, Best was rebuilt every
   stop touches, T1, the closing candle, off / back on the list and why (`best.build` returns `why` per stock).
   `GET /api/best/log?day=YYYY-MM-DD`.
 - The scanner's own intraday picks (`_scanner/trades.py`) use the same rule: a 5-minute close past the stop.
+
+## Odds graded, on 5-minute closes; 📈 Index setups (11 Dec 2026)
+
+**Odds** (`odds.py`):
+- The ticket's odds now replay **5-minute** candles (about 20 sessions), and the stop counts only on a 5-minute close.
+  Out at that close, so the average loss can be a little over 1R; the result shows it. With too little 5-minute
+  history it falls back to the 15-minute replay. ★ Best's own check is unchanged (15-minute, touch).
+- `odds.grade()`: break-even = the target-first % at which wins pay for losses (avg loss / (R:R + avg loss)).
+  - ✅ good: 10+ points above break-even and +0.15R a trade on average
+  - ⚠️ ok, trade smaller: 3–10 points above it
+  - ⛔ avoid: under 3 points above it, or the average trade loses
+  - a trade where half the replays reach neither level by 3:15 is at best ok (slow)
+  - the ticket shows the grade with the scale, e.g. "avoid below 36% · ok 36–43% · good from 43% · break-even 33% at 1:2"
+
+**📈 Index** (Screener → Index; `indexsetup.py`, `GET /api/index`), NIFTY and BANK NIFTY, every minute in market hours:
+- **Setups:**
+  - levels that must break on a 15-min close, be retested and hold, then confirm (`retest.scan` with extra levels):
+    opening range high (buys) / low (sells), yesterday's high / low / close, last week's high / low, daily swings,
+    CPR top / bottom, pivots R1 / S1, and 50/200 EMA crosses
+  - HTF-KLB on the index
+  - the Options Lab's noise-area momentum
+  - levels that confirm on the same candle are one setup (confluence)
+- **Rules:**
+  - the stop counts only on a 5-min close (`given.follow`); T1 moves it to cost
+  - no new trade after 3:00; out at 3:15
+  - not chased past 0.6R
+  - setups on both sides at once: no trade
+- **Odds:** 3,000 replays on the index's 5-min candles, graded. "avoid" makes the setup a skip.
+- **Verdicts:** ✅ trade · 🏃 running (past T1 or too far past the entry: for those already in) · 👀 watch ·
+  🏁 done (with R) · ⛔ skip (folded away).
+- **Option:** the at-the-money CE / PE of the nearest expiry with 2+ days left (NIFTY weekly, BANK NIFTY monthly).
+  Its levels are the index distance × the option's delta (0.5 if Dhan gives none). There's a Buy button on a trade.
+- **Phone alert** (kind "index", on by default) when a setup becomes a trade, once per setup a day; tapping it opens
+  Index.
+- The Screener's seven segments sit in two rows (4 + 3).

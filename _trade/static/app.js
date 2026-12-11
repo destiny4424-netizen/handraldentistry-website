@@ -247,6 +247,7 @@ function visibleKeys() {
   if (S.tab === 'quick' && S.qk?.key) keys.add(S.qk.key);
   if (S.tab === 'screener' && S.scSeg === 'best') (S.bestList || []).forEach(x => { if (x.key) keys.add(x.key); if (x.opt?.key) keys.add(x.opt.key); });
   if (S.tab === 'screener' && S.scSeg === 'news') (S.nwList || []).slice(0, 30).forEach(x => { if (x.key) keys.add(x.key); if (x.plan?.opt?.key) keys.add(x.plan.opt.key); });
+  if (S.tab === 'screener' && S.scSeg === 'index') (S.ixList || []).forEach(x => { if (x.key) keys.add(x.key); if (x.opt?.key) keys.add(x.opt.key); });
   return [...keys];
 }
 let quoteBusy = false;
@@ -780,11 +781,18 @@ function oddsHtml(t) {
       <button class="ghost sm" data-odds title="Check again with the stop-loss and target as they are now">↻</button></div>
     <div class="odds-bar"><span class="up" style="width:${o.target}%"></span><span class="flat" style="width:${o.open}%"></span><span class="down" style="width:${o.stop}%"></span></div>
     <div class="odds-nums"><span>Target first <b class="up">${o.target}%</b></span><span>Stop first <b class="down">${o.stop}%</b></span><span>Neither by 3:15 <b>${o.open}%</b></span></div>
-    <div class="small">At 1:${o.rr} a trade pays off if the target comes first more than <b>${need}%</b> of the time: <b class="${good ? 'up' : 'down'}">${good ? 'yes' : 'no'}</b> ·
-      average ${o.avg_r > 0 ? '+' : ''}${o.avg_r}R a trade${o.median_min ? ` · target usually in ${mins(o.median_min)}` : ''}</div>
+    ${o.grade ? oddsGrade(o) : `<div class="small">At 1:${o.rr} a trade pays off if the target comes first more than <b>${need}%</b> of the time: <b class="${good ? 'up' : 'down'}">${good ? 'yes' : 'no'}</b></div>`}
+    <div class="small muted">Average ${o.avg_r > 0 ? '+' : ''}${o.avg_r}R a trade${o.median_min ? ` · target usually in ${mins(o.median_min)}` : ''}${o.stop_close ? ` · stop only on a ${o.step}-min close (average loss ${o.loss_r}R)` : ''}</div>
     <details class="odds-more"><summary class="muted small">See ${o.fan.length} of the replays · how it works</summary>
       ${oddsFan(o)}
-      <div class="muted small">Simulation, not a prediction: candles drawn at random from this stock's last ${o.days} sessions at the same time of day${o.vol !== 1 ? `, scaled to today's swings (×${o.vol})` : ''}. A candle touching both counts as the stop.</div></details>`;
+      <div class="muted small">Simulation, not a prediction: ${o.step || 15}-minute candles drawn at random from this stock's last ${o.days} sessions at the same time of day${o.vol !== 1 ? `, scaled to today's swings (×${o.vol})` : ''}. ${o.stop_close ? 'The stop counts only when a candle closes past it (out at that close).' : 'A candle touching both counts as the stop.'} Good from ${GRADE_EDGE.good} points above break-even with +0.15R a trade; avoid below ${GRADE_EDGE.ok} points above it.</div></details>`;
+}
+const GRADE_EDGE = {good: 10, ok: 3};
+function oddsGrade(o) {                                     // how good the target-first % is for this risk:reward
+  const g = o.grade, W = {good: ['✅', 'Good to trade', 'up'], ok: ['⚠️', 'OK, trade smaller', 'warn-t'], avoid: ['⛔', 'Avoid', 'down']}[g.word];
+  return `<div class="odds-grade og-${g.word}"><b class="${W[2]}">${W[0]} ${W[1]}</b> <span class="small">${esc(g.why)}</span>
+    <div class="og-scale small"><span class="down">avoid below ${g.avoid_below}%</span><span class="warn-t">ok ${g.avoid_below}–${g.good_from}%</span><span class="up">good from ${g.good_from}%</span>
+      <span class="muted">· break-even ${g.need}% at 1:${o.rr}</span></div></div>`;
 }
 function readTicket() {
   const t = S.ticket; if (!t || !$('#tkLots')) return;
@@ -1964,6 +1972,55 @@ async function openBestLog(day, only) {
       : `<div class="muted">No trade given${v.day ? ' on ' + esc(v.day) : ''}.</div>`}`);
   $$('[data-lgd]').forEach(b => b.onclick = () => openBestLog(b.dataset.lgd));
 }
+// 📈 Index: NIFTY and BANK NIFTY, every setup on the owner's rules (break, retest, confirm; stop on a 5-min close), with odds
+async function loadIndex() {
+  try { S.index = await api('/api/index'); } catch (e) { S.index = {rows: [], error: e.message}; }
+  if (S.tab === 'screener' && S.scSeg === 'index') { renderScreener(); pollQuotes(); applyFocus('index'); }
+}
+function ixOdds(o) {
+  if (!o) return '';
+  const g = o.grade || {}, W = {good: ['✅', 'good', 'up'], ok: ['⚠️', 'ok, smaller', 'warn-t'], avoid: ['⛔', 'avoid', 'down']}[g.word] || ['', '', ''];
+  return `<div class="ix-odds"><div class="odds-bar"><span class="up" style="width:${o.target}%"></span><span class="flat" style="width:${o.open}%"></span><span class="down" style="width:${o.stop}%"></span></div>
+    <div class="small">🎲 Target first <b class="up">${o.target}%</b> · stop first <b class="down">${o.stop}%</b> · neither by 3:15 ${o.open}% · <b class="${W[2]}">${W[0]} ${W[1]}</b></div>
+    <div class="muted small">good from ${g.good_from}% · avoid below ${g.avoid_below}% · break-even ${g.need}% at 1:${o.rr} · ${o.days} sessions of 5-min candles</div></div>`;
+}
+function renderIndex(el) {
+  const v = S.index;
+  if (!v) { el.innerHTML = '<div class="muted">Checking NIFTY and BANK NIFTY…</div>'; return; }
+  if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
+  S.ixList = [];
+  const TAG = {trade: ['✅', 'Trade'], running: ['🏃', 'Running'], watch: ['👀', 'Watch'], done: ['🏁', 'Done'], skip: ['⛔', 'Skip']};
+  const row = (ix, r) => {
+    const i = S.ixList.push(Object.assign({}, r, {key: ix.key, idx: ix.name})) - 1;
+    const [ic, word] = TAG[r.verdict] || ['', ''];
+    const lv = r.entry ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.stop_now || r.sl)}</b></span><span>T1 <b class="up">${px(r.t1)}</b></span><span>T2 <b class="up">${px(r.t2)}</b></span></div>` : '';
+    const o = r.opt;
+    return `<div class="item ix-row ix-${r.verdict}" data-ixi="${i}">
+      <div class="sc-top"><span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span> <b>${ic} ${word}</b> <span class="small">${esc(r.name)}</span>
+        <span class="muted small">${r.at ? 'confirmed ' + esc(r.at) : r.broke ? 'broke ' + esc(r.broke) : ''}</span></div>
+      ${r.level ? `<div class="muted small">Level ${px(r.level)}${r.retested ? ` · retested ${esc(r.retested)}` : ''}${r.state && r.verdict !== 'done' ? ` · ${esc(r.state)}` : ''}${r.r !== null && r.r !== undefined ? ` · <b class="${r.r > 0 ? 'up' : 'down'}">${r.r > 0 ? '+' : ''}${r.r}R</b>` : ''}</div>` : ''}
+      ${['trade', 'running'].includes(r.verdict) ? lv : ''}
+      ${r.verdict === 'trade' ? ixOdds(r.odds) : ''}
+      ${o && ['trade', 'running'].includes(r.verdict) ? `<div class="sc-opt">Option <b>${esc(o.label)}</b> <b class="bx-ltp" data-q="${esc(o.key)}">${px(S.quotes[o.key]?.ltp)}</b> · entry ${px(o.entry)} · SL <span class="down">${px(o.sl)}</span> · T1 <span class="up">${px(o.t1)}</span> · T2 <span class="up">${px(o.t2)}</span>${o.lot ? ` · lot ${o.lot}` : ''} <span class="muted">(Δ ${o.delta})</span></div>` : ''}
+      <div class="small ${r.verdict === 'skip' ? 'muted' : ''}">${esc(r.why || '')}${r.note ? ` · <span class="warn-t">${esc(r.note)}</span>` : ''}</div>
+      ${r.verdict === 'trade' && o && o.key ? `<div class="bx-btns"><button class="b-buy" data-ixo="${i}">Buy ${esc(o.label.split(' ').slice(-2).join(' '))}</button></div>` : ''}
+      ${(r.log || []).length ? `<details class="small"><summary class="muted">Log (${r.log.length})</summary>${r.log.map(x => `<div><span class="lg-at">${esc(x.at)}</span> ${esc(x.text)}</div>`).join('')}</details>` : ''}
+    </div>`;
+  };
+  el.innerHTML = (v.rows || []).map(ix => {
+    const L = ix.levels || {}, rows = ix.rows || [];
+    const groups = [['trade', 'Trade now'], ['running', 'Running'], ['watch', 'Watching: broke or retesting'], ['done', 'Done today']];
+    const skips = rows.filter(r => r.verdict === 'skip');
+    return `<div class="ix" data-sym="${esc(ix.sym)}">
+      <div class="ix-head" data-ixk="${esc(ix.key || '')}"><b class="bx-sym">${esc(ix.name)}</b> <b class="bx-px" ${ix.key ? `data-q="${esc(ix.key)}"` : ''}>${px(S.quotes[ix.key]?.ltp || ix.price)}</b></div>
+      ${ix.error ? `<div class="badbox">${esc(ix.error)}</div>` : ''}
+      ${L.pdh ? `<div class="ix-lv muted small">OR ${px(L.orh)}–${px(L.orl)} · PDH ${px(L.pdh)} · PDL ${px(L.pdl)} · CPR ${px(L.bc)}–${px(L.tc)} · R1 ${px(L.r1)} · S1 ${px(L.s1)}${ix.area ? ` · noise area ${px(ix.area.dn)}–${px(ix.area.up)}` : ''}</div>` : ''}
+      ${groups.map(([k, t]) => { const g = rows.filter(r => r.verdict === k); return g.length ? `<div class="section-title">${t}</div><div class="list">${g.map(r => row(ix, r)).join('')}</div>` : ''; }).join('')}
+      ${!rows.some(r => r.verdict !== 'skip') && !ix.error ? '<div class="muted small sc-empty">No setup has broken a level today yet.</div>' : ''}
+      ${skips.length ? `<details class="ix-skip"><summary class="muted small">Skipped (${skips.length}): fake-outs, ran away, odds say avoid…</summary><div class="list">${skips.map(r => row(ix, r)).join('')}</div></details>` : ''}
+    </div>`;
+  }).join('') + `<div class="muted small sc-day">${v.at ? `Checked ${esc(v.at)}, every minute in market hours. ` : ''}Setups: opening range, yesterday's high / low / close, last week's high / low, swings, CPR, pivots R1 / S1 and 50/200 EMA crosses (each must break on a 15-min close, be retested and hold, then confirm), HTF-KLB, and the noise-area momentum. Stop only on a 5-min close; T1 moves it to cost; no new trade after 3:00, out at 3:15; not chased past 0.6R; both sides at once = no trade. Odds: the rest of the day replayed 3,000 times on the index's 5-min candles. Option: at the money, nearest expiry with 2+ days left; its levels = index distance × delta.</div>`;
+}
 // 📰 News: every F&O stock's news sorted into what moves it (order wins, results, upgrades, SEBI action...)
 async function loadRadar() {
   try { S.radar = await api('/api/newsradar'); } catch (e) { S.radar = {rows: [], error: e.message}; }
@@ -2007,6 +2064,7 @@ function renderScreener() {
   if (seg === 'klb') { if (!S.klbScan) loadKlbScan(); return renderKlbScan(el); }
   if (seg === 'retest') { if (!S.retest) loadRetest(); return renderRetest(el); }
   if (seg === 'news') { if (!S.radar) loadRadar(); return renderRadar(el); }
+  if (seg === 'index') { if (!S.index) loadIndex(); return renderIndex(el); }
   if (!v) return;
   if (!v.ok) { el.innerHTML = `<div class="badbox">${esc(v.error || 'The scanner is not available.')}</div>`; return; }
   const st = v.status || '', bad = st === 'error' || v.overdue || st === 'scanning' || st === 'starting';
@@ -2095,7 +2153,7 @@ $('#scOut').onclick = e => {
 $('#scSeg').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   S.scSeg = b.dataset.v; try { localStorage.setItem('mt-scSeg2', S.scSeg); } catch (er) { /* private mode */ }
-  renderScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); if (S.scSeg === 'news') loadRadar();
+  renderScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); if (S.scSeg === 'news') loadRadar(); if (S.scSeg === 'index') loadIndex();
 };
 $('#scBody').onclick = async e => {
   if (e.target.closest('#rtScanNow')) {
@@ -2124,6 +2182,15 @@ $('#scBody').onclick = async e => {
     return;
   }
   if (e.target.closest('#bestLog')) return openBestLog();
+  const ixo = e.target.closest('[data-ixo]');
+  if (ixo) {                                                // Index: buy the at-the-money option at the setup's levels
+    const r = (S.ixList || [])[+ixo.dataset.ixo], o = r && r.opt; if (!o) return;
+    return openTicket(o.key, 'BUY', {sl: String(o.sl), target: String(o.t1),
+      note: `${r.idx} ${r.side} (${r.name}): ${o.label} buy ~₹${px(o.entry)} · SL ₹${px(o.sl)} · targets ₹${px(o.t1)} / ₹${px(o.t2)}. Index SL ${px(r.stop_now || r.sl)} on a 5-min close.`});
+  }
+  const ixk = e.target.closest('[data-ixk]');
+  if (ixk && ixk.dataset.ixk) return openInstrument(ixk.dataset.ixk, '5');
+  if (e.target.closest('.ix details')) return;
   const bxl = e.target.closest('[data-bxl]');
   if (bxl) return openBestLog(null, bxl.dataset.bxl);
   const bxs = e.target.closest('[data-bxs]'), bxo = e.target.closest('[data-bxo]'), bxc = e.target.closest('[data-bxi]');
@@ -2178,7 +2245,7 @@ $('#scBody').onclick = async e => {
   openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.t1),
     note: `Screener: ${x.side === 'BUY' ? 'buy above' : 'sell below'} ₹${px(x.entry)} · SL ₹${px(x.sl)} · exit ${t}. Stop-loss and target 1 are filled in.`});
 };
-setInterval(() => { if (!document.hidden && S.tab === 'screener') { loadScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); } }, 20000);
+setInterval(() => { if (!document.hidden && S.tab === 'screener') { loadScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); if (S.scSeg === 'index') loadIndex(); } }, 20000);
 
 async function loadQuick() {
   if (!qkUlsLoaded) {
@@ -2289,11 +2356,11 @@ $('#qkUl').onkeydown = e => { if (e.key === 'Enter') quickPlan((S.qk && S.qk.dir
 // ---- a tapped phone alert: open its screen and the card of that trade (/#retest/SBIN, /#orders/<id>) --------
 function route(hash) {
   const [h, arg] = String(hash || '').replace(/^#/, '').split('/').map(x => { try { return decodeURIComponent(x || ''); } catch (e) { return x || ''; } });
-  const seg = {klb: 'klb', retest: 'retest', sector: 'retest', news: 'news', best: 'best'}[h];
+  const seg = {klb: 'klb', retest: 'retest', sector: 'retest', news: 'news', best: 'best', index: 'index'}[h];
   S.focus = arg ? {kind: h, id: arg, until: Date.now() + 90000} : null;
   if (seg) {
     S.scSeg = seg; showTab('screener'); renderScreener();
-    ({klb: loadKlbScan, retest: loadRetest, news: loadRadar, best: loadBest})[seg]();   // fresh: the alert is newer than the list
+    ({klb: loadKlbScan, retest: loadRetest, news: loadRadar, best: loadBest, index: loadIndex})[seg]();   // fresh: the alert is newer than the list
   } else if (['watch', 'quick', 'screener', 'orders', 'positions', 'auto', 'insights', 'account'].includes(h)) {
     if (h === 'orders' && arg) { S.orderFilter = 'all'; $$('#orderFilter button').forEach(b => b.classList.toggle('on', b.dataset.f === 'all')); }
     showTab(h);
