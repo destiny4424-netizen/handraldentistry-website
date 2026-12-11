@@ -45,11 +45,12 @@ import best                                             # noqa: E402
 import webwatch                                         # noqa: E402
 import catalyst                                         # noqa: E402
 import given                                            # noqa: E402
+import indexsetup                                       # noqa: E402
 import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "11 Dec 2026 · Best: a given trade stays until a 5-min candle closes past its stop; every step logged"
+VERSION = "11 Dec 2026 · Odds graded good / ok / avoid on 5-min closes; NIFTY & BANK NIFTY setups with odds"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1217,7 +1218,7 @@ def chain(ul, expiry):
 
 
 # ---- charts ----------------------------------------------------------------------------------
-def candles(key, tf):
+def candles(key, tf, back=None):
     it = INST.get(key)
     if not it:
         return {"error": "Unknown instrument"}
@@ -1228,7 +1229,7 @@ def candles(key, tf):
             d = D.daily(it["id"], it["seg"], inst, (t - timedelta(days=365)).strftime("%Y-%m-%d"),
                         (t + timedelta(days=1)).strftime("%Y-%m-%d"))
         else:
-            back = {"1": 3, "5": 6, "15": 20, "60": 60}.get(tf, 6)
+            back = back or {"1": 3, "5": 6, "15": 20, "60": 60}.get(tf, 6)
             d = D.intraday(it["id"], it["seg"], inst, tf, (t - timedelta(days=back)).strftime("%Y-%m-%d 09:15:00"),
                            t.strftime("%Y-%m-%d %H:%M:%S"))
     except dhanlib.DhanError as e:
@@ -1260,13 +1261,33 @@ def odds_bars(key):
     return bars
 
 
+def odds_bars5(key):
+    """About 20 sessions of 5-minute candles from Dhan (kept 5 minutes): the ticket's odds, on the owner's rule that
+    the stop counts only on a 5-minute close."""
+    hit = ODDS_CACHE.get(("5", key))
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    d = candles(key, "5", back=30)
+    if d.get("error"):
+        raise ValueError(d["error"])
+    bars = [{"t": r[0], "o": r[1], "h": r[2], "l": r[3], "c": r[4], "v": r[5]} for r in d.get("rows", [])]
+    ODDS_CACHE[("5", key)] = (time.time(), bars)
+    return bars
+
+
 def odds_check(q):
     try:
         entry, sl, tgt = (float(q.get(k) or 0) for k in ("entry", "sl", "tgt"))
-        bars = odds_bars(q.get("key", ""))
+        bars = odds_bars5(q.get("key", ""))
     except ValueError as e:
         return {"error": str(e)}
-    return odds.simulate(bars, q.get("side", "BUY"), entry, sl, tgt, now())
+    r = odds.simulate(bars, q.get("side", "BUY"), entry, sl, tgt, now(), step=5, stop_close=True)
+    if r.get("error") and "history" in r["error"]:        # too few 5-minute sessions: the 15-minute replay as before
+        try:
+            r = odds.simulate(odds_bars(q.get("key", "")), q.get("side", "BUY"), entry, sl, tgt, now())
+        except ValueError as e:
+            return {"error": str(e)}
+    return r
 
 
 # ---- Best setups: every scan, every check, one plain list (best.py) ---------------------------
@@ -1415,6 +1436,104 @@ def best_once():
     want([r["key"] for x in ("intraday", "swing") for r in BEST[x] if r.get("key")] +
          [r["opt"]["key"] for x in ("intraday", "swing") for r in BEST[x] if r.get("opt") and r["opt"].get("key")])
     return BEST
+
+
+# ---- NIFTY / BANK NIFTY: every setup on the owner's rules, with its odds (indexsetup.py) ---------------------
+INDEX = {"rows": [], "at": None}
+INDEX_SEEN = set()                                       # (sym, setup, side, time, day): alerted
+
+
+def index_option(ul, r):
+    """The at-the-money call (buy) or put (sell) of the nearest expiry with 2+ days left, and its levels."""
+    try:
+        exps = INST.chain_info(ul)
+        if not exps:
+            return None
+        c = chain(ul, quick.pick_expiry(exps, now().date()))
+        if c.get("error") or not c.get("spot") or not c.get("rows"):
+            return None
+        row = min(c["rows"], key=lambda x: abs(x["strike"] - c["spot"]))
+        kind = "CE" if r["side"] == "BUY" else "PE"
+        o = row.get(kind) or {}
+        if not o.get("key"):
+            return None
+        lv = indexsetup.option_levels(r["side"], r, o, o.get("delta"))
+        if not lv:
+            return None
+        it = INST.get(o["key"]) or {}
+        return dict(lv, key=o["key"], label=it.get("name") or f"{ul} {row['strike']:g} {kind}", lot=it.get("lot") or c.get("lot"),
+                    expiry=c.get("expiry"))
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+def index_once(alert=False):
+    global INDEX
+    out = []
+    for ul, name in indexsetup.INDICES:
+        k = INST.under.get(ul)
+        it = INST.get(k or "")
+        if not it:
+            continue
+        try:
+            d = candles(k, "5", back=30)
+            if d.get("error"):
+                out.append({"sym": ul, "name": name, "key": k, "error": d["error"], "rows": []})
+                continue
+            bars = [{"t": r[0], "o": r[1], "h": r[2], "l": r[3], "c": r[4], "v": r[5] or 0} for r in d.get("rows", [])]
+            v = indexsetup.analyse(ul, bars, now(), ltp_of(k))
+        except Exception as e:
+            traceback.print_exc()
+            out.append({"sym": ul, "name": name, "key": k, "error": str(e), "rows": []})
+            continue
+        v.update(name=name, key=k)
+        for r in v["rows"]:
+            if r["verdict"] in ("trade", "running"):
+                r["opt"] = index_option(ul, r)
+        out.append(v)
+    INDEX = {"rows": out, "at": now().strftime("%H:%M")}
+    want([v["key"] for v in out if v.get("key")] + [r["opt"]["key"] for v in out for r in v["rows"] if (r.get("opt") or {}).get("key")])
+    if alert:
+        index_alerts(out)
+    return INDEX
+
+
+def index_alerts(views):
+    """A setup confirmed with good or ok odds: one phone alert (once per setup a day)."""
+    if not ALERTS:
+        return
+    day = now().strftime("%Y-%m-%d")
+    for v in views:
+        for r in v["rows"]:
+            k = (v["sym"], r["name"], r["side"], r.get("at"), day)
+            if r["verdict"] != "trade" or k in INDEX_SEEN:
+                continue
+            INDEX_SEEN.add(k)
+            g = (r.get("odds") or {}).get("grade") or {}
+            lines = [f"{'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} {v['name']} · {r['name']} · confirmed {r['at']}",
+                     f"Index: entry {r['entry']:,.2f} · SL {r['sl']:,.2f} (5-min close) · T1 {r['t1']:,.2f} · T2 {r['t2']:,.2f}"]
+            if r.get("odds"):
+                lines.append(f"Odds: target first {r['odds']['target']}% · {'good' if g.get('word') == 'good' else 'ok, trade smaller'} "
+                             f"(good from {g.get('good_from')}%, avoid below {g.get('avoid_below')}%)")
+            if r.get("opt"):
+                o = r["opt"]
+                lines.append(f"{o['label']}: buy ~{o['entry']:,.2f} · SL {o['sl']:,.2f} · T1 {o['t1']:,.2f} · T2 {o['t2']:,.2f}")
+            ALERTS.notify("index", f"{v['name']}: {r['side']} setup confirmed ({r['name'].split(' + ')[0]})",
+                          "\n".join(lines), url=alert_url("index", v["sym"]))
+
+
+def index_loop():
+    time.sleep(50)
+    while True:
+        t = now()
+        market = t.weekday() < 5 and (9, 15) <= (t.hour, t.minute) < (15, 30)
+        try:
+            if D.ready and (market or not INDEX.get("at")):
+                index_once(alert=market)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(60 if market else 600)
 
 
 def best_loop():
@@ -2027,6 +2146,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, BOT.view())
         if path == "/api/pin":
             return self.send(200, {"set": pin_set(), "hours": PIN_HOURS})
+        if path == "/api/index":
+            return self.send(200, INDEX if INDEX.get("at") and not q.get("now") else index_once())
         if path == "/api/best/log":
             return self.send(200, GIVEN.view(q.get("day")) if GIVEN else {"rows": [], "days": []})
         if path == "/api/best":
@@ -2506,6 +2627,7 @@ def main():
     threading.Thread(target=STREAM.run, daemon=True).start()
     if SCANNER_ON:
         threading.Thread(target=best_loop, daemon=True).start()
+    threading.Thread(target=index_loop, daemon=True).start()
     if not KITE and not DEMO and os.path.isdir("/etc/caddy"):
         threading.Thread(target=web_watch_loop, daemon=True).start()
     global RADAR, GIVEN

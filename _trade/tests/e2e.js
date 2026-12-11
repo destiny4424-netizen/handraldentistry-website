@@ -662,6 +662,19 @@ function check(ok, what) {
   await page.click('#scBody [data-nwi="0"] .nw-top');
   check(await page.waitForSelector('#tf button.on', {timeout: 15000}).then(() => true, () => false), 'screener: a stock in the news opens its chart');
   await page.click('.sh-close');
+  // 📈 Index: NIFTY and BANK NIFTY, every setup with its verdict; odds graded against break-even
+  await page.click('#scSeg button[data-v="index"]');
+  const ixOk = await page.waitForFunction(() => document.querySelectorAll('#scBody .ix').length === 2, null, {timeout: 60000, polling: 1000})
+    .then(() => true, () => false);
+  const ixText = ixOk ? await page.textContent('#scBody') : '';
+  check(ixOk && /NIFTY 50/.test(ixText) && /BANK NIFTY/.test(ixText) && /CPR [\d,.]+–[\d,.]+/.test(ixText) && /Stop only on a 5-min close/.test(ixText),
+    'index: NIFTY and BANK NIFTY with their levels and the rules');
+  const ixRows = await page.evaluate(() => (S.ixList || []).map(r => [r.verdict, !!r.entry, !!r.odds, r.verdict === 'trade' ? (r.odds?.grade?.word || '') : '']));
+  check(ixRows.length > 0 && ixRows.every(([v, e]) => ['trade', 'running', 'watch', 'done', 'skip'].includes(v) && (!['trade', 'running', 'done'].includes(v) || e)) &&
+    ixRows.every(([v, , , g]) => v !== 'trade' || g !== 'avoid'), `index: every setup has a verdict, and a trade never has odds that say avoid (${ixRows.length} setups)`);
+  const segFits = await page.$eval('#scSeg', e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().height < 110);
+  check(segFits, 'screener: seven segments fit in two rows on the phone');
+  await shot('28c-index');
   await page.click('#scSeg button[data-v="retest"]');
   await page.click('#scSeg button[data-v="intraday"]');
 

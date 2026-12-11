@@ -18,7 +18,8 @@ KINDS = {"orders": "Orders filled or rejected", "pnl": "Loss steps and the daily
          "bot": "Auto-trader trades and problems", "rules": "Orders waiting for confirmation",
          "routine": "9 AM plan and 3:45 PM journal reminders", "klb": "HTF-KLB signals (15m, all F&O stocks)",
          "retest": "Breakouts / golden crosses confirmed by a retest (15m), and stocks in the news after their retest holds",
-         "sector": "Sector surges: a whole group (e.g. defence) moving together on heavy volume"}
+         "sector": "Sector surges: a whole group (e.g. defence) moving together on heavy volume",
+         "index": "NIFTY / BANK NIFTY setups confirmed with good or ok odds"}
 DEFAULTS = {"kinds": list(KINDS), "loss_step": 5000}
 
 

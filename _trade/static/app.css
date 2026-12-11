@@ -502,3 +502,22 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .lg-at { display: inline-block; min-width: 42px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .lg-days { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; } .lg-days .on { outline: 2px solid var(--accent, #3b82f6); }
 .warn-t { color: var(--warn, #b45309); }
+
+/* odds grade: good / ok / avoid against the trade's own break-even */
+.odds-grade { margin: 6px 0 2px; padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--card), var(--text) 4%); }
+.og-scale { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 3px; }
+
+/* the screener's segments: 4 + 3 (seven don't fit in a phone's width) */
+#scSeg { display: grid; grid-template-columns: repeat(4, 1fr); }
+#scSeg button { border-bottom: 1px solid var(--line); }
+#scSeg button:nth-child(4n) { border-right: 0; }
+#scSeg button:nth-child(n+5) { border-bottom: 0; }
+/* 📈 Index */
+.ix { margin-bottom: 16px; }
+.ix-head { display: flex; align-items: baseline; gap: 10px; margin: 10px 2px 4px; cursor: pointer; }
+.ix-head .bx-px { margin-left: auto; }
+.ix-lv { margin: 0 2px 6px; }
+.ix-row { display: block; }
+.ix-trade { border-left: 3px solid var(--up); }
+.ix-odds { margin: 6px 0 4px; }
+.ix-skip { margin-top: 8px; }
