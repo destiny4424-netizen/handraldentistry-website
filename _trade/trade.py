@@ -44,11 +44,12 @@ import odds                                             # noqa: E402
 import best                                             # noqa: E402
 import webwatch                                         # noqa: E402
 import catalyst                                         # noqa: E402
+import given                                            # noqa: E402
 import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "10 Dec 2026 · Tapping a phone alert opens that trade's card (stock, sector or order)"
+VERSION = "11 Dec 2026 · Best: a given trade stays until a 5-min candle closes past its stop; every step logged"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1353,15 +1354,64 @@ def best_option(sym, side, c):
     return dict(plan) if plan else None
 
 
+GIVEN = None                                             # trades Best has given today, followed to the end (given.py)
+
+
+def ltp_of(k):
+    return float((QUOTES.get(k) or {}).get("ltp") or 0) or None
+
+
+def given_mins(tr):
+    """Today's 1-minute candles of a given trade's stock (None if Dhan can't give them now)."""
+    it = INST.get(tr.get("key") or "")
+    if not it:
+        return None
+    t = now()
+    try:
+        d = D.intraday(it["id"], it["seg"], it["kind"], "1", t.strftime("%Y-%m-%d 09:15:00"), t.strftime("%Y-%m-%d %H:%M:%S"))
+    except Exception:
+        return None
+    ks = ("timestamp", "open", "high", "low", "close", "volume")
+    if not isinstance(d, dict) or not all(isinstance(d.get(k), list) for k in ks):
+        return None
+    day = t.strftime("%Y-%m-%d")
+    return [{"t": int(a), "o": float(o), "h": float(h), "l": float(l), "c": float(c), "v": float(v)}
+            for a, o, h, l, c, v in zip(*(d[k] for k in ks)) if datetime.fromtimestamp(int(a), IST).strftime("%Y-%m-%d") == day]
+
+
+def merge_given():
+    """Best's intraday list = the fresh picks + every trade given today that is still open (it doesn't vanish when
+    the next minute's checks would no longer pick it); the ones that ended today under "done"."""
+    if not GIVEN:
+        return
+    v = GIVEN.view()
+    open_ = {f"{r['sym']}|{r['side']}": r for r in v["rows"] if not r["done"]}
+    tag = lambda g: {"at": g["given"], "status": g["status"], "note": g.get("note") or "", "listed": g.get("listed")}
+    rows = []
+    for r in BEST.get("intraday") or []:
+        g = open_.pop(f"{r['sym']}|{r['side']}", None)
+        rows.append(dict(r, given=tag(g)) if g else r)
+    for g in open_.values():                              # given earlier, off the fresh list now: still followed
+        rows.append({k: g.get(k) for k in ("sym", "key", "side", "entry", "sl", "t1", "t2", "opt")} | {"score": None, "given": tag(g)})
+    BEST["intraday"] = rows
+    BEST["done"] = [{"sym": r["sym"], "side": r["side"], "given": r["given"], "status": r["status"], "r": r.get("r")}
+                    for r in v["rows"] if r["done"]]
+    want([r["key"] for r in rows if r.get("key")] + [r["opt"]["key"] for r in rows if (r.get("opt") or {}).get("key")])
+
+
 def best_once():
     global BEST
     view = SCANNER.view() if SCANNER else {}
     m = MOVERS
     BEST = best.build(view, m.klb if m else {}, (m.retest or {}).get("rows") if m else [], m.c15 if m else {},
                       (m.sectors or {}).get("table") if m else [], ban_list(),
-                      lambda k: float((QUOTES.get(k) or {}).get("ltp") or 0) or None, now(),
+                      ltp_of, now(),
                       option_for=best_option, sector_of=sector_of, news_of=RADAR.score if RADAR else None,
                       news_trades=list(news_plans().values()) if RADAR else [])
+    if GIVEN and BEST.get("market"):                     # what's on screen now is given: remembered and logged
+        src = BEST.get("src") or {}
+        GIVEN.sync([dict(r, src=src.get(f"{r['sym']}|{r['side']}") or []) for r in BEST["intraday"]], BEST.get("why"), ltp_of)
+    merge_given()
     want([r["key"] for x in ("intraday", "swing") for r in BEST[x] if r.get("key")] +
          [r["opt"]["key"] for x in ("intraday", "swing") for r in BEST[x] if r.get("opt") and r["opt"].get("key")])
     return BEST
@@ -1372,6 +1422,8 @@ def best_loop():
     while True:
         try:
             if D.ready and (SCANNER or MOVERS):
+                if GIVEN:                                  # the given trades' 5-minute candles, then the fresh list
+                    GIVEN.update(given_mins, ltp_of)
                 best_once()
                 news_retest_alerts()
         except Exception:
@@ -1539,6 +1591,20 @@ def news_loop():
             traceback.print_exc()
             RADAR_STATE["sweeping"] = False
         time.sleep(30)
+
+
+def given_demo():
+    """Demo / tests: one trade given at 9:20 today, so the screen and its log can be checked any time of day."""
+    if GIVEN.today():
+        return
+    t = now().replace(hour=9, minute=20, second=0, microsecond=0)
+    k = stock_key("SBIN")
+    mins = [c for c in given_mins({"key": k}) or [] if c["t"] <= t.timestamp()]
+    p = (mins[-1]["c"] if mins else None) or ltp_of(k) or 800.0
+    GIVEN.now = lambda: t
+    GIVEN.sync([{"sym": "SBIN", "key": k, "side": "BUY", "entry": round(p * 1.002, 2), "sl": round(p * 0.995, 2),
+                 "t1": round(p * 1.012, 2), "t2": round(p * 1.017, 2), "score": 72, "src": ["demo"]}])
+    GIVEN.now = now
 
 
 def radar_demo():
@@ -1961,6 +2027,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, BOT.view())
         if path == "/api/pin":
             return self.send(200, {"set": pin_set(), "hours": PIN_HOURS})
+        if path == "/api/best/log":
+            return self.send(200, GIVEN.view(q.get("day")) if GIVEN else {"rows": [], "days": []})
         if path == "/api/best":
             if not SCANNER_ON:
                 return self.send(200, {"intraday": [], "swing": [], "off": True})
@@ -2440,7 +2508,10 @@ def main():
         threading.Thread(target=best_loop, daemon=True).start()
     if not KITE and not DEMO and os.path.isdir("/etc/caddy"):
         threading.Thread(target=web_watch_loop, daemon=True).start()
-    global RADAR
+    global RADAR, GIVEN
+    GIVEN = given.Book(DATA / "given.json", now)
+    if DEMO:
+        given_demo()
     RADAR = catalyst.Radar(str(DATA / "newsradar.json"), now)
     if DEMO:
         radar_demo()

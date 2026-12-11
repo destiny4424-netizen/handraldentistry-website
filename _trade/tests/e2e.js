@@ -525,6 +525,17 @@ function check(ok, what) {
   check(bx.some(t => / (CE|PE)\b.*Entry\s*[\d,.]+\s*SL\s*[\d,.]+\s*T1\s*[\d,.]+/.test(t)), 'screener: Best cards show the option with its entry / SL / targets');
   check(await page.$eval('.bx .bx-sym', e => parseFloat(getComputedStyle(e).fontSize)) >= 20, 'screener: Best in large type');
   await shot('28a-screener-best');
+  // a given trade stays on Best with where it stands, and its log has every step with its time (demo: SBIN given 9:20)
+  const gv = await page.$('#scBody [data-bxl="SBIN|BUY"]');            // its card while open, "Done today" once ended
+  check(!!gv && /[Gg]iven 09:20/.test(await gv.textContent()), 'Best: a given trade stays, showing when it was given and where it stands');
+  if (gv) {
+    await gv.click();
+    const lg = await page.waitForSelector('.lg-ev', {timeout: 10000}).then(() => true, () => false);
+    check(lg && /09:20\s*Given: BUY SBIN · entry [\d,.]+ · SL [\d,.]+/.test(await page.textContent('.lg-ev')),
+      'Best: the log shows the trade with its time, levels and every step');
+    await shot('28b-best-log');
+    await page.click('.sh-close');
+  }
   await page.click('#scSeg button[data-v="intraday"]');
   const scOk = await page.waitForFunction(() => document.querySelector('#scBody .sc-row') && document.querySelector('.sc-stats'),
     null, {timeout: 90000, polling: 1000}).then(() => true, () => false);

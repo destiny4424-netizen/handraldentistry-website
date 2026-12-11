@@ -96,9 +96,16 @@ def _t2(entry, t1):
     return round(t1 + 0.5 * (t1 - entry), 2)
 
 
-def candidates(view, klb, retest_rows, news_trades=()):
-    """Intraday and swing candidates from every source, as {(sym, side): candidate}."""
+WHY = {"through the stop": "price at or past the stop right now", "chasing": "price already more than 0.6R past the entry",
+       "timeframes disagree": "fewer than 2 of 3 timeframes agree", "odds": "the odds check turned to a loss",
+       "results": "results inside the trade's time", "ban": "in the F&O ban", "bad plan": "levels don't make sense"}
+
+
+def candidates(view, klb, retest_rows, news_trades=(), why=None):
+    """Intraday and swing candidates from every source, as {(sym, side): candidate}. why: {"SYM|SIDE": reason} for
+    intraday rows a scan still lists but that can't be candidates (for the given trades' log)."""
     intra, swing = {}, {}
+    why = {} if why is None else why
 
     def add(book, c):
         k = (c["sym"], c["side"])
@@ -119,6 +126,8 @@ def candidates(view, klb, retest_rows, news_trades=()):
     if v.get("ok") and not v.get("rows_old"):
         for r in (v.get("intraday") or {}).get("rows") or []:
             if r.get("r") is not None or FINISHED.search(r.get("status") or "") or not r.get("entry"):
+                if r.get("sym") and r.get("side"):
+                    why[f"{r['sym']}|{r['side']}"] = f"Meridian's intraday scan marked it \"{r.get('status') or 'done'}\""
                 continue
             add(intra, dict(r, src=["meridian"], base=r.get("score") or 50))
     for r in (v.get("swing") or {}).get("rows") or [] if v.get("ok") else []:
@@ -156,6 +165,7 @@ def candidates(view, klb, retest_rows, news_trades=()):
             if len(sides) > 1:
                 for side in sides:
                     book.pop((sym, side))
+                    why[f"{sym}|{side}"] = "two scans now disagree on the side"
     return intra, swing
 
 
@@ -248,8 +258,10 @@ def judge_swing(c, bars):
 
 def build(view, klb, retest_rows, c15, sectors_table, ban, ltp_of, now, option_for=None, sector_of=None, news_of=None,
           news_trades=()):
-    """{"intraday": [...], "swing": [...], "at", "checked", "dropped": {reason: n}}."""
-    intra, swing = candidates(view, klb, retest_rows, news_trades)
+    """{"intraday": [...], "swing": [...], "at", "checked", "dropped": {reason: n},
+    "why": {"SYM|SIDE": why an intraday candidate isn't shown}, "src": {"SYM|SIDE": [scans]}}."""
+    why = {}
+    intra, swing = candidates(view, klb, retest_rows, news_trades, why)
     market = now.weekday() < 5 and (9, 15) <= (now.hour, now.minute) < (15, 15)
     if not market:                                    # intraday trades only while there is a session left to trade
         intra = {}
@@ -260,6 +272,7 @@ def build(view, klb, retest_rows, c15, sectors_table, ban, ltp_of, now, option_f
         for c in book.values():
             if c["sym"] in ban:
                 dropped["ban"] = dropped.get("ban", 0) + 1
+                why[f"{c['sym']}|{c['side']}"] = WHY["ban"]
                 continue
             if sector_of and not c.get("sector"):
                 c["sector"] = sector_of(c["sym"])
@@ -267,16 +280,25 @@ def build(view, klb, retest_rows, c15, sectors_table, ban, ltp_of, now, option_f
                 c["radar"] = news_of(c["sym"]) or 0
             bars = bars_of.get(c["sym"]) or []
             if style == "intraday":
-                sc, why = judge_intraday(c, bars, sectors, ltp_of(c.get("key")), now)
+                sc, why_ = judge_intraday(c, bars, sectors, ltp_of(c.get("key")), now)
             else:
-                sc, why = judge_swing(c, bars)
-            if why:
-                dropped[why] = dropped.get(why, 0) + 1
+                sc, why_ = judge_swing(c, bars)
+            if why_:
+                dropped[why_] = dropped.get(why_, 0) + 1
+                if style == "intraday":
+                    why[f"{c['sym']}|{c['side']}"] = WHY.get(why_, why_)
                 continue
             c["score"] = sc
             out[style].append(c)
     for style, top in (("intraday", MAX_INTRADAY), ("swing", MAX_SWING)):
-        rows = sorted((c for c in out[style] if c["score"] >= MIN_SCORE), key=lambda c: -c["score"])[:top]
+        ranked = sorted(out[style], key=lambda c: -c["score"])
+        rows = [c for c in ranked if c["score"] >= MIN_SCORE][:top]
+        if style == "intraday":
+            for c in ranked:
+                if c not in rows:
+                    why[f"{c['sym']}|{c['side']}"] = (f"score {c['score']} is under {MIN_SCORE}" if c["score"] < MIN_SCORE
+                                                      else f"not in the top {top} now (score {c['score']})")
+            src = {f"{c['sym']}|{c['side']}": sorted(set(c["src"])) for c in rows}
         for c in rows:
             if not c.get("opt") and option_for:
                 o = option_for(c["sym"], c["side"], c)
@@ -288,7 +310,8 @@ def build(view, klb, retest_rows, c15, sectors_table, ban, ltp_of, now, option_f
                         c["score"] -= 6
         rows.sort(key=lambda c: -c["score"])
         out[style] = [show(c) for c in rows]
-    out.update(at=now.strftime("%H:%M"), checked=len(intra) + len(swing), dropped=dropped, market=market)
+    out.update(at=now.strftime("%H:%M"), checked=len(intra) + len(swing), dropped=dropped, market=market, why=why,
+               src=src if market else {})
     return out
 
 

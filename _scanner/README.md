@@ -693,3 +693,9 @@ The 15-minute candles are built from the same 5-minute data, so the only extra D
 candles. Those are fetched once a day per stock, which makes the first scan of the day take about twice as long.
 
 This is a tool for finding charts to look at. It is not trading advice.
+
+### Stop on a 5-minute close (11 Dec 2026)
+
+Intraday picks (`trades.py`, also used by the backtest) are stopped only when a 5-minute candle closes past the
+stop, and out at that close; a touch that closes back no longer counts. Before the entry, likewise, only a close
+past the stop cancels a pick. Results from before this date were worked out with touches.

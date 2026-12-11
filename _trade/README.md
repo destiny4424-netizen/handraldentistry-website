@@ -644,3 +644,20 @@ count once), full for a day and half for the two days after.
 - The app (`route` / `applyFocus` in `app.js`) opens that list, loads it fresh, scrolls to the stock's card
   (the confirmed one first), the sector's surge, or the order (Orders switches to "All") and highlights it.
 - If the app is already open, the service worker hands it the link (`postMessage`) instead of reloading.
+
+## ★ Best: given trades stay, stop on a 5-minute close, log (11 Dec 2026)
+
+`given.py`. A trade shown in ★ Best intraday is **given**: it's remembered for the day (`given.json` in the data folder,
+15 days kept) and followed to its end, even when the next minute's checks would no longer pick it (price ran past the
+entry, the score dipped, a scan dropped it). Before this, Best was rebuilt every minute and such a trade just vanished.
+
+- Every minute the desk reads each open given trade's 1-minute candles from Dhan and builds 5-minute candles.
+- The stop counts only when a **5-minute candle closes** past it (out at that close). A wick through that closes
+  back is logged ("touched the stop … closed back: still in"). Before the entry, too, only a close cancels.
+  A live price past the stop shows "out only if the 5-min candle closes there at HH:MM".
+- T1: book half, stop to cost (again on a close). T2 ends it, 3:15 closes it, no entry by 3:00 expires it.
+- The card shows "📌 Given 10:05 · In the trade · …"; ended trades move to "Done today" with their result in R.
+- **📜 Log** (or tap a status line): every step with its time: given (levels, score, sources, price), entry,
+  stop touches, T1, the closing candle, off / back on the list and why (`best.build` returns `why` per stock).
+  `GET /api/best/log?day=YYYY-MM-DD`.
+- The scanner's own intraday picks (`_scanner/trades.py`) use the same rule: a 5-minute close past the stop.
