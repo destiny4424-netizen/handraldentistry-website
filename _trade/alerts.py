@@ -10,6 +10,7 @@
 Everything sent is also kept in a list shown in the app (Account → Notifications).
 """
 import json
+from datetime import timedelta
 import os
 import threading
 import traceback
@@ -84,19 +85,26 @@ class Alerts:
 
     # -- checks -----------------------------------------------------------------------------------
     def check_orders(self, orders, names):
+        # Remembered across midnight (owner, 12 Dec 2026: at 12:01 AM every order of the day was sent again: the list
+        # used to be cleared at midnight while Dhan still shows the day's order book overnight). {oid: [status, day]},
+        # kept 3 days; and an order last updated on an earlier day never alerts.
         day = self.now().strftime("%Y-%m-%d")
         seen = self.s["seen_orders"]
-        if seen.get("_day") != day:
-            seen.clear()
-            seen["_day"] = day
+        old_day = seen.pop("_day", None)
+        for k in list(seen):
+            if not isinstance(seen[k], list):               # saved before 12 Dec 2026: "TRADED" -> ["TRADED", its day]
+                seen[k] = [seen[k], old_day or day]
+            elif seen[k][1] < (self.now() - timedelta(days=3)).strftime("%Y-%m-%d"):
+                seen.pop(k)
         for o in orders:
             oid = str(o.get("orderId") or "")
             st = o.get("orderStatus")
-            if not oid or st not in ("TRADED", "REJECTED") or seen.get(oid) == st:
+            if not oid or st not in ("TRADED", "REJECTED") or (seen.get(oid) or [None])[0] == st:
                 continue
             first = not self.primed
-            seen[oid] = st
-            if first:                                    # orders from before the app started: no flood
+            seen[oid] = [st, day]
+            when = str(o.get("updateTime") or o.get("exchangeTime") or o.get("createTime") or "")[:10]
+            if first or (len(when) == 10 and when[:2] == "20" and when < day):   # before the app started, or an old day
                 continue
             name = names.get(oid) or o.get("tradingSymbol") or "Order"
             side = o.get("transactionType", "")
