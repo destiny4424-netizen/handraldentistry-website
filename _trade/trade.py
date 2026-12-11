@@ -46,11 +46,12 @@ import webwatch                                         # noqa: E402
 import catalyst                                         # noqa: E402
 import given                                            # noqa: E402
 import indexsetup                                       # noqa: E402
+import openbreak                                        # noqa: E402
 import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "11 Dec 2026 · Index: each finished setup says if an alert was sent; weekends show the last session"
+VERSION = "11 Dec 2026 · ⏰ 2D High: the 9:15 + 9:20 candles past the 2-day high or low, with odds, alerts and a backtest"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1582,6 +1583,247 @@ def index_loop():
             traceback.print_exc()
         time.sleep(60 if market else 600)
 
+# ---- 2-day-high opening breakout (openbreak.py; owner, 11 Dec 2026: SwingRadar's reel) ----------------------
+OPENB = {"rows": [], "at": None, "day": None, "live": False, "checked": 0, "job": ""}
+OPENB_DAY = {"day": None, "sigs": {}, "sector": {}, "checked": 0}   # today's first pass: {sym: (key, signal)}
+OPENB_SEEN = {}                                          # alerts sent: {day: {sym: "HH:MM"}, "_from": {day: "HH:MM"}}
+OPENB_BT = {"running": False, "job": "", "result": None, "error": None}
+OPENB_LOCK = threading.Lock()
+
+
+def _ob_json(name, obj=None):
+    f = DATA / name
+    if obj is None:
+        try:
+            with open(f) as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
+    with open(str(f) + ".tmp", "w") as fh:
+        json.dump(obj, fh)
+    os.replace(str(f) + ".tmp", f)
+
+
+def ob_bars(k, back):
+    d = candles(k, "5", back=back)
+    if d.get("error"):
+        raise ValueError(d["error"])
+    return [{"t": r[0], "o": r[1], "h": r[2], "l": r[3], "c": r[4], "v": r[5] or 0} for r in d.get("rows", [])]
+
+
+def ob_universe():
+    if MOVERS:
+        return {sym: k for sym, (k, _f) in MOVERS.universe().items()}
+    return {}
+
+
+def ob_daily(sym, bars):
+    hist = ((MOVERS.daily_fn() or {}) if MOVERS else {}).get(sym)
+    return hist if hist and len(hist) >= 3 else openbreak.daily_from(bars)
+
+
+def ob_first_pass(day_of=None):
+    """Every good-volume F&O stock: today's 9:15 and 9:20 candles against the previous 2 days' high and low.
+    day_of(bars) picks the session (today, or the last one when the market is closed)."""
+    uni = ob_universe()
+    if DEMO:                                             # the pretend Dhan: a handful is enough
+        uni = dict(list(uni.items())[:25])
+    sigs, firsts, day, n = {}, {}, None, 0
+    for i, (sym, k) in enumerate(uni.items()):
+        OPENB["job"] = f"9:15 / 9:20 candles {i + 1}/{len(uni)}"
+        try:
+            bars = ob_bars(k, 30 if DEMO else 6)        # the pretend Dhan's candles depend on how far back you ask
+        except Exception:
+            continue
+        ss = openbreak.sessions(bars)
+        d = day_of(ss) if day_of else None
+        if not d or len(ss.get(d) or []) < 2:
+            continue
+        day = day or d
+        lv = openbreak.two_day(ob_daily(sym, bars), d)
+        if not lv:
+            continue
+        today = ss[d]
+        firsts[sym] = (lv["pc"], today[1]["c"])
+        if DEMO and sym == "SBIN":                     # demo: SBIN always shows the setup
+            lv = dict(lv, hi2=min(today[0]["c"], today[1]["c"]) * 0.999, liquid=True)
+        n += 1
+        if not lv["liquid"]:
+            continue
+        ds = sorted(x for x in ss if x < d)[-10:]
+        sg = openbreak.signal(sym, today, lv, openbreak.usual_first(ss, ds))
+        if sg:
+            sg.update(key=k, turnover_cr=lv["turnover_cr"])
+            sigs[sym] = sg
+    sec = openbreak.sector_moves(firsts, sector_of)
+    OPENB["job"] = ""
+    return {"day": day, "sigs": sigs, "sector": sec, "checked": n}
+
+
+def ob_odds(sg, bars, d):
+    at = datetime.fromtimestamp(sg["t"], IST)
+    try:
+        o = odds.simulate(bars, sg["side"], sg["entry"], sg["sl"], sg["t1"], at, n=3000, step=5, stop_close=True)
+    except Exception as e:
+        return {"error": str(e)}
+    return o
+
+
+def ob_alert_note(day, r):
+    sent = (OPENB_SEEN.get(day) or {}).get(r["sym"])
+    if sent:
+        return {"sent": sent, "text": f"📲 Alert sent {sent}"}
+    if r.get("skip"):
+        return {"text": f"No alert: {r['skip']}"}
+    if r.get("avoid"):
+        return {"text": f"No alert: the odds say avoid ({r['avoid']})"}
+    start = (OPENB_SEEN.get("_from") or {}).get(day)
+    if not start:
+        return {"text": "No alert: the desk wasn't watching at 9:25 that day (it is now, on market days)"}
+    if start > "09:40":
+        return {"text": f"No alert: the desk started watching at {start}, after the 9:25 entry"}
+    return None
+
+
+def openbreak_once(alert=False):
+    """The first pass once a day (from 9:25), then the signals followed every minute."""
+    if not OPENB_LOCK.acquire(blocking=False):
+        return OPENB
+    try:
+        t = now()
+        market_day = t.weekday() < 5
+        today = t.date()
+        live = market_day and (t.hour, t.minute) >= (9, 26)      # the 9:20 candle closed and in Dhan's data
+        if OPENB_DAY["day"] != today.isoformat() or (live and not OPENB_DAY.get("live")):
+            pick = (lambda ss: today if today in ss else None) if live else (lambda ss: max(ss) if ss else None)
+            fp = ob_first_pass(pick)
+            if fp["day"] or live:
+                OPENB_DAY.update(day=today.isoformat(), sigs=fp["sigs"], sector=fp["sector"], checked=fp["checked"],
+                                 session=(fp["day"] or today).isoformat(), live=live)
+        day = OPENB_DAY.get("session")
+        if not day:
+            return OPENB
+        rows = []
+        for sym, sg in OPENB_DAY["sigs"].items():
+            try:
+                bars = ob_bars(sg["key"], 30)
+            except Exception as e:
+                rows.append(dict(sg, error=str(e)))
+                continue
+            ss = openbreak.sessions(bars)
+            d = datetime.strptime(day, "%Y-%m-%d").date()
+            td = ss.get(d) or []
+            r = dict(sg)
+            st = openbreak.follow(sg, td, now_ts=t.timestamp())
+            r.update(status=st["status"], r=st["r"], now_r=st.get("now_r"), t1_at=st["t1_at"],
+                     events=[[datetime.fromtimestamp(a, IST).strftime("%H:%M"), x] for a, x in st["events"]],
+                     at=datetime.fromtimestamp(sg["t"], IST).strftime("%H:%M"),
+                     ltp=ltp_of(sg["key"]) if OPENB_DAY.get("live") else (td[-1]["c"] if td else None))
+            sp = OPENB_DAY["sector"].get(sector_of(sym))
+            sgn = 1 if sg["side"] == "BUY" else -1
+            r.update(sector=sector_of(sym), sector_pct=round(sp, 2) if sp is not None else None,
+                     sector_ok=sp is not None and sp * sgn >= openbreak.SECTOR_PCT)
+            r["odds"] = ob_odds(sg, [b for b in bars if openbreak._d(b["t"]).date() <= d], d)
+            g = (r["odds"] or {}).get("grade") or {}
+            if g.get("word") == "avoid" and not r.get("skip"):
+                r["avoid"] = g.get("why") or "odds say avoid"
+            done = r["r"] is not None
+            r["verdict"] = ("skip" if r.get("skip") or r.get("avoid") else "done" if done
+                            else "trade" if not r["t1_at"] and OPENB_DAY.get("live") else "running")
+            if r["verdict"] in ("trade", "running") and OPENB_DAY.get("live"):
+                r["opt"] = best_option(sym, sg["side"], {"entry": sg["entry"], "sl": sg["sl"], "t1": sg["t1"]})
+            rows.append(r)
+        order = {"trade": 0, "running": 1, "done": 2, "skip": 3}
+        rows.sort(key=lambda r: (order.get(r.get("verdict"), 4), -(1 if r.get("sector_ok") else 0), r["sym"]))
+        if alert and OPENB_DAY.get("live"):
+            frm = OPENB_SEEN.setdefault("_from", {})
+            if day not in frm:
+                frm[day] = t.strftime("%H:%M")
+                _ob_json("openbreak_alerts.json", OPENB_SEEN)
+            openbreak_alerts(day, rows)
+        for r in rows:
+            r["alert"] = ob_alert_note(day, r)
+        OPENB.update(rows=rows, at=t.strftime("%H:%M"), day=day, live=bool(OPENB_DAY.get("live")),
+                     checked=OPENB_DAY["checked"], sectors={k: round(v, 2) for k, v in OPENB_DAY["sector"].items()})
+        want([r["key"] for r in rows if r.get("key")])
+        return OPENB
+    finally:
+        OPENB_LOCK.release()
+
+
+def openbreak_alerts(day, rows):
+    if not ALERTS:
+        return
+    seen = OPENB_SEEN.setdefault(day, {})
+    for r in rows:
+        if r["verdict"] != "trade" or r["sym"] in seen:
+            continue
+        seen[r["sym"]] = now().strftime("%H:%M")
+        _ob_json("openbreak_alerts.json", OPENB_SEEN)
+        side = "▲ BUY" if r["side"] == "BUY" else "▼ SELL"
+        lines = [f"{side} {r['sym']} · 9:15 and 9:20 candles closed {'above' if r['side'] == 'BUY' else 'below'} the 2-day "
+                 f"{'high' if r['side'] == 'BUY' else 'low'} {r['level']:,.2f}",
+                 f"Entry {r['entry']:,.2f} · SL {r['sl']:,.2f} (5-min close) · T1 {r['t1']:,.2f} (book half) · rest: 9 EMA trail",
+                 f"Sector {r['sector']}: {r['sector_pct']:+.2f}%{' ✓ strong' if r['sector_ok'] else ''}" if r.get("sector_pct") is not None
+                 else f"Sector {r['sector']}: not enough stocks to judge"]
+        if r.get("vol_x"):
+            lines.append(f"9:15 volume {r['vol_x']}× the usual")
+        o = r.get("odds") or {}
+        if o.get("target") is not None:
+            g = o.get("grade") or {}
+            lines.append(f"Odds: T1 first {o['target']}% · {g.get('word', '')} (good from {g.get('good_from')}%)")
+        if r.get("opt"):
+            p = r["opt"]
+            lines.append(f"Option {p.get('label') or p.get('strike')}: ~{p.get('entry')} · SL {p.get('sl')} · T1 {p.get('t1')}")
+        ALERTS.notify("opening", f"{r['sym']}: 2-day {'high' if r['side'] == 'BUY' else 'low'} opening breakout", "\n".join(lines),
+                      url=alert_url("open", r["sym"]))
+
+
+def openbreak_backtest():
+    """About 30 sessions of every good-volume F&O stock's 5-minute candles: every past signal, followed to its end."""
+    OPENB_BT.update(running=True, error=None)
+    try:
+        uni = ob_universe()
+        if DEMO:
+            uni = dict(list(uni.items())[:25])
+        bars, daily = {}, {}
+        for i, (sym, k) in enumerate(uni.items()):
+            OPENB_BT["job"] = f"5-minute candles {i + 1}/{len(uni)}"
+            try:
+                b = ob_bars(k, 45)
+            except Exception:
+                continue
+            bars[sym], daily[sym] = b, ob_daily(sym, b)
+        OPENB_BT["job"] = "replaying every session"
+        res = openbreak.backtest(bars, daily, sector_of)
+        res.update(at=now().strftime("%Y-%m-%d %H:%M"), stocks=len(bars), trades=res["trades"][-300:])
+        OPENB_BT["result"] = res
+        _ob_json("openbreak_bt.json", res)
+    except Exception as e:
+        traceback.print_exc()
+        OPENB_BT["error"] = str(e)
+    finally:
+        OPENB_BT.update(running=False, job="")
+
+
+def openbreak_view():
+    return dict(OPENB, bt={k: OPENB_BT[k] for k in ("running", "job", "error")} | {"result": OPENB_BT["result"]})
+
+
+def openbreak_loop():
+    OPENB_SEEN.update(_ob_json("openbreak_alerts.json") or {})
+    OPENB_BT["result"] = _ob_json("openbreak_bt.json")
+    time.sleep(55)
+    while True:
+        t = now()
+        market = t.weekday() < 5 and (9, 26) <= (t.hour, t.minute) < (15, 30)
+        try:
+            if D.ready and MOVERS and (market or OPENB_DAY["day"] != t.date().isoformat()):
+                openbreak_once(alert=market)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(60 if market else 300)
+
 
 def best_loop():
     time.sleep(40)
@@ -2193,6 +2435,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, BOT.view())
         if path == "/api/pin":
             return self.send(200, {"set": pin_set(), "hours": PIN_HOURS})
+        if path == "/api/openbreak":
+            if (q.get("now") or not OPENB.get("at")) and not OPENB.get("job"):   # a first pass takes a while: in the background
+                threading.Thread(target=openbreak_once, daemon=True).start()
+                time.sleep(0.5)
+            return self.send(200, openbreak_view())
         if path == "/api/index":
             return self.send(200, INDEX if INDEX.get("at") and not q.get("now") else index_once())
         if path == "/api/best/log":
@@ -2271,6 +2518,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": "Bad request."})
         if path == "/api/login":
             return self.login(b)
+        if path == "/api/openbreak/backtest":
+            if not OPENB_BT["running"]:
+                OPENB_BT["running"] = True
+                threading.Thread(target=openbreak_backtest, daemon=True).start()
+            return self.send(200, {"ok": True, "running": True})
         if path == "/api/logout":
             return self.send(200, {"ok": True}, extra={"Set-Cookie": "mt=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict"})
         if not self.signed_in():
@@ -2675,6 +2927,7 @@ def main():
     if SCANNER_ON:
         threading.Thread(target=best_loop, daemon=True).start()
     threading.Thread(target=index_loop, daemon=True).start()
+    threading.Thread(target=openbreak_loop, daemon=True).start()
     if not KITE and not DEMO and os.path.isdir("/etc/caddy"):
         threading.Thread(target=web_watch_loop, daemon=True).start()
     global RADAR, GIVEN

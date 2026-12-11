@@ -517,7 +517,14 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .ix-head { display: flex; align-items: baseline; gap: 10px; margin: 10px 2px 4px; cursor: pointer; }
 .ix-head .bx-px { margin-left: auto; }
 .ix-lv { margin: 0 2px 6px; }
-.ix-row { display: block; }
+.ix-row, .ob-row { display: block; }
 .ix-trade { border-left: 3px solid var(--up); }
 .ix-odds { margin: 6px 0 4px; }
 .ix-skip { margin-top: 8px; }
+
+/* ⏰ 2D High: backtest table */
+.ob-bt { margin-top: 12px; }
+.ob-tbl { overflow-x: auto; margin: 6px 0; }
+.ob-tbl table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ob-tbl th, .ob-tbl td { padding: 4px 3px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ob-tbl th:first-child, .ob-tbl td:first-child { text-align: left; }
