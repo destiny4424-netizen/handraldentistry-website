@@ -50,7 +50,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "11 Dec 2026 · Odds graded good / ok / avoid on 5-min closes; NIFTY & BANK NIFTY setups with odds"
+VERSION = "11 Dec 2026 · Index: each finished setup says if an alert was sent; weekends show the last session"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1440,7 +1440,43 @@ def best_once():
 
 # ---- NIFTY / BANK NIFTY: every setup on the owner's rules, with its odds (indexsetup.py) ---------------------
 INDEX = {"rows": [], "at": None}
-INDEX_SEEN = set()                                       # (sym, setup, side, time, day): alerted
+INDEX_SEEN = {}                                          # alerts sent: {"day": {"sym|setup|side|time": "HH:MM"}, "_from": {day: HH:MM}}
+
+
+def index_seen_load():
+    try:
+        with open(DATA / "index_alerts.json") as f:
+            INDEX_SEEN.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+
+
+def index_seen_save():
+    days = sorted(k for k in INDEX_SEEN if k != "_from")
+    for d in days[:-10]:
+        INDEX_SEEN.pop(d, None)
+    tmp = DATA / "index_alerts.json.tmp"
+    with open(tmp, "w") as f:
+        json.dump(INDEX_SEEN, f)
+    os.replace(tmp, DATA / "index_alerts.json")
+
+
+def index_alert_note(v, r):
+    """Was a phone alert sent for this setup? If not, why (owner, 11 Dec 2026: "Done means there were any trades
+    today? If there were will I be getting notifications")."""
+    if not r.get("at"):
+        return None
+    sent = (INDEX_SEEN.get(v.get("day")) or {}).get(f"{v['sym']}|{r['name']}|{r['side']}|{r['at']}")
+    if sent:
+        return {"sent": sent, "text": f"📲 Alert sent {sent}"}
+    start = (INDEX_SEEN.get("_from") or {}).get(v.get("day"))
+    if not start:
+        return {"text": "No alert: the desk wasn't watching the index during that session (it is now, from 9:15 on market days)"}
+    if r["at"] < start:
+        return {"text": f"No alert: it confirmed at {r['at']}, before the desk started watching at {start}"}
+    if r["verdict"] in ("trade",):
+        return None
+    return {"text": "No alert: while it was live it never passed every check (odds, chasing, after 3:00, or both sides)"}
 
 
 def index_option(ul, r):
@@ -1492,10 +1528,18 @@ def index_once(alert=False):
             if r["verdict"] in ("trade", "running"):
                 r["opt"] = index_option(ul, r)
         out.append(v)
+    if alert:                                           # the desk is watching during the session: from when
+        frm = INDEX_SEEN.setdefault("_from", {})
+        if now().strftime("%Y-%m-%d") not in frm:
+            frm[now().strftime("%Y-%m-%d")] = now().strftime("%H:%M")
+            index_seen_save()
+        index_alerts(out)
+    for v in out:
+        for r in v.get("rows") or []:
+            if r["verdict"] in ("trade", "running", "done"):
+                r["alert"] = index_alert_note(v, r)
     INDEX = {"rows": out, "at": now().strftime("%H:%M")}
     want([v["key"] for v in out if v.get("key")] + [r["opt"]["key"] for v in out for r in v["rows"] if (r.get("opt") or {}).get("key")])
-    if alert:
-        index_alerts(out)
     return INDEX
 
 
@@ -1506,10 +1550,12 @@ def index_alerts(views):
     day = now().strftime("%Y-%m-%d")
     for v in views:
         for r in v["rows"]:
-            k = (v["sym"], r["name"], r["side"], r.get("at"), day)
-            if r["verdict"] != "trade" or k in INDEX_SEEN:
+            k = f"{v['sym']}|{r['name']}|{r['side']}|{r.get('at')}"
+            seen = INDEX_SEEN.setdefault(day, {})
+            if r["verdict"] != "trade" or k in seen or not v.get("live", True):
                 continue
-            INDEX_SEEN.add(k)
+            seen[k] = now().strftime("%H:%M")
+            index_seen_save()
             g = (r.get("odds") or {}).get("grade") or {}
             lines = [f"{'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} {v['name']} · {r['name']} · confirmed {r['at']}",
                      f"Index: entry {r['entry']:,.2f} · SL {r['sl']:,.2f} (5-min close) · T1 {r['t1']:,.2f} · T2 {r['t2']:,.2f}"]
@@ -1524,6 +1570,7 @@ def index_alerts(views):
 
 
 def index_loop():
+    index_seen_load()
     time.sleep(50)
     while True:
         t = now()

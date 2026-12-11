@@ -672,6 +672,8 @@ function check(ok, what) {
   const ixRows = await page.evaluate(() => (S.ixList || []).map(r => [r.verdict, !!r.entry, !!r.odds, r.verdict === 'trade' ? (r.odds?.grade?.word || '') : '']));
   check(ixRows.length > 0 && ixRows.every(([v, e]) => ['trade', 'running', 'watch', 'done', 'skip'].includes(v) && (!['trade', 'running', 'done'].includes(v) || e)) &&
     ixRows.every(([v, , , g]) => v !== 'trade' || g !== 'avoid'), `index: every setup has a verdict, and a trade never has odds that say avoid (${ixRows.length} setups)`);
+  const doneNotes = await page.evaluate(() => (S.ixList || []).filter(r => r.verdict === 'done').map(r => (r.alert || {}).text || ''));
+  check(doneNotes.every(t => /Alert sent|No alert/.test(t)), `index: every finished setup says whether an alert was sent (${doneNotes.length})`);
   const segFits = await page.$eval('#scSeg', e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().height < 110);
   check(segFits, 'screener: seven segments fit in two rows on the phone');
   await shot('28c-index');

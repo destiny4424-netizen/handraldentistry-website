@@ -104,6 +104,30 @@ class Index(unittest.TestCase):
         v = indexsetup.analyse("NIFTY", hist + day[:3] + late[3:], TODAY.replace(hour=15, minute=29), odds_n=200)
         self.assertFalse(any(r["verdict"] in ("trade", "watch") for r in v["rows"]))
 
+    def test_weekend_shows_the_last_session_not_live(self):
+        hist, last = history()
+        bars = hist + breakout_day(round(last, 2))
+        v = indexsetup.analyse("NIFTY", bars, TODAY.replace(hour=21, minute=30) + timedelta(days=1), odds_n=200)   # Saturday
+        self.assertEqual((v["day"], v["live"]), ("2026-12-11", False))
+        self.assertTrue(any("Opening range high" in r["name"] for r in v["rows"]))
+        self.assertFalse(any(r["verdict"] in ("trade", "watch") for r in v["rows"]))
+        live = indexsetup.analyse("NIFTY", bars, TODAY.replace(hour=10, minute=16), odds_n=200)
+        self.assertTrue(live["live"])
+
+    def test_alert_note_says_sent_or_why_not(self):
+        import trade
+        v = {"sym": "NIFTY", "day": "2026-12-11"}
+        r = {"name": "CPR top", "side": "BUY", "at": "13:45", "verdict": "done"}
+        trade.INDEX_SEEN.clear()
+        self.assertIn("wasn't watching", trade.index_alert_note(v, r)["text"])          # went live after the close
+        trade.INDEX_SEEN.update({"_from": {"2026-12-11": "14:00"}})
+        self.assertIn("before the desk started watching at 14:00", trade.index_alert_note(v, r)["text"])
+        trade.INDEX_SEEN["_from"]["2026-12-11"] = "09:15"
+        self.assertIn("never passed every check", trade.index_alert_note(v, r)["text"])
+        trade.INDEX_SEEN["2026-12-11"] = {"NIFTY|CPR top|BUY|13:45": "13:46"}
+        self.assertEqual(trade.index_alert_note(v, r), {"sent": "13:46", "text": "📲 Alert sent 13:46"})
+        trade.INDEX_SEEN.clear()
+
     def test_option_levels_follow_delta(self):
         r = {"entry": 100.0, "sl": 98.0, "t1": 103.0, "t2": 104.5}
         o = indexsetup.option_levels("BUY", r, {"ask": 120.0}, 0.52)

@@ -2002,6 +2002,7 @@ function renderIndex(el) {
       ${['trade', 'running'].includes(r.verdict) ? lv : ''}
       ${r.verdict === 'trade' ? ixOdds(r.odds) : ''}
       ${o && ['trade', 'running'].includes(r.verdict) ? `<div class="sc-opt">Option <b>${esc(o.label)}</b> <b class="bx-ltp" data-q="${esc(o.key)}">${px(S.quotes[o.key]?.ltp)}</b> · entry ${px(o.entry)} · SL <span class="down">${px(o.sl)}</span> · T1 <span class="up">${px(o.t1)}</span> · T2 <span class="up">${px(o.t2)}</span>${o.lot ? ` · lot ${o.lot}` : ''} <span class="muted">(Δ ${o.delta})</span></div>` : ''}
+      ${r.alert ? `<div class="small ${r.alert.sent ? 'up' : 'muted'}">${esc(r.alert.text)}</div>` : ''}
       <div class="small ${r.verdict === 'skip' ? 'muted' : ''}">${esc(r.why || '')}${r.note ? ` · <span class="warn-t">${esc(r.note)}</span>` : ''}</div>
       ${r.verdict === 'trade' && o && o.key ? `<div class="bx-btns"><button class="b-buy" data-ixo="${i}">Buy ${esc(o.label.split(' ').slice(-2).join(' '))}</button></div>` : ''}
       ${(r.log || []).length ? `<details class="small"><summary class="muted">Log (${r.log.length})</summary>${r.log.map(x => `<div><span class="lg-at">${esc(x.at)}</span> ${esc(x.text)}</div>`).join('')}</details>` : ''}
@@ -2009,11 +2010,14 @@ function renderIndex(el) {
   };
   el.innerHTML = (v.rows || []).map(ix => {
     const L = ix.levels || {}, rows = ix.rows || [];
-    const groups = [['trade', 'Trade now'], ['running', 'Running'], ['watch', 'Watching: broke or retesting'], ['done', 'Done today']];
+    const dayName = ix.day ? new Date(ix.day + 'T00:00').toLocaleDateString('en-IN', {weekday: 'short', day: 'numeric', month: 'short'}) : '';
+    const groups = [['trade', 'Trade now'], ['running', 'Running'], ['watch', 'Watching: broke or retesting'],
+      ['done', ix.live === false ? `Done on ${dayName} (the last session)` : 'Done today: setups that confirmed and have ended']];
     const skips = rows.filter(r => r.verdict === 'skip');
     return `<div class="ix" data-sym="${esc(ix.sym)}">
       <div class="ix-head" data-ixk="${esc(ix.key || '')}"><b class="bx-sym">${esc(ix.name)}</b> <b class="bx-px" ${ix.key ? `data-q="${esc(ix.key)}"` : ''}>${px(S.quotes[ix.key]?.ltp || ix.price)}</b></div>
       ${ix.error ? `<div class="badbox">${esc(ix.error)}</div>` : ''}
+      ${ix.live === false ? `<div class="small warn-t ix-past">Market closed: this is ${esc(dayName)}'s session, replayed. Nothing here is live.</div>` : ''}
       ${L.pdh ? `<div class="ix-lv muted small">OR ${px(L.orh)}–${px(L.orl)} · PDH ${px(L.pdh)} · PDL ${px(L.pdl)} · CPR ${px(L.bc)}–${px(L.tc)} · R1 ${px(L.r1)} · S1 ${px(L.s1)}${ix.area ? ` · noise area ${px(ix.area.dn)}–${px(ix.area.up)}` : ''}</div>` : ''}
       ${groups.map(([k, t]) => { const g = rows.filter(r => r.verdict === k); return g.length ? `<div class="section-title">${t}</div><div class="list">${g.map(r => row(ix, r)).join('')}</div>` : ''; }).join('')}
       ${!rows.some(r => r.verdict !== 'skip') && !ix.error ? '<div class="muted small sc-empty">No setup has broken a level today yet.</div>' : ''}
