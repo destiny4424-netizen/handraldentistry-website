@@ -345,11 +345,27 @@
       </div>
     </div>
     <div class="kpis" id="ofKpis"></div>
+    <div class="panel" id="ofSweepBox">
+      <h2>Trade alert · liquidity sweep</h2>
+      <div id="ofSweeps"><p class="sub" style="margin:0">Loading…</p></div>
+      <details class="sub" style="margin-top:8px"><summary>How this alert works</summary>
+        <p style="margin:6px 0">Stops pile up just past yesterday's high and low, the opening range (9:15–9:30) and the day's swing
+        highs and lows. When a 5-minute candle (9:30–14:30) runs through one of those levels and <b>closes back</b> on the other side,
+        in the top half of its range for a long (bottom half for a short), <b>and the footprint shows the other side won</b>
+        (delta at least 10% of the candle's volume, or ▲/▼ imbalances where the sweep happened), it's an alert.</p>
+        <p style="margin:6px 0"><b>Entry</b> the candle's close · <b>Stop-loss</b> just past the sweep's wick
+        (NIFTY 5 points, BANK NIFTY 12) · <b>Target</b> 2× the risk. Out at the stop, the target or 15:15. At most 2 a day,
+        one at a time. Prices are the futures' (this chart); the paper account buys the at-the-money call (long) or put (short)
+        and the alert gives the option's rough stop and target too.</p>
+        <p style="margin:6px 0">Untested: Dhan keeps no order-flow history, so this can't be backtested. Its record builds up in the
+        paper account (Positions, setup "Liquidity sweep").</p></details>
+    </div>
     <div class="panel">
       <div class="ofwrap"><div class="ofscroll" id="ofChart"></div><div class="ofaxis" id="ofAxis"></div></div>
       <div class="legend" id="ofLegend"><span><i style="background:var(--bull)"></i>buyers</span><span><i style="background:var(--bear)"></i>sellers</span>
         <span><i style="background:transparent;border:1.5px solid var(--gold)"></i>point of control</span><span><b class="pos">▲</b><b class="neg">▼</b> imbalance</span>
-        <span><b style="color:var(--gold-hi)">⚠</b> divergence</span><span><i style="background:rgba(201,164,92,.25)"></i>value area</span></div>
+        <span><b style="color:var(--gold-hi)">⚠</b> divergence</span><span><i style="background:rgba(201,164,92,.25)"></i>value area</span>
+        <span><b style="color:var(--gold-hi)">E</b> entry · <b class="neg">SL</b> stop-loss · <b class="pos">T</b> target</span></div>
       <div class="hover" id="ofHover">Tap or hover a candle.</div>
     </div>
     <div class="panel" style="margin-top:14px"><h2>Order book now</h2><div id="ofBook"></div></div>
@@ -908,7 +924,7 @@ function btRender() {
   $("btF").onchange = () => { btFilter = $("btF").value; btRender(); };
 }
 const hmOf = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-const SETUP = {nab: "Noise-area breakout (index day setup)", ssc: "Short strangle: call sold", ssp: "Short strangle: put sold", sor: "Sell on rise (trend down)", bod: "Buy on dip (trend up)", btst: "BTST: strong close (buy call)", stbt: "STBT: weak close (buy put)", bounce: "Bounce off the put wall", reject: "Rejection at the call wall", breakout: "Short-covering breakout", breakdown: "Put-wall breakdown",
+const SETUP = {nab: "Noise-area breakout (index day setup)", osw: "Liquidity sweep (order flow)", ssc: "Short strangle: call sold", ssp: "Short strangle: put sold", sor: "Sell on rise (trend down)", bod: "Buy on dip (trend up)", btst: "BTST: strong close (buy call)", stbt: "STBT: weak close (buy put)", bounce: "Bounce off the put wall", reject: "Rejection at the call wall", breakout: "Short-covering breakout", breakdown: "Put-wall breakdown",
   condor: "Iron condor at the walls", bullput: "Bull put spread under support", bearcall: "Bear call spread over resistance"};
 
 // ── Price lab ─────────────────────────────────────────────────────────────────────────────────
@@ -1053,6 +1069,7 @@ function renderFlow(first) {
     ["Price", last ? fmt(last.c, 1) : "–", last ? `POC today ${fmt(d.profile.poc)}` : ""],
     ["Book pressure", b && b.top_pct != null ? `<span class="${b.top_pct >= 55 ? "pos" : b.top_pct <= 45 ? "neg" : ""}">${b.top_pct}% bid</span>` : "–", b ? esc(b.at) : "no book yet"],
   ].map(([l, v, s]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+  flowSweeps();
   flowChart(first);
   if (b) {                                                     // the book as bars: bids left (green), offers right (red)
     const box = $("ofBook"); box.innerHTML = "";
@@ -1072,15 +1089,38 @@ function renderFlow(first) {
     txt(svg, 4, y + 24, `${b.top_pct ?? "–"}% bid`, {style: "fill:" + ("#8f8a7e"), "font-size": 11});
   } else $("ofBook").innerHTML = '<p class="sub" style="margin:0">No order book yet.</p>';
 }
+const SWHY = {open: "open now", stop: "stopped out", target: "target hit", "15:15": "closed at 15:15"};
+const SKIND = {pdh: "yesterday's high", pdl: "yesterday's low", orh: "opening-range high", orl: "opening-range low", sh: "swing high", sl: "swing low"};
+function flowSweeps() {
+  const d = OF, sw = d.sweeps || [], pv = d.prev;
+  const watch = pv ? `Watching yesterday's high ${fmt(pv.high, 1)} and low ${fmt(pv.low, 1)}, the opening range and the day's swing points.`
+    : "Watching the opening range and the day's swing points (yesterday's high and low come from yesterday's saved order flow).";
+  if (!sw.length) { $("ofSweeps").innerHTML = `<p class="sub" style="margin:0">No sweep alert yet today. ${watch}</p>`; return; }
+  $("ofSweeps").innerHTML = sw.slice().reverse().map(t => {
+    const up = t.side > 0, res = t.why === "open" ? "" : ` · out ${t.out} at ${fmt(t.exit, 1)}`;
+    return `<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 8px">
+      <div style="font-size:16px"><b class="${up ? "pos" : "neg"}">${up ? "▲ LONG" : "▼ SHORT"}</b> at ${t.in} · swept ${esc(SKIND[t.kind] || t.kind)} ${fmt(t.level, 1)}
+        · <b class="${t.why === "target" ? "pos" : t.why === "stop" ? "neg" : ""}">${SWHY[t.why] || esc(t.why)}</b>${res}</div>
+      <div class="row" style="gap:18px;margin-top:6px;font-size:17px">
+        <span>Entry <b>${fmt(t.entry, 1)}</b></span><span>Stop-loss <b class="neg">${fmt(t.stop, 1)}</b></span>
+        <span>Target <b class="pos">${fmt(t.target, 1)}</b></span></div>
+      <div class="sub" style="margin-top:4px">Risk ${fmt(t.risk, 1)} pts for ${fmt(2 * t.risk, 1)} · sweep candle delta ${t.delta > 0 ? "+" : ""}${fmt(t.delta)} of ${fmt(t.vol)} lots · futures prices</div></div>`;
+  }).join("") + `<p class="sub" style="margin:0">${watch}</p>`;
+}
 function flowChart(first) {
   const d = OF, cs = d.candles, box = $("ofChart"), axis = $("ofAxis"), hov = $("ofHover");
   box.innerHTML = ""; axis.innerHTML = "";
   if (!cs.length) { box.innerHTML = '<p class="sub" style="padding:12px;margin:0">The chart fills from the live feed after 9:15.</p>'; return; }
-  const row = d.row, prof = d.profile.rows;
-  const hi = Math.max(...cs.map(c => c.h), ...cs.flatMap(c => c.rows.map(r => r.p))) + row / 2;
-  const lo = Math.min(...cs.map(c => c.l), ...cs.flatMap(c => c.rows.map(r => r.p))) - row / 2;
+  const row = d.row, prof = d.profile.rows, tf = d.tf;
+  const at = m => cs.findIndex(c => c.t <= m && m < c.t + tf);   // the shown candle holding minute m
+  const sws = (d.sweeps || []).map(t => { let a = at(t.m_in - 1), b = t.m_out == null ? cs.length - 1 : at(t.m_out - 1);
+      if (a < 0 && t.m_in - 1 < cs[0].t && (t.m_out == null || t.m_out > cs[0].t)) a = 0;
+      if (b < 0) b = cs.length - 1; return a < 0 ? null : {t, a, b}; }).filter(Boolean);
+  const lv = sws.flatMap(s => [s.t.stop, s.t.target]);
+  const hi = Math.max(...cs.map(c => c.h), ...cs.flatMap(c => c.rows.map(r => r.p)), ...lv) + row / 2;
+  const lo = Math.min(...cs.map(c => c.l), ...cs.flatMap(c => c.rows.map(r => r.p)), ...lv) - row / 2;
   const cw = cs.length > 48 ? 34 : 62, PH = 380, T = 14, DH = 64, CH = 64, gap = 18, H = T + PH + gap + DH + gap + CH + 22;
-  const W = Math.max(box.clientWidth || 600, cs.length * cw + 12), x0 = i => 6 + i * cw;
+  const W = Math.max(box.clientWidth || 600, cs.length * cw + 12 + (sws.length ? 70 : 0)), x0 = i => 6 + i * cw;
   const Y = p => T + (hi - p) / (hi - lo || 1) * PH, rh = Math.max(1, PH * row / (hi - lo || 1) - 1);
   const maxv = Math.max(1, ...cs.flatMap(c => c.rows.map(r => r.buy + r.sell)));
   const svg = el("svg", {width: W, height: H, role: "img", "aria-label": "Order flow chart"}, box);
@@ -1105,7 +1145,7 @@ function flowChart(first) {
     c.rows.forEach(r => {
       const y = Y(r.p) - rh / 2, tot = r.buy + r.sell, w = fw * tot / maxv, wb = tot ? w * r.buy / tot : 0;
       el("rect", {x: fx, y, width: wb, height: rh, fill: "rgba(47,163,125,.75)"}, g);
-      el("rect", {x: fx + wb, y, width: w - wb, height: rh, fill: "rgba(217,83,79,.75)"}, g);
+      el("rect", {x: fx + wb, y, width: Math.max(0, w - wb), height: rh, fill: "rgba(217,83,79,.75)"}, g);
       if (r.p === c.poc) el("rect", {x: fx - 1, y: y - 0.5, width: fw + 2, height: rh + 1, fill: "none", stroke: "#c9a45c", "stroke-width": 1.2}, g);
       if (rh >= 7 && (r.bi || r.si)) txt(g, fx + fw - 1, y + rh / 2 + 3, r.bi && r.si ? "◆" : r.bi ? "▲" : "▼",
         {"text-anchor": "end", "font-size": Math.min(10, rh), style: "fill:" + (r.bi && !r.si ? "#6fe0b5" : r.si && !r.bi ? "#ff9a96" : "#c9a45c")});
@@ -1117,6 +1157,14 @@ function flowChart(first) {
     if (i % Math.ceil(56 / cw) === 0) txt(svg, x + cw / 2, H - 6, c.at, {"text-anchor": "middle", style: "fill:" + ("#8f8a7e"), "font-size": 10});
   });
   el("polyline", {points: cvPts.join(" "), fill: "none", stroke: "#e7e2d6", "stroke-width": 1.6}, svg);
+  sws.forEach(({t, a, b}) => {                                 // the sweep alerts: entry, stop-loss and target lines
+    const xa = x0(a), xb = x0(b) + cw, up = t.side > 0;
+    [[t.entry, "#e0c27a", "E", ""], [t.stop, "#ff6b66", "SL", "4 3"], [t.target, "#3ddc97", "T", "4 3"]].forEach(([p, col, lab, dash]) => {
+      el("line", {x1: xa, x2: xb, y1: Y(p), y2: Y(p), stroke: col, "stroke-width": 1.6, "stroke-dasharray": dash}, svg);
+      txt(svg, xb + 2, Y(p) + 4, `${lab} ${fmt(p, 0)}`, {"font-size": 11, style: `fill:${col};font-weight:700`}); });
+    const c = cs[a], ay = up ? Y(c.l) + 16 : Y(c.h) - 8;
+    txt(svg, x0(a) + 7, ay, up ? "▲" : "▼", {"text-anchor": "middle", "font-size": 16, style: `fill:${up ? "#3ddc97" : "#ff6b66"}`});
+  });
   const lastC = cs[cs.length - 1].c;
   el("line", {x1: 0, x2: W, y1: Y(lastC), y2: Y(lastC), stroke: "#e0c27a", "stroke-dasharray": "3 3"}, svg);
   // the right-hand axis: prices and the day's volume profile on the same scale
@@ -1125,10 +1173,11 @@ function flowChart(first) {
   prof.forEach(r => { if (r.p > hi || r.p < lo) return;
     const y = Y(r.p) - rh / 2, w = (AW - 4) * (r.buy + r.sell) / pmax, wb = w * r.buy / ((r.buy + r.sell) || 1), op = r.p >= val && r.p <= vah ? .6 : .3;
     el("rect", {x: 0, y, width: wb, height: rh, fill: `rgba(47,163,125,${op})`}, asvg);
-    el("rect", {x: wb, y, width: w - wb, height: rh, fill: `rgba(217,83,79,${op})`}, asvg);
+    el("rect", {x: wb, y, width: Math.max(0, w - wb), height: rh, fill: `rgba(217,83,79,${op})`}, asvg);
     if (r.p === d.profile.poc) el("rect", {x: 0, y: y - .5, width: AW - 2, height: rh + 1, fill: "none", stroke: "#c9a45c", "stroke-width": 1.2}, asvg); });
-  niceTicks(lo, hi, 6).forEach(p => txt(asvg, AW - 4, Y(p) + 3, fmt(p), {"text-anchor": "end", style: "fill:" + ("#8f8a7e"), "font-size": 10}));
   const ly = Y(lastC);
+  niceTicks(lo, hi, 6).forEach(p => { if (Math.abs(Y(p) - ly) > 12)        // not under the price tag
+    txt(asvg, AW - 4, Y(p) + 3, fmt(p), {"text-anchor": "end", style: "fill:" + ("#8f8a7e"), "font-size": 10}); });
   el("rect", {x: AW - 58, y: ly - 8, width: 56, height: 16, rx: 3, fill: "#c9a45c"}, asvg);
   txt(asvg, AW - 4, ly + 4, fmt(lastC, 1), {"text-anchor": "end", style: "fill:#1a1813;font-weight:700"});
   txt(asvg, 4, T + PH + gap + DH / 2 + 3, "profile ↑", {style: "fill:" + ("#8f8a7e"), "font-size": 10});

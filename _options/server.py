@@ -43,6 +43,7 @@ from urllib.parse import parse_qs, urlparse
 import btst
 import daysetup
 import optionsell
+import flowsweep
 import events
 import exitread
 import gex
@@ -1097,6 +1098,11 @@ def snapshot(name, day, minute):
     except Exception as e:                                    # noqa: BLE001
         WATCH_STATE["error"] = f"{datetime.now(IST):%H:%M} {name} selling: {e}"
         print("Selling:", e, flush=True)
+    try:
+        sweep_step(name, day, minute, exps, chain, spot)      # liquidity sweep on the futures' order flow: option buying
+    except Exception as e:                                    # noqa: BLE001
+        WATCH_STATE["error"] = f"{datetime.now(IST):%H:%M} {name} sweep: {e}"
+        print("Sweep:", e, flush=True)
     for key, BK in (("index", PAPER), ("selling", PAPER_SELL)):
         line = BK.enforce_day_limit()                         # the 2% daily loss rule, on the fresh marks
         if line:
@@ -1192,6 +1198,38 @@ def sell_step(name, day, minute):
     PAPER_SELL.mark(name, marks)
 
 
+SWEEP_DESK = {n: flowsweep.Desk(n, str(DATA / "live"), s["step"]) for n, s in INDICES.items()}
+
+
+def flow_sweeps(name, f, now):
+    """The day's liquidity-sweep trades on one Flow, from the candles closed by minute `now`."""
+    c5 = [c for c in f.view(5)["candles"] if c["t"] + 5 <= now]
+    c1 = [c for c in f.view(1)["candles"] if c["t"] + 1 <= now]
+    prev = flowsweep.prev_levels(f.folder, name, f.day) if f.day else None
+    return flowsweep.scan(c5, c1, prev, flowsweep.SPEC[name]), prev
+
+
+def sweep_step(name, day, minute, exps, chain, spot):
+    """After each 5-minute candle: sweeps on the futures' footprint, the index option bought on paper and on the phone."""
+    if demo() or not OF_ON or FLOW[name].day != day.isoformat():
+        return                                                # no live order flow today: nothing to read
+    trades, _ = flow_sweeps(name, FLOW[name], minute + 5)
+    exp, near = setup_expiry(name, day, exps), exps[0] if exps else None
+
+    def quote(e, k, kind):
+        if e == near and chain:
+            row = next((r for kk, r in (chain.get("oc") or {}).items() if abs(float(kk) - k) < 1e-6), None)
+            px = float(((row or {}).get(kind.lower()) or {}).get("last_price") or 0)
+            if px:
+                return px
+        return chain_quote(name, e, k, kind)[0]
+    alerts, marks = SWEEP_DESK[name].on_candle(day, trades, minute + 5, spot, exp, lot(name), quote, optionlab.display(name),
+                                               optionbacktest.costs)
+    for a in alerts:
+        emit(name, a)
+    PAPER.mark(name, marks)
+
+
 def emit(name, a):
     """One alert: the paper account takes it, the phones get it, the history keeps it."""
     t = a["trade"]
@@ -1205,7 +1243,9 @@ def emit(name, a):
         return
     t, label = a["trade"], optionlab.display(name)
     title = paper.action_text(did, label)
-    if a["kind"] == "entry" and BK is PAPER_SELL:
+    if a["kind"] == "entry" and a.get("push"):
+        body = a["push"]                                          # entry, stop-loss and target in the notification
+    elif a["kind"] == "entry" and BK is PAPER_SELL:
         body = f"Stop: premium ₹{t['sl']:,.1f} or a breakout · Target open (15:15)"
     elif a["kind"] == "entry":
         body = f"Stop {label} {t['sl']:,} (fixed) · Target open"
@@ -1446,11 +1486,14 @@ def orderflow_loop():
 def orderflow_view(name, tf, row, last):
     if demo():
         if name not in _flow_demo:
-            _flow_demo[name] = orderflow.demo_flow(name, lot(name), INDICES[name]["demo_spot"])
+            _flow_demo[name] = orderflow.demo_flow(name, lot(name), INDICES[name]["demo_spot"], sweep=True)
         v = _flow_demo[name].view(tf, row, last)
+        v["sweeps"], v["prev"] = flow_sweeps(name, _flow_demo[name], orderflow.CLOSE)
         v.update(live=False, feed="Demo data: a made-up session (no Dhan keys, or demo mode)", future=None)
         return v
     v = FLOW[name].view(tf, row, last)
+    now = datetime.now(IST)
+    v["sweeps"], v["prev"] = flow_sweeps(name, FLOW[name], now.hour * 60 + now.minute)
     sid, exp = FUT_IDS.get(name, (None, None))
     mode, why = OF_STREAM.mode()
     if not OF_ON:

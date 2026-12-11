@@ -316,6 +316,25 @@ under `OPT_DATA_DIR/orderflow/`, so a restart in the day carries on; the last te
 off, set `OPT_ORDERFLOW=0`. With no keys, or `--demo`, a made-up session is shown instead. Code: `orderflow.py`;
 the feed is `stream.py` and `wsclient.py`, copied from `_trade`.
 
+## Liquidity sweep alert (`flowsweep.py`): order flow, with entry, stop-loss and target
+
+On the **Order flow** tab, above the chart, and as a phone alert. Read on the near-month **futures** (the chart's prices):
+
+- **Levels where stops sit:** yesterday's futures high and low (from yesterday's saved order-flow file), the opening range
+  (9:15–9:30) and the day's swing highs and lows (a 5-minute high or low beyond the two candles each side). A level counts
+  once: when it's broken it's gone.
+- **Long** (short is the mirror image), on a closed 5-minute candle from 9:30 to 14:30: its low runs at least 3 points
+  (BANK NIFTY 8) under such a level and it closes back above it, in the top half of its range; and the footprint shows
+  buyers won: delta > 0 and either at least 10% of the candle's volume or a ▲ buy imbalance in the candle's lower half.
+- **Entry** the candle's close. **Stop-loss** 5 points (BANK NIFTY 12) past the wick; at least 10 points of risk (25), and
+  no trade when the risk is over 50 (120). **Target** 2 × the risk. Out at the first 1-minute candle that touches the stop
+  or the target (both in one minute: the stop), else 15:15. At most 2 a day for each index, one at a time.
+- **Paper and phone:** the option-buying paper account buys the at-the-money call (long) or put (short) of the next
+  expiry that isn't today; the phone alert gives the futures' entry, stop-loss and target and the option's price with a
+  rough stop and target (a delta of 0.5). The chart draws E / SL / T lines from the entry to the exit. Setup key `osw`.
+- **Untested:** Dhan keeps no order-flow history, so it can't be backtested. Its record is the paper account. The demo
+  session has one sweep planted at 9:30 to show how it looks.
+
 ## Paper trading account
 The **Paper account** tab is a pretend account that takes every live trade alert, for NIFTY and BANK NIFTY, with fake money.
 Nothing is sent to Dhan.
@@ -346,6 +365,7 @@ Nothing is sent to Dhan.
 - `paper.py`: the paper trading accounts (index options, shares, stock options).
 - `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).
 - `webpush.py`: phone notifications (a copy of `_trade/webpush.py`; needs python3-cryptography, which the installer adds).
+- `flowsweep.py`: the liquidity-sweep alert on the order flow (levels, rules, entry / stop-loss / 2R target, live desk).
 - `orderflow.py`: order flow / footprint (classification, candles, imbalances, profile, demo day); `stream.py`, `wsclient.py`: Dhan's live feed (copies from `_trade`).
 - `gex.py`: dealer gamma (a copy of `_scanner/gex.py`'s analysis, so this app stands alone).
 - `static/index.html`: the page; `static/manifest.webmanifest`, `static/sw.js`, `static/icon.*`: the home-screen app.
