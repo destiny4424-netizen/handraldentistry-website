@@ -19,6 +19,7 @@ main() {
 
   if [ "${1:-}" = "--install" ]; then
     sync_files
+    ensure_pkgs
     systemctl enable handral-clinic.service handral-clinic-update.timer \
       handral-clinic-backup.timer >/dev/null
     systemctl restart handral-clinic.service
@@ -31,9 +32,25 @@ main() {
     return 1
   fi
 
+  ensure_pkgs
   update_code
   keep_imports
   watchdog
+}
+
+# Tools for Ortho Assess email reports (reading report PDFs, writing the report PDF).
+# Checked every run; installed only when missing, and the next run tries again if apt is busy.
+ensure_pkgs() {
+  local p missing=""
+  for p in poppler-utils python3-pil python3-reportlab; do
+    dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"
+  done
+  [ -z "$missing" ] && return 0
+  log "Installing$missing"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get install -y -qq $missing >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq $missing >/dev/null 2>&1; } \
+    || log "Could not install$missing yet; will try again."
+  return 0
 }
 
 log() { echo "$*"; }
