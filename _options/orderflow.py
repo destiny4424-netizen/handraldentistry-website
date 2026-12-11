@@ -357,9 +357,10 @@ def reading(v, candles):
 
 
 # -- demo: a made-up day fed through the same code, so the page and the maths can be checked without Dhan
-def demo_flow(name, lot, spot, until=None, seed=7):
+def demo_flow(name, lot, spot, until=None, seed=7, sweep=False):
     """A Flow filled with a pretend session from 9:15 to `until` (minute of day; default 15:30), one packet a
-    second: a random walk with trend spells, where buyers lift offers more in up spells."""
+    second: a random walk with trend spells, where buyers lift offers more in up spells. sweep=True plants a
+    liquidity sweep in the 9:30 candle: sold under the opening range's low, then bought back above it."""
     rnd = random.Random(seed + (1 if name == "BANKNIFTY" else 0))
     f = Flow(name, lot)
     day = datetime(2026, 12, 4, tzinfo=IST)
@@ -367,15 +368,29 @@ def demo_flow(name, lot, spot, until=None, seed=7):
     step = 0.6 if name == "NIFTY" else 1.6
     spread = 0.5 if name == "NIFTY" else 1.2
     px, vol, drift, end = spot, 0, 0.0, until or CLOSE
+    or_low, plan = None, None
     for s in range((end - OPEN) * 60):
         if s % 600 == 0:
             drift = rnd.choice((-1, -0.5, 0, 0.5, 1)) * step * 0.12
         up = rnd.random() < 0.5 + drift / step
         mv = rnd.random() * step
         px = round(round((px + (mv if up else -mv)) / tick) * tick, 2)
+        trade_up = rnd.random() < 0.5 + 2 * drift / step
+        size = rnd.choice((0, 1, 1, 2, 2, 3, 5, 8))
+        if s < 15 * 60:
+            or_low = px if or_low is None else min(or_low, px)
+        elif sweep and s < 20 * 60:                # the planted sweep: 90 s down through the low, then bought back
+            if plan is None:
+                dip = 6 if name == "NIFTY" else 15
+                plan = (px, or_low - dip, or_low + max(12 if name == "NIFTY" else 30, 0.55 * (px - or_low)))
+            a, low, back = plan
+            k = s - 15 * 60
+            px = round(round((a + (low - a) * k / 90 if k < 90 else low + (back - low) * (k - 90) / 209) / tick) * tick, 2)
+            trade_up = k >= 90
+            size = size if k < 90 else size * 3
         bid, ask = round(px - spread / 2, 2), round(px + spread / 2, 2)
-        trade = ask if (rnd.random() < 0.5 + 2 * drift / step) else bid
-        vol += lot * rnd.choice((0, 1, 1, 2, 2, 3, 5, 8))
+        trade = ask if trade_up else bid
+        vol += lot * size
         bq = [lot * rnd.randint(1, 30) for _ in range(5)]
         aq = [lot * rnd.randint(1, 30) for _ in range(5)]
         if drift > 0:
