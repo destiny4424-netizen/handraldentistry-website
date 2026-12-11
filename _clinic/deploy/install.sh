@@ -25,7 +25,7 @@ main() {
   step "Installing packages"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq git python3 curl ca-certificates >/dev/null
+  apt-get install -y -qq git python3 curl ca-certificates poppler-utils python3-pil python3-reportlab >/dev/null
 
   step "Creating the clinic user and data folder"
   id clinic >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin clinic

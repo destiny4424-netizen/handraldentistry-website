@@ -28,6 +28,8 @@ same logins; each login sees only its own cases (kept in ortho.db next to clinic
   POST /api/ortho/inbox-key         make this login's inbox key (for the iPhone share shortcut)
   POST /api/ortho/inbox             a report PDF from the share shortcut (Bearer <inbox key>)
   GET  /api/ortho/inbox(/file?id=)  waiting reports / download one; POST /api/ortho/inbox/done
+  GET/POST /api/ortho/mail          report PDFs emailed to yourself are assessed by Claude and answered
+                                    with a report (ortho_mail.py; Gmail app password; doctor's login)
 
 Settings (environment):
   CLINIC_DB       database file   (default ./clinic.db)
@@ -809,6 +811,77 @@ def ortho_inbox_done(h, con, q):
     h.send_json(200, {"ok": True})
 
 
+# ── Ortho Assess by email: report PDFs sent to yourself are assessed and answered ──
+MAIL = None   # ortho_mail.Watcher, started in main()
+
+
+def _mail_cfg():
+    con = db()
+    try:
+        v = meta_get(con, "ortho_mail")
+        return json.loads(v) if v else None
+    finally:
+        con.close()
+
+
+def _mail_inbox(owner, name, data):
+    oc = odb()
+    try:
+        oc.execute("INSERT INTO inbox(id,owner,name,mime,body,size,created) VALUES(?,?,?,?,?,?,?)",
+                   (secrets.token_hex(10), owner, (name or "report.pdf")[:120], "application/pdf", data, len(data), time.time()))
+        oc.commit()
+    finally:
+        oc.close()
+
+
+def _mail_key():
+    con = db()
+    try:
+        return meta_get(con, "anthropic_key") or ""
+    finally:
+        con.close()
+
+
+def _mail_state(con):
+    import ortho_mail
+    c = _mail_cfg() or {}
+    return {"email": c.get("email", ""), "on": bool(c.get("on")), "has_password": bool(c.get("pw")),
+            "ai_key": bool(meta_get(con, "anthropic_key")), "missing": ortho_mail.deps_missing(),
+            "last_check": MAIL.status["last_check"] if MAIL else None, "last_error": MAIL.status["last_error"] if MAIL else "not running",
+            "recent": MAIL.recent() if MAIL else []}
+
+
+def ortho_mail_get(h, con, q):
+    h.auth(con, admin=True)
+    h.send_json(200, _mail_state(con))
+
+
+def ortho_mail_post(h, con, q):
+    import ortho_mail
+    u = h.auth(con, admin=True)
+    b = h.read_json()
+    old = _mail_cfg() or {}
+    addr = (b.get("email") if b.get("email") is not None else old.get("email", "")).strip().lower()
+    pw = re.sub(r"\s+", "", b.get("password") or "") or old.get("pw", "")
+    on = bool(b.get("on"))
+    if on:
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", addr):
+            raise ApiError(400, "Enter your Gmail address")
+        if not pw:
+            raise ApiError(400, "Enter the Gmail app password")
+        if b.get("password") or addr != old.get("email"):
+            try:
+                ortho_mail.check_login(addr, pw)
+            except Exception as e:
+                raise ApiError(400, "Gmail did not accept this address and app password (%s)" % str(e)[:120])
+    since = old.get("since") if old.get("on") and addr == old.get("email") else time.time() - 86400
+    meta_set(con, "ortho_mail", json.dumps({"email": addr, "pw": pw, "on": on, "owner": u["id"], "since": since}))
+    con.commit()
+    if MAIL:
+        MAIL.wake.set()
+    h.send_json(200, _mail_state(con))
+
+
 def ortho_blob_delete(h, con, q):
     u = h.auth(con)
     keys = h.read_json().get("keys")
@@ -847,6 +920,8 @@ ROUTES = {
     ("GET", "/api/ortho/inbox"): ortho_inbox_list,
     ("GET", "/api/ortho/inbox/file"): ortho_inbox_file,
     ("POST", "/api/ortho/inbox/done"): ortho_inbox_done,
+    ("GET", "/api/ortho/mail"): ortho_mail_get,
+    ("POST", "/api/ortho/mail"): ortho_mail_post,
 }
 
 
@@ -868,6 +943,13 @@ def main():
         return
     init_db()
     init_ortho_db()
+    global MAIL
+    try:
+        import ortho_mail
+        MAIL = ortho_mail.Watcher(_mail_cfg, _mail_inbox, _mail_key, ORTHO_DB)
+        MAIL.start()
+    except Exception as e:  # the rest of the server runs without it
+        print("Ortho Assess email reports not started: %r" % (e,), flush=True)
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     print("Handral Clinic server on http://%s:%d (db %s)" % (HOST, PORT, DB_PATH), flush=True)
