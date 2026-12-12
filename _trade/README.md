@@ -786,3 +786,31 @@ This setup comes from the owner's notes of Shubham Pundir's reel "Daily candle s
   - If the next level is under 1R away, there is no trade.
 - **Index rules:** these apply as for every setup: the stop counts only on a 5-minute close, odds, alerts, ATM option, no new trade after 3:00.
 - **Backtest:** the Index backtest has a "Liquidity sweeps" row for it.
+
+## Index: BOS + FVG golden pocket, and which setups fit the day (12 Dec 2026)
+
+This setup comes from the owner's notes of Faizan Khan's reel "80-second FVG strategy" (`indexsetup.fvg_setups`, 5-minute candles):
+
+1. **Break of structure (BOS):** a candle closes above the last swing high (below the last swing low for sells). Swing points use 2 candles each side, and yesterday's swings count.
+2. **Fibonacci:** drawn from the leg's swing low to its high. The high keeps running until the pullback starts.
+3. **Golden pocket:** a fair value gap inside the leg (candle 1's high below candle 3's low) must overlap the 0.618–0.65 retracement.
+
+**The trade:**
+- Entry at the 0.618 level when price pulls back to it.
+- Stop 0.1 ATR past the FVG, counted on a 5-minute close.
+- Target the leg's high, which must be at least 1.5R away.
+- If a candle closes past the FVG (or past 0.786 when there is no FVG) before the fill, the setup is off.
+
+**Which setups fit the day** (owner: "make sure which setup will fit on that day to trade"; `day_type` and `fits`). At 9:15 each index's day is classed using only what is known then:
+- **Trend day likely:** yesterday's CPR is in the narrowest 30% of the last 20 sessions, or the index opened outside yesterday's range.
+- **Range day likely:** the CPR is in the widest 30% and the gap is under 0.3%.
+- **Normal day:** everything else.
+
+Until the backtest has enough trades, a rule decides:
+- On trend days, breakouts and momentum setups fit (level breakouts, crosses, noise momentum, HTF-KLB, BOS + FVG).
+- On range days, reversals fit (liquidity sweeps).
+- On normal days, every setup fits.
+
+Once the Index backtest has 10 or more trades of a setup on that kind of day, its average result decides instead. The backtest card shows a "which setup fits which day" table.
+
+A confirmed setup that doesn't fit the day becomes a skip, with the reason. The screen shows each day's type, its reasons, and which setups fit. Alerts carry the fit line. Every new index setup just needs a kind in `KIND_NAME` and `FAMILY` to go through the same check.

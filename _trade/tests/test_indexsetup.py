@@ -219,3 +219,75 @@ class Sweep(unittest.TestCase):
         self.assertEqual(ev["status"], "confirmed")
         self.assertEqual(ev["tgt"], 110)
         self.assertLess(ev["sl"], 99)
+
+
+class Fvg(unittest.TestCase):
+    """12 Dec 2026: break of structure + Fibonacci golden pocket + fair value gap (5-minute)."""
+    def make(self, today_rows):
+        from datetime import date, datetime as _dt
+        self.d = date(2026, 12, 11)
+        out = []
+        t0 = int(_dt(2026, 12, 10, 9, 15, tzinfo=indexsetup.IST).timestamp())
+        for i in range(40):
+            out.append({"t": t0 + 300 * i, "o": 100, "h": 100.2, "l": 99.8, "c": 100, "v": 0})
+        t1 = int(_dt(2026, 12, 11, 9, 15, tzinfo=indexsetup.IST).timestamp())
+        for i, (o, h, l, c) in enumerate(today_rows):
+            out.append({"t": t1 + 300 * i, "o": o, "h": h, "l": l, "c": c, "v": 0})
+        return out
+
+    ROWS = [(100, 100.5, 99.5, 100), (100, 101, 99.8, 100.8), (100.8, 102, 100.6, 101.8), (101.8, 101.9, 100.5, 100.7),
+            (100.7, 100.9, 99.6, 99.8), (99.8, 99.9, 98.2, 98.4), (98.4, 98.5, 97.8, 98.0), (98.0, 98.9, 97.9, 98.8),
+            (98.8, 99.6, 98.7, 99.5), (99.5, 101.8, 99.4, 101.6), (101.6, 102.6, 100.2, 102.5),    # BOS over 102, FVG 99.6-100.2
+            (102.5, 103.5, 102.4, 103.4), (103.4, 103.6, 103.0, 103.1), (103.1, 103.2, 102.0, 102.1), (102.1, 102.2, 101.2, 101.3)]
+
+    def test_waiting_then_entry_at_0618(self):
+        ev = [e for e in indexsetup.fvg_setups(self.make(self.ROWS), self.d) if e["dir"] == 1]
+        self.assertEqual(ev[0]["status"], "waiting")
+        self.assertIn("0.618", ev[0]["why"])
+        rows = self.ROWS + [(101.3, 101.4, 99.95, 100.4)]
+        ev = [e for e in indexsetup.fvg_setups(self.make(rows), self.d) if e["dir"] == 1][0]
+        self.assertEqual(ev["status"], "confirmed")
+        self.assertAlmostEqual(ev["entry"], 103.6 - 0.618 * (103.6 - 97.8), places=1)
+        self.assertLess(ev["sl"], 99.6)                                         # just below the FVG
+        self.assertEqual(ev["tgt"], 103.6)                                      # the leg's high
+        self.assertGreaterEqual(ev["rr"], 1.5)
+
+    def test_close_through_the_fvg_first_is_off(self):
+        rows = self.ROWS + [(101.3, 101.4, 99.0, 99.1)]                          # filled at 0.618 but closed under the stop
+        ev = [e for e in indexsetup.fvg_setups(self.make(rows), self.d) if e["dir"] == 1][0]
+        self.assertEqual(ev["status"], "fake-out")
+
+    def test_no_bos_no_setup(self):
+        flat = [(100, 100.3, 99.7, 100)] * 20
+        self.assertEqual([e for e in indexsetup.fvg_setups(self.make(flat), self.d) if e["dir"] == 1], [])
+
+
+class DayFit(unittest.TestCase):
+    def test_rule_until_the_backtest_has_enough(self):
+        trend, rng, normal = {"type": "trend"}, {"type": "range"}, {"type": "normal"}
+        self.assertTrue(indexsetup.fits("fvg", trend)["ok"])
+        self.assertFalse(indexsetup.fits("sweep", trend)["ok"])
+        self.assertTrue(indexsetup.fits("sweep", rng)["ok"])
+        self.assertFalse(indexsetup.fits("level", rng)["ok"])
+        self.assertTrue(indexsetup.fits("sweep", normal)["ok"])
+        table = {"trend": {"sweep": {"n": 12, "avg_r": 0.3}, "fvg": {"n": 4, "avg_r": -1}}}
+        f = indexsetup.fits("sweep", trend, table)
+        self.assertTrue(f["ok"])
+        self.assertEqual(f["src"], "backtest")
+        self.assertEqual(indexsetup.fits("fvg", trend, table)["src"], "rule")   # 4 trades: too few, the rule stays
+
+    def test_day_type_from_the_open(self):
+        from datetime import date, datetime as _dt
+        bars = []
+        for k in range(22):
+            d = date(2026, 11, 2) + __import__("datetime").timedelta(days=k)
+            t0 = int(_dt(d.year, d.month, d.day, 9, 15, tzinfo=indexsetup.IST).timestamp())
+            w = 1 + (k % 5)
+            for i in range(25):
+                bars.append({"t": t0 + 900 * i, "o": 100, "h": 100 + w, "l": 100 - w, "c": 100, "v": 0})
+        today = date(2026, 11, 2) + __import__("datetime").timedelta(days=21)
+        lv = indexsetup.day_levels(bars, today)
+        self.assertEqual(indexsetup.day_type(bars, today, dict(lv, open=lv["pdh"] + 5))["type"], "trend")   # opened above PDH
+        dt = indexsetup.day_type(bars, today, lv)
+        self.assertIn(dt["type"], ("trend", "range", "normal"))
+        self.assertTrue(dt["why"])

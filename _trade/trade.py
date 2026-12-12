@@ -52,7 +52,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "12 Dec 2026 · Index: liquidity sweep of yesterday's high, low and 50% (15-min)"
+VERSION = "12 Dec 2026 · Index: BOS + FVG golden pocket, and which setups fit the day (trend, range or normal)"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1520,7 +1520,7 @@ def index_once(alert=False):
                 out.append({"sym": ul, "name": name, "key": k, "error": d["error"], "rows": []})
                 continue
             bars = [{"t": r[0], "o": r[1], "h": r[2], "l": r[3], "c": r[4], "v": r[5] or 0} for r in d.get("rows", [])]
-            v = indexsetup.analyse(ul, bars, now(), ltp_of(k))
+            v = indexsetup.analyse(ul, bars, now(), ltp_of(k), fit=(bt_state("index")["result"] or {}).get("fit"))
         except Exception as e:
             traceback.print_exc()
             out.append({"sym": ul, "name": name, "key": k, "error": str(e), "rows": []})
@@ -1567,6 +1567,8 @@ def index_alerts(views):
             if r.get("opt"):
                 o = r["opt"]
                 lines.append(f"{o['label']}: buy ~{o['entry']:,.2f} · SL {o['sl']:,.2f} · T1 {o['t1']:,.2f} · T2 {o['t2']:,.2f}")
+            if r.get("fit"):
+                lines.append(f"Fits today ({(v.get('daytype') or {}).get('name', '')}): {r['fit']['why']}")
             ALERTS.notify("index", f"{v['name']}: {r['side']} setup confirmed ({r['name'].split(' + ')[0]})",
                           "\n".join(lines), url=alert_url("index", v["sym"]))
 

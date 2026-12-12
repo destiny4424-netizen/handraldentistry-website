@@ -674,6 +674,10 @@ function check(ok, what) {
     ixRows.every(([v, , , g]) => v !== 'trade' || g !== 'avoid'), `index: every setup has a verdict, and a trade never has odds that say avoid (${ixRows.length} setups)`);
   const doneNotes = await page.evaluate(() => (S.ixList || []).filter(r => r.verdict === 'done').map(r => (r.alert || {}).text || ''));
   check(doneNotes.every(t => /Alert sent|No alert/.test(t)), `index: every finished setup says whether an alert was sent (${doneNotes.length})`);
+  const dayTxt = await page.$$eval('#scBody .ix-day', els => els.map(e => e.textContent));
+  const fitRows = await page.evaluate(() => (S.ixList || []).filter(r => ['trade', 'running', 'watch'].includes(r.verdict)).map(r => !!(r.fit && r.fit.why)));
+  check(dayTxt.length === 2 && dayTxt.every(t => /(Today|That day): (Trend day likely|Range day likely|Normal day)/.test(t) && /Fits:/.test(t)) && fitRows.every(Boolean),
+    `index: each index says what kind of day it is and which setups fit it; each live setup says if it fits (${fitRows.length})`);
   const segFits = await page.$eval('#scSeg', e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().height < 110);
   check(segFits, 'screener: eight segments fit in two rows on the phone');
   await shot('28c-index');

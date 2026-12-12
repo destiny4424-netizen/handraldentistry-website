@@ -214,12 +214,20 @@ def index_bt(bars_by_ul, analyse, job=lambda s: None):
                     trades.append({"day": d.isoformat(), "sym": name, "side": r["side"], "name": r["name"],
                                    "group": level_group(str(r["name"]).split(" + ")[0]), "confluence": " + " in str(r["name"]),
                                    "at": r.get("at") or "", "entry": r.get("entry"), "sl": r.get("sl"), "tgt": r.get("t1"),
-                                   "r": r["r"], "status": r.get("state") or "", "grade": g})
+                                   "r": r["r"], "status": r.get("state") or "", "grade": g, "setup": r.get("setup"),
+                                   "daytype": (v.get("daytype") or {}).get("type") or "normal"})
     groups = ([(n, (lambda t, n=n: t["sym"] == n)) for _s, n in bars_by_ul] + by_name(trades, "group")
-              + [("Liquidity sweeps (yesterday's high / low / 50%)", lambda t: "Sweep of" in str(t["name"])),
+              + [("On trend days", lambda t: t["daytype"] == "trend"), ("On range days", lambda t: t["daytype"] == "range"),
+                 ("On normal days", lambda t: t["daytype"] == "normal"),
+                 ("BOS + FVG golden pocket", lambda t: t.get("setup") == "fvg"),
+                 ("Liquidity sweeps (yesterday's high / low / 50%)", lambda t: "Sweep of" in str(t["name"])),
                  ("Two levels at once (confluence)", lambda t: t["confluence"]),
                  ("Odds: good", lambda t: t["grade"] == "good"), ("Odds: ok", lambda t: t["grade"] == "ok")] + _sides())
-    return summary(trades, groups)
+    fit = {}                                            # {day type: {setup kind: stats}}: which setup fits which day
+    for t in trades:
+        if t.get("r") is not None and t.get("setup"):
+            fit.setdefault(t["daytype"], {}).setdefault(t["setup"], []).append(t)
+    return summary(trades, groups, {"fit": {d: {k: _st(v) for k, v in ks.items()} for d, ks in fit.items()}})
 
 
 # ---- News ----------------------------------------------------------------------------------------------------
