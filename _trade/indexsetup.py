@@ -429,7 +429,16 @@ def analyse(sym, bars5, now, ltp=None, odds_n=3000, fit=None):
         entry, sl, t1 = e["entry"], e["sl"], e["tgt"]
         t2 = e.get("t2") or round(t1 + 0.5 * (t1 - entry), 2)
         given_at = e["end_t"]
+        s = 1 if side == "BUY" else -1
         r.update(entry=entry, sl=sl, t1=t1, t2=t2, at=_hm(given_at), fit=fits(e["kind"], dt, fit))
+        held = given.after_noise(side, entry, sl, t1, t5_closed, given_at, now_ts)   # the morning noise: held to 10:00
+        if held:
+            if held["state"] != "go":
+                r.update(verdict="watch" if held["state"] == "hold" else "skip", why=held["why"])
+                rows.append(r)
+                continue
+            entry, given_at = held["entry"], held["at"]
+            r.update(entry=entry, at=_hm(given_at), noise=held["why"])
         tr = {"side": side, "entry": entry, "sl": sl, "t1": t1, "t2": t2, "given_at": given_at, "in_given": given_at}
         st = given.follow(tr, t5_closed, forming, ltp, now_ts)
         r.update(state=st["status"], note=st["note"], r=st["r"], stop_now=st["stop"],
@@ -438,7 +447,6 @@ def analyse(sym, bars5, now, ltp=None, odds_n=3000, fit=None):
             r.update(verdict="done", why=st["status"])
             rows.append(r)
             continue
-        s = 1 if side == "BUY" else -1
         risk = abs(entry - sl)
         if tuple(int(x) for x in r["at"].split(":")) > LATEST:
             r.update(verdict="skip", why="confirmed after 3:00 PM: too late for a new trade")

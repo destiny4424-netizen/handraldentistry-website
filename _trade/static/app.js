@@ -1952,7 +1952,7 @@ function renderBest(el) {
   const a = v.intraday || [], b = v.swing || [];
   S.bestList = [...a, ...b];
   const done = v.done || [];
-  el.innerHTML = `<div class="bx-head">Intraday <button class="ghost sm" id="bestLog">📜 Log</button></div>${bxCards(a, 0, v.market === false ? 'Intraday setups show from 9:30 to 3:15 on market days.' : 'No intraday setup passes every check right now.')}
+  el.innerHTML = `${v.noise ? '<div class="small warn-t bx-noise">⏳ Morning noise: before 10:00 these are only shown, not given. At 10:00 the ones still on the list are given (and logged), from the price then.</div>' : ''}<div class="bx-head">Intraday <button class="ghost sm" id="bestLog">📜 Log</button></div>${bxCards(a, 0, v.market === false ? 'Intraday setups show from 9:30 to 3:15 on market days.' : 'No intraday setup passes every check right now.')}
     ${done.length ? `<div class="bx-done"><div class="muted small">Done today</div>${done.map(d => `<div class="bx-dn" data-bxl="${esc(d.sym)}|${d.side}"><b>${esc(d.sym)}</b> <span class="pill ${d.side === 'BUY' ? 'buy' : 'sell'}">${d.side}</span> <span class="muted small">given ${esc(d.given)}</span> <span class="${d.r > 0 ? 'up' : d.r < 0 ? 'down' : ''}">${esc(d.status)}${d.r !== null && d.r !== undefined ? ` ${d.r > 0 ? '+' : ''}${d.r}R` : ''}</span> <span class="muted small">log ›</span></div>`).join('')}</div>` : ''}
     <div class="bx-head">Swing</div>${bxCards(b, a.length, 'No swing setup passes every check today.')}
     ${v.at ? `<div class="muted small bx-at">Checked ${esc(v.at)} · tap a stock for its chart · a given trade stays until a 5-min candle closes past its stop, T2 or 3:15</div>` : ''}`;
@@ -1998,11 +1998,12 @@ function renderIndex(el) {
     const o = r.opt;
     return `<div class="item ix-row ix-${r.verdict}" data-ixi="${i}">
       <div class="sc-top"><span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span> <b>${ic} ${word}</b> <span class="small">${esc(r.name)}</span>
-        <span class="muted small">${r.at ? 'confirmed ' + esc(r.at) : r.broke ? 'broke ' + esc(r.broke) : ''}</span></div>
+        <span class="muted small">${r.at ? (r.noise ? 'given ' : 'confirmed ') + esc(r.at) : r.broke ? 'broke ' + esc(r.broke) : ''}</span></div>
       ${r.level ? `<div class="muted small">Level ${px(r.level)}${r.retested ? ` · retested ${esc(r.retested)}` : ''}${r.state && r.verdict !== 'done' ? ` · ${esc(r.state)}` : ''}${r.r !== null && r.r !== undefined ? ` · <b class="${r.r > 0 ? 'up' : 'down'}">${r.r > 0 ? '+' : ''}${r.r}R</b>` : ''}</div>` : ''}
-      ${['trade', 'running'].includes(r.verdict) ? lv : ''}
+      ${['trade', 'running', 'watch'].includes(r.verdict) ? lv : ''}
+      ${r.noise ? `<div class="small ob-noise">⏳ ${esc(r.noise)}</div>` : ''}
       ${r.verdict === 'trade' ? ixOdds(r.odds) : ''}
-      ${o && ['trade', 'running'].includes(r.verdict) ? `<div class="sc-opt">Option <b>${esc(o.label)}</b> <b class="bx-ltp" data-q="${esc(o.key)}">${px(S.quotes[o.key]?.ltp)}</b> · entry ${px(o.entry)} · SL <span class="down">${px(o.sl)}</span> · T1 <span class="up">${px(o.t1)}</span> · T2 <span class="up">${px(o.t2)}</span>${o.lot ? ` · lot ${o.lot}` : ''} <span class="muted">(Δ ${o.delta})</span></div>` : ''}
+      ${o && ['trade', 'running', 'held'].includes(r.verdict) ? `<div class="sc-opt">Option <b>${esc(o.label)}</b> <b class="bx-ltp" data-q="${esc(o.key)}">${px(S.quotes[o.key]?.ltp)}</b> · entry ${px(o.entry)} · SL <span class="down">${px(o.sl)}</span> · T1 <span class="up">${px(o.t1)}</span> · T2 <span class="up">${px(o.t2)}</span>${o.lot ? ` · lot ${o.lot}` : ''} <span class="muted">(Δ ${o.delta})</span></div>` : ''}
       ${r.fit && ['trade', 'running', 'watch'].includes(r.verdict) ? `<div class="small ${r.fit.ok ? 'up' : 'down'}">${r.fit.ok ? '✅ Fits today' : '⛔ Not today'}: ${esc(r.fit.why)}</div>` : ''}
       ${r.alert ? `<div class="small ${r.alert.sent ? 'up' : 'muted'}">${esc(r.alert.text)}</div>` : ''}
       <div class="small ${r.verdict === 'skip' ? 'muted' : ''}">${esc(r.why || '')}${r.note ? ` · <span class="warn-t">${esc(r.note)}</span>` : ''}</div>
@@ -2027,7 +2028,7 @@ function renderIndex(el) {
       ${!rows.some(r => r.verdict !== 'skip') && !ix.error ? '<div class="muted small sc-empty">No setup has broken a level today yet.</div>' : ''}
       ${skips.length ? `<details class="ix-skip"><summary class="muted small">Skipped (${skips.length}): fake-outs, ran away, odds say avoid…</summary><div class="list">${skips.map(r => row(ix, r)).join('')}</div></details>` : ''}
     </div>`;
-  }).join('') + `<div class="muted small sc-day">${v.at ? `Checked ${esc(v.at)}, every minute in market hours. ` : ''}Setups: opening range, yesterday's high / low / close, last week's high / low, swings, CPR, pivots R1 / S1 and 50/200 EMA crosses (each must break on a 15-min close, be retested and hold, then confirm), HTF-KLB, the noise-area momentum, BOS + FVG golden pocket (5-min break of structure, pullback to the 0.618–0.65 Fib inside a fair value gap; stop past the FVG, target the leg's high), and the liquidity sweep (a 15-min candle pokes past yesterday's high, low or 50% and closes back; confirmed by a close past the sweep candle within an hour; stop past the sweep, targets the next of those levels). Which setups fit today: a trend day (narrow CPR or opened outside yesterday's range) lets breakouts and momentum through, a range day (wide CPR, small gap) lets reversals through; once the Index backtest has 10+ trades of a setup on that kind of day, its results decide. Stop only on a 5-min close; T1 moves it to cost; no new trade after 3:00, out at 3:15; not chased past 0.6R; both sides at once = no trade. Odds: the rest of the day replayed 3,000 times on the index's 5-min candles. Option: at the money, nearest expiry with 2+ days left; its levels = index distance × delta.</div>`;
+  }).join('') + `<div class="muted small sc-day">${v.at ? `Checked ${esc(v.at)}, every minute in market hours. ` : ''}Setups: opening range, yesterday's high / low / close, last week's high / low, swings, CPR, pivots R1 / S1 and 50/200 EMA crosses (each must break on a 15-min close, be retested and hold, then confirm), HTF-KLB, the noise-area momentum, BOS + FVG golden pocket (5-min break of structure, pullback to the 0.618–0.65 Fib inside a fair value gap; stop past the FVG, target the leg's high), and the liquidity sweep (a 15-min candle pokes past yesterday's high, low or 50% and closes back; confirmed by a close past the sweep candle within an hour; stop past the sweep, targets the next of those levels). Which setups fit today: a trend day (narrow CPR or opened outside yesterday's range) lets breakouts and momentum through, a range day (wide CPR, small gap) lets reversals through; once the Index backtest has 10+ trades of a setup on that kind of day, its results decide. <b>Morning noise:</b> nothing is given before 10:00; a setup that confirms earlier is held and given at 10:00 from the 10:00 price only if no 5-min candle closed past its stop, it didn't reach T1 and it isn't more than 0.6R past the entry (the backtest does the same). Stop only on a 5-min close; T1 moves it to cost; no new trade after 3:00, out at 3:15; not chased past 0.6R; both sides at once = no trade. Odds: the rest of the day replayed 3,000 times on the index's 5-min candles. Option: at the money, nearest expiry with 2+ days left; its levels = index distance × delta.</div>`;
 }
 // ---- a backtest card on every strategy (stratbt.py; owner, 11 Dec 2026: "keep [it] on all strategies so we can improvise")
 const BT_INFO = {
@@ -2090,7 +2091,7 @@ function renderOpenb(el) {
   if (!v) { el.innerHTML = '<div class="muted">Checking the 9:15 and 9:20 candles…</div>'; return; }
   if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
   S.obList = [];
-  const TAG = {trade: ['✅', 'Trade'], running: ['🏃', 'Running (T1 done, trailing)'], done: ['🏁', 'Done'], weak: ['▫️', 'Filters not met'], skip: ['⛔', 'Skip']};
+  const TAG = {trade: ['✅', 'Trade'], running: ['🏃', 'Running (T1 done, trailing)'], done: ['🏁', 'Done'], weak: ['▫️', 'Filters not met'], skip: ['⛔', 'Skip'], held: ['⏳', 'Held to 10:00 (morning noise)'], noise: ['🌫️', 'No trade: the morning noise']};
   const rule = v.rule || {t1_r: 2, sides: {}};
   const dayName = v.day ? new Date(v.day + 'T00:00').toLocaleDateString('en-IN', {weekday: 'short', day: 'numeric', month: 'short'}) : '';
   const row = r => {
@@ -2107,6 +2108,7 @@ function renderOpenb(el) {
       <div class="small">${esc(r.status || '')}${res !== null && res !== undefined ? ` · <b class="${res > 0 ? 'up' : 'down'}">${res > 0 ? '+' : ''}${res}R</b>${r.r === null ? ' now' : ''}` : ''}</div>
       ${r.verdict === 'trade' ? ixOdds(r.odds) : ''}
       ${o && ['trade', 'running'].includes(r.verdict) ? `<div class="sc-opt">Option <b>${esc(o.label)}</b> <b class="bx-ltp" data-q="${esc(o.key)}">${px(S.quotes[o.key]?.ltp)}</b> · entry ${px(o.entry)} · SL <span class="down">${px(o.sl)}</span> · T1 <span class="up">${px(o.t1)}</span>${o.lot ? ` · lot ${o.lot}` : ''}</div>` : ''}
+      ${r.noise ? `<div class="small ob-noise">⏳ ${esc(r.noise)}</div>` : ''}
       ${r.skip || r.avoid ? `<div class="small muted">Skipped: ${esc(r.skip || r.avoid)}</div>` : ''}
       ${r.alert ? `<div class="small ${r.alert.sent ? 'up' : 'muted'}">${esc(r.alert.text)}</div>` : ''}
       ${r.verdict === 'trade' ? `<div class="bx-btns"><button class="${r.side === 'BUY' ? 'b-buy' : 'b-sell'}" data-obs="${i}">${r.side === 'BUY' ? 'Buy' : 'Sell'} stock</button>${o && o.key ? `<button class="b-buy" data-obo="${i}">Buy ${esc(o.label.split(' ').slice(-2).join(' '))}</button>` : ''}</div>` : ''}
@@ -2114,7 +2116,7 @@ function renderOpenb(el) {
     </div>`;
   };
   const rows = v.rows || [], skips = rows.filter(r => r.verdict === 'skip'), weaks = rows.filter(r => r.verdict === 'weak');
-  const groups = [['trade', 'Trade now'], ['running', 'Running'], ['done', v.live ? 'Done today' : `Done on ${dayName} (the last session)`]];
+  const groups = [['trade', 'Trade now'], ['running', 'Running'], ['held', 'Held to 10:00: the morning noise'], ['done', v.live ? 'Done today' : `Done on ${dayName} (the last session)`], ['noise', 'Did not hold through the morning noise']];
   const bt = v.bt || {}, R = bt.result;
   const btCard = `<div class="card ob-bt"><div class="section-title">Backtest: is this setup worth it?</div>
     ${bt.running ? `<div class="muted small">Running… ${esc(bt.job || '')}</div>` : `<button class="ghost sm" id="obRunBt">${R ? 'Run again' : 'Run the backtest'}</button>`}
@@ -2122,6 +2124,7 @@ function renderOpenb(el) {
     ${R ? `<div class="muted small">${R.stocks} good-volume F&amp;O stocks · ${R.days} sessions (${esc(R.from)} to ${esc(R.to)}) · run ${esc(R.at)} · after costs (0.05% a trade)</div>
       <div class="ob-tbl"><table><tr><th></th><th>Trades</th><th>T1 hit</th><th>Avg 2R</th><th>Avg 1R</th><th>PF</th></tr>
       ${Object.entries(R.stats || {}).map(([k, x]) => obStats(k, x, rule)).join('')}</table></div>
+      ${R.noise ? `<div class="small">Morning noise: ${R.noise.kept} of ${R.noise.signals} signals held to 10:00 and were given then; the rows above are those. The last row is the same sector + volume signals taken at 9:25 without waiting, to compare.</div>` : ''}
       ${(R.halves || []).length === 2 && R.halves[0].n && R.halves[1].n ? `<div class="small">Sector + vol, split in two (same rule, different weeks): first half ${R.halves[0].n} trades ${(rule.t1_r === 1 ? R.halves[0].r1 : R.halves[0]).avg_r}R a trade, second half ${R.halves[1].n} trades ${(rule.t1_r === 1 ? R.halves[1].r1 : R.halves[1]).avg_r}R. ${((rule.t1_r === 1 ? R.halves[0].r1 : R.halves[0]).avg_r > 0) === ((rule.t1_r === 1 ? R.halves[1].r1 : R.halves[1]).avg_r > 0) ? 'Both halves agree.' : '<span class="warn-t">The halves disagree: the edge may be luck.</span>'}</div>` : ''}
       <div class="small ob-rule"><b>The desk goes by:</b> Trade only with the sector and the 9:15 volume strong · T1 at <b>${rule.t1_r === 1 ? '1R' : '2R'}</b>${rule.from_bt ? ' (the better one on those trades)' : ' (too few sector + volume trades yet to choose)'}
         ${['BUY', 'SELL'].map(sd => { const x = (rule.sides || {})[sd]; return x ? ` · ${sd === 'BUY' ? 'buys' : 'sells'}: ${x.ok ? 'alert' : '<span class="down">no alert</span>'} (${x.avg_r > 0 ? '+' : ''}${x.avg_r}R over ${x.n})` : ` · ${sd === 'BUY' ? 'buys' : 'sells'}: alert (too few trades to judge)`; }).join('')}</div>
@@ -2134,7 +2137,7 @@ function renderOpenb(el) {
     ${skips.length ? `<details class="ix-skip"><summary class="muted small">Skipped (${skips.length}): stop too wide or odds say avoid</summary><div class="list">${skips.map(row).join('')}</div></details>` : ''}
     ${btCard}
     <div class="muted small sc-day">${v.at ? `Checked ${esc(v.at)} (${v.checked} good-volume F&amp;O stocks), every minute in market hours. ` : ''}<b>From the video:</b> the 9:15 and 9:20 five-minute candles both close above the previous 2 days' high; sector strong too is a bonus; book half at 1:1–1:2, trail the rest on the 9 EMA.
-      <b>Added (the video's other rules weren't shown):</b> good-volume F&amp;O stocks only; sells are the mirror (below the 2-day low); entry at the 9:20 close; stop just past the opening low (high), at least 0.3% away, counted only on a 5-min close; stop wider than 2.5% = skip; half at T1 (1R or 2R, whichever the backtest found better), the rest out on a 5-min close back across the 9 EMA, or at 3:15. Sector strong = its F&amp;O stocks average ${'≥'}0.5% the same way by 9:25; volume strong = the 9:15 candle 1.5× its usual. <b>After the first backtest:</b> only those two together make a Trade and an alert. Odds: the rest of the day replayed 3,000 times on the stock's 5-min candles.</div>`;
+      <b>Added (the video's other rules weren't shown):</b> good-volume F&amp;O stocks only; sells are the mirror (below the 2-day low); entry at the 9:20 close; stop just past the opening low (high), at least 0.3% away, counted only on a 5-min close; stop wider than 2.5% = skip; half at T1 (1R or 2R, whichever the backtest found better), the rest out on a 5-min close back across the 9 EMA, or at 3:15. Sector strong = its F&amp;O stocks average ${'≥'}0.5% the same way by 9:25; volume strong = the 9:15 candle 1.5× its usual. <b>After the first backtest:</b> only those two together make a Trade and an alert. <b>Morning noise (12 Dec):</b> nothing is given before 10:00; a 9:25 signal is held and given at 10:00 from the 10:00 price only if no 5-min candle closed past the stop, T1 wasn't reached, and it isn't more than 0.6R past the entry (the backtest does the same, and shows what waiting changed). Odds: the rest of the day replayed 3,000 times on the stock's 5-min candles.</div>`;
 }
 // 📰 News: every F&O stock's news sorted into what moves it (order wins, results, upgrades, SEBI action...)
 async function loadRadar() {

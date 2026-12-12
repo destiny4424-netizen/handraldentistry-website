@@ -814,3 +814,31 @@ Until the backtest has enough trades, a rule decides:
 Once the Index backtest has 10 or more trades of a setup on that kind of day, its average result decides instead. The backtest card shows a "which setup fits which day" table.
 
 A confirmed setup that doesn't fit the day becomes a skip, with the reason. The screen shows each day's type, its reasons, and which setups fit. Alerts carry the fit line. Every new index setup just needs a kind in `KIND_NAME` and `FAMILY` to go through the same check.
+
+## Morning noise: nothing given before 10:00, and option entry, stoploss and target in every alert (12 Dec 2026)
+
+The owner: "whichever setup fits on that particular day for index option buying I need an alert with trade details like
+entry, stoploss and target, make sure that the trade should be given after morning noise is gone or simply there will
+be more stoploss hits, same applies for stock options too".
+
+- **The rule** (`given.after_noise`, `given.QUIET_UNTIL = (10, 0)`): nothing is given before 10:00. A setup that
+  confirms earlier is held; at 10:00 it is given only if it held through the noise: no candle closed past its stop,
+  T1 wasn't reached, the price isn't more than 0.6R past the entry (`given.CHASE`) nor within 0.3R of the stop
+  (`given.CLOSE_TO_STOP`). Then the entry is the 10:00 price (same stop and targets); a setup confirming after 10:00
+  is untouched. Change the time in `given.QUIET_UNTIL`.
+- **📈 Index:** a setup confirmed before 10:00 shows as Watch ("given at 10:00 if it still holds"), then is given at
+  10:00 (its row says it held through the noise) or skipped with the reason. The Index backtest goes through the same
+  code, so its results include the rule. Only setups that fit the day are a Trade, and only those alert. The alert
+  starts with the option to buy: `BUY NIFTY … CE · Entry ~ · Stoploss · Target (book half) · then T2`, then the index
+  levels (stop on a 5-minute close), the odds and why it fits today.
+- **⏰ 2D High:** the 9:25 signal is held to 10:00 (`openbreak.wait_noise`), then given from the 10:00 price with T1
+  the same number of R away, or shown under "Did not hold through the morning noise". The backtest does the same and
+  adds a row "Sector + vol, at 9:25 (no 10:00 wait)" to compare, with how many signals held.
+- **Retest ✓ and HTF-KLB stock alerts:** held before 10:00 (`trade.noise_hold`), checked at 10:00 on the 15-minute
+  candles (`trade.noise_release`) and sent only if they held, from the 10:00 price. Every stock alert (these, News
+  and 2D High) now carries the option line `BUY <option> · Entry ~ · Stoploss · Target`.
+- **📰 News retest alerts:** none before 10:00; at 10:00 the ones that confirmed earlier and held are sent.
+- **★ Best:** before 10:00 the list is shown but nothing is given (a banner says so); at 10:00 the ones still on the
+  list are given and logged.
+
+Tests: `tests/test_noise.py`, `tests/test_openbreak.py` (MorningNoise), and the e2e checks.
