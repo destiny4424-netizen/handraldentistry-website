@@ -18,6 +18,8 @@ Costs in every R: 0.05% of the price for the round trip (brokerage, STT, charges
 """
 from datetime import datetime, timedelta, timezone
 
+import given
+
 IST = timezone(timedelta(hours=5, minutes=30))
 T1_R = 2.0
 MAX_RISK_PCT = 2.5
@@ -146,6 +148,26 @@ def follow(sig, today, now_ts=None, t1_r=None, final=False):
     return st
 
 
+def wait_noise(sig, today, now_ts=None):
+    """The morning-noise rule (given.after_noise): the 9:25 signal is held to 10:00 and given then only if it held,
+    from the 10:00 price, with T1 the same number of R away. Returns (signal to follow or None, state, why):
+    state "go" (given at 10:00), "hold" (before 10:00) or "skip"."""
+    s = 1 if sig["side"] == "BUY" else -1
+    risk0 = abs(sig["entry"] - sig["sl"]) or 1e-9
+    closed = [b for b in today if now_ts is None or b["t"] + 300 <= now_ts]
+    n = given.after_noise(sig["side"], sig["entry"], sig["sl"], sig["t1"], closed, sig["t"],
+                          now_ts if now_ts is not None else float("inf"))
+    if n is None:
+        return sig, "go", ""
+    if n["state"] != "go":
+        return None, n["state"], n["why"]
+    entry = n["entry"]
+    risk = abs(entry - sig["sl"])
+    t1 = entry + s * (sig["t1"] - sig["entry"]) * s / risk0 * risk
+    return dict(sig, entry=entry, t1=round(t1, 2), t=int(n["at"]), entry_925=sig["entry"],
+                risk_pct=round(100 * risk / entry, 2)), "go", n["why"]
+
+
 def sector_moves(firsts, sector_of):
     """{sector: average % move from yesterday's close at 9:25} from {sym: (prev_close, 9:20 close)}."""
     by = {}
@@ -188,17 +210,26 @@ def backtest(bars_by_sym, daily_by_sym, sector_of, days=None):
         for sg, today in sigs:
             s = 1 if sg["side"] == "BUY" else -1
             sp = sec.get(sector_of(sg["sym"]))
-            r2 = follow(sg, today, t1_r=2.0, final=True)
-            r1 = follow(sg, today, t1_r=1.0, final=True)
-            trades.append({"day": d.isoformat(), "sym": sg["sym"], "side": sg["side"], "entry": sg["entry"], "sl": sg["sl"],
-                           "risk_pct": sg["risk_pct"], "vol_ok": sg["vol_ok"],
-                           "sector_ok": sp is not None and sp * s >= SECTOR_PCT,
-                           "r": r2["r"], "status": r2["status"], "t1": bool(r2["t1_at"]), "r_1r": r1["r"], "t1_1r": bool(r1["t1_at"])})
+            e2 = follow(sg, today, t1_r=2.0, final=True)         # at 9:25, no wait: only to compare
+            w, _state, why = wait_noise(sg, today)
+            row = {"day": d.isoformat(), "sym": sg["sym"], "side": sg["side"], "entry": sg["entry"], "sl": sg["sl"],
+                   "risk_pct": sg["risk_pct"], "vol_ok": sg["vol_ok"], "sector_ok": sp is not None and sp * s >= SECTOR_PCT,
+                   "r_925": e2["r"], "t1_925": bool(e2["t1_at"]), "r": None, "status": why, "t1": False,
+                   "r_1r": None, "t1_1r": False, "noise": why}
+            if w:
+                r2 = follow(w, today, t1_r=2.0, final=True)
+                r1 = follow(w, today, t1_r=1.0, final=True)
+                row.update(entry=w["entry"], r=r2["r"], status=r2["status"], t1=bool(r2["t1_at"]),
+                           r_1r=r1["r"], t1_1r=bool(r1["t1_at"]))
+            trades.append(row)
+    early = trades
+    trades = [t for t in trades if t["r"] is not None]          # the ones the morning noise let through
     filt = [t for t in trades if t["sector_ok"] and t["vol_ok"]]
     mid = all_days[len(all_days) // 2].isoformat() if all_days else ""
     halves = [dict(_st(h), r1=_st(h, "r_1r", "t1_1r"), days=sorted({t["day"] for t in h})[:1] + sorted({t["day"] for t in h})[-1:])
               for h in ([t for t in filt if t["day"] < mid], [t for t in filt if t["day"] >= mid])]
-    return {"trades": trades, "stats": stats(trades), "days": len(all_days), "halves": halves,
+    return {"trades": trades, "stats": stats(trades, early), "days": len(all_days), "halves": halves,
+            "noise": {"signals": len(early), "kept": len(trades)},
             "from": all_days[0].isoformat() if all_days else None, "to": all_days[-1].isoformat() if all_days else None}
 
 
@@ -217,15 +248,22 @@ FILTERED = "Sector + vol"
 MIN_N = 20                                     # trades a backtest row needs before the desk goes by it
 
 
-def stats(trades):
-    """Each row: the 2R result, and the same trades with T1 at 1R under "r1"."""
+NO_WAIT = "Sector + vol, at 9:25 (no 10:00 wait)"
+
+
+def stats(trades, early=None):
+    """Each row: the 2R result, and the same trades with T1 at 1R under "r1". early: every signal, with what it
+    made taken at 9:25 without waiting out the morning noise (r_925), for one row to compare."""
     f = [t for t in trades if t["sector_ok"] and t["vol_ok"]]
     rows = (("All", trades), ("Volume strong", [t for t in trades if t["vol_ok"]]),
             ("Sector strong", [t for t in trades if t["sector_ok"]]), (FILTERED, f),
             (FILTERED + ", buys", [t for t in f if t["side"] == "BUY"]),
             (FILTERED + ", sells", [t for t in f if t["side"] == "SELL"]),
             ("All buys", [t for t in trades if t["side"] == "BUY"]), ("All sells", [t for t in trades if t["side"] == "SELL"]))
-    return {k: dict(_st(v), r1=_st(v, "r_1r", "t1_1r")) for k, v in rows}
+    out = {k: dict(_st(v), r1=_st(v, "r_1r", "t1_1r")) for k, v in rows}
+    if early:
+        out[NO_WAIT] = _st([t for t in early if t["sector_ok"] and t["vol_ok"]], "r_925", "t1_925")
+    return out
 
 
 def choose(bt):

@@ -115,7 +115,7 @@ class Backtest(unittest.TestCase):
             for di, day in enumerate(PREV + days):
                 if day >= D0:
                     first = [px + 1.5, px + 2.0] if up else [px + 0.1, px - 0.2]
-                    cl = first + ([first[-1] + 0.25 * i for i in range(1, 74)] if up else [px] * 73)
+                    cl = first + ([first[-1]] * 7 + [first[-1] + 0.25 * i for i in range(1, 67)] if up else [px] * 73)
                     one = day5(day, cl, start_px=px + 1.2 if up else px)
                     b += one
                     d.append({"t": ts(day, "09:15"), "o": one[0]["o"], "h": max(x["h"] for x in one),
@@ -133,6 +133,9 @@ class Backtest(unittest.TestCase):
         self.assertEqual(st["n"], len(res["trades"]))
         self.assertEqual(st["t1_pct"], 100)
         self.assertGreater(st["avg_r"], 0)
+        self.assertTrue(all(t["noise"] for t in res["trades"]))          # held to 10:00, then given
+        self.assertIn(ob.NO_WAIT, res["stats"])
+
         self.assertEqual(res["stats"]["All"]["r1"]["n"], st["n"])          # both T1s count every trade
         self.assertEqual(len(res["halves"]), 2)
 
@@ -176,3 +179,43 @@ class Rule(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MorningNoise(unittest.TestCase):
+    """Owner, 12 Dec 2026: trades only after the morning noise: the 9:25 signal is given at 10:00 if it held."""
+    def sig(self):
+        return {"side": "BUY", "entry": 101.0, "sl": 100.0, "t1": 103.0, "t": ts(D0, "09:25")}
+
+    def test_held_before_10(self):
+        today = day5(D0, [100.6, 101.0, 101.1])
+        w, state, why = ob.wait_noise(self.sig(), today, now_ts=ts(D0, "09:40"))
+        self.assertIsNone(w)
+        self.assertEqual(state, "hold")
+        self.assertIn("10:00", why)
+
+    def test_given_at_10_from_the_10_price(self):
+        today = day5(D0, [100.6, 101.0] + [101.2] * 7 + [101.4])
+        w, state, why = ob.wait_noise(self.sig(), today, now_ts=ts(D0, "10:06"))
+        self.assertEqual(state, "go")
+        self.assertEqual(w["entry"], 101.2)
+        self.assertEqual(w["t"], ts(D0, "10:00"))
+        self.assertAlmostEqual(w["t1"], 101.2 + 2 * 1.2, places=2)      # T1 still 2R away, from the new entry
+        self.assertEqual(w["entry_925"], 101.0)
+
+    def test_stopped_in_the_noise_is_no_trade(self):
+        today = day5(D0, [100.6, 101.0, 100.5, 99.8] + [101.0] * 5)
+        w, state, why = ob.wait_noise(self.sig(), today, now_ts=ts(D0, "10:10"))
+        self.assertIsNone(w)
+        self.assertEqual(state, "skip")
+        self.assertIn("stop", why)
+
+    def test_ran_away_before_10_not_chased(self):
+        today = day5(D0, [100.6, 101.0] + [101.8] * 7)
+        w, state, why = ob.wait_noise(self.sig(), today, now_ts=ts(D0, "10:10"))
+        self.assertEqual(state, "skip")
+        self.assertIn("not chased", why)
+
+    def test_after_10_nothing_changes(self):
+        sig = dict(self.sig(), t=ts(D0, "10:15"))
+        w, state, _ = ob.wait_noise(sig, day5(D0, [100.6, 101.0]), now_ts=ts(D0, "10:20"))
+        self.assertEqual((w, state), (sig, "go"))

@@ -52,7 +52,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "12 Dec 2026 · Index: BOS + FVG golden pocket, and which setups fit the day (trend, range or normal)"
+VERSION = "12 Dec 2026 · Morning noise: nothing given before 10:00 (index and stocks), option entry, stoploss and target in every alert"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1001,14 +1001,79 @@ def alert_url(screen, what):
     return f"/#{screen}/{quote(str(what), safe='')}"
 
 
-def retest_alert(rows):
+NOISE_HELD = {"day": None, "rows": []}                  # stock alerts held in the morning noise: [(kind, row)]
+
+
+def noise_hold(kind, rows):
+    """Before 10:00 (given.QUIET_UNTIL) a stock alert is held, not sent: True. At 10:00 noise_release() sends the
+    ones that held through the noise (owner, 12 Dec 2026: "the trade should be given after morning noise is gone")."""
+    t = now()
+    if not given.noisy(t):
+        return False
+    day = t.strftime("%Y-%m-%d")
+    if NOISE_HELD["day"] != day:
+        NOISE_HELD.update(day=day, rows=[])
+    NOISE_HELD["rows"] += [(kind, r) for r in rows]
+    audit("alert_held_morning_noise", kind=kind, syms=[r.get("sym") for r in rows])
+    return True
+
+
+def noise_check(sym, side, entry, sl, t1, given_at, ts=None):
+    """given.after_noise on the stock's closed 15-minute candles (the Retest scan's)."""
+    closed = ((MOVERS.c15.get(sym) if MOVERS else None) or (None, []))[1]
+    return given.after_noise(side, entry, sl, t1, closed, given_at, (ts or now()).timestamp(), bar=900)
+
+
+def noise_release():
+    """From 10:00: the held stock alerts, each checked on the candles since it confirmed, sent if it held."""
+    t = now()
+    if given.noisy(t) or not NOISE_HELD["rows"] or NOISE_HELD["day"] != t.strftime("%Y-%m-%d"):
+        return
+    held, NOISE_HELD["rows"] = NOISE_HELD["rows"], []
+    out = {"retest": [], "klb": []}
+    for kind, r in held:
+        at = (r.get("confirm_t") or r.get("t") or 0) + 900
+        n = noise_check(r["sym"], r["side"], r["entry"], r["sl"], r["tgt"], at, t)
+        if n and n["state"] == "skip":
+            audit("alert_dropped_morning_noise", kind=kind, sym=r["sym"], why=n["why"])
+            continue
+        if n and n["state"] == "go":
+            s = 1 if r["side"] == "BUY" else -1
+            r = dict(r, entry=n["entry"], noise=n["why"], rr=round(abs(r["tgt"] - n["entry"]) / (abs(n["entry"] - r["sl"]) or 1e-9), 1),
+                     live=False)
+            if (r["tgt"] - r["entry"]) * s <= 0:
+                continue
+        out[kind].append(r)
+    for kind, fn in (("retest", retest_alert), ("klb", klb_alert)):
+        if out[kind]:
+            fn(out[kind], released=True)
+
+
+def opt_lines(rows, n=3):
+    """The option to buy for the first few stocks of an alert: entry, stoploss and target (best_option)."""
+    out = []
+    for r in rows[:n]:
+        try:
+            o = best_option(r["sym"], r["side"], {"entry": r["entry"], "sl": r["sl"], "t1": r.get("tgt") or r.get("t1")})
+        except Exception:
+            o = None
+        if o and o.get("entry") and o.get("label"):
+            out.append(f"   BUY {o['label']} · Entry ~{o['entry']:,.2f} · Stoploss {o['sl']:,.2f} · Target {o['t1']:,.2f}")
+    return out
+
+
+def retest_alert(rows, released=False):
     """A breakout (or golden / death cross) that broke, came back to the level, held and moved on: one alert."""
-    if not ALERTS:
+    if not ALERTS or (not released and noise_hold("retest", rows)):
         return
     live = bool(rows[0].get("live"))                  # Scan now: the candle hasn't closed yet
-    lines = [f"✅ {r['sym']} {'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} · {r['name']} {r['level']:,.2f} broke, retested, "
-             f"{'holding' if live else 'held'} · entry {r['entry']:,.2f} · SL {r['sl']:,.2f} · T {r['tgt']:,.2f} (1:{r['rr']:.1f})"
-             for r in rows[:6]]
+    lines = []
+    for r in rows[:6]:
+        lines.append(f"✅ {r['sym']} {'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} · {r['name']} {r['level']:,.2f} broke, retested, "
+                     f"{'holding' if live else 'held'} · entry {r['entry']:,.2f} · SL {r['sl']:,.2f} · T {r['tgt']:,.2f} (1:{r['rr']:.1f})")
+        lines += opt_lines([r], 1) if rows.index(r) < 3 else []
+    if released:
+        lines.append("Held through the morning noise: given at 10:00 from the 10:00 price.")
     if live:
         lines.append(f"Not final: the candle closes at {rows[0].get('closes') or 'the next 15 minutes'}.")
     title = (f"Retest confirming now: {rows[0]['sym']}" if live else f"Retest confirmed: {rows[0]['sym']}") + \
@@ -1030,14 +1095,18 @@ def surge_alert(groups):
     ALERTS.notify("sector", title, "\n".join(lines), url=alert_url("sector", g["group"]))
 
 
-def klb_alert(rows):
+def klb_alert(rows, released=False):
     """New HTF-KLB signals on the 15-minute candle that just closed: one phone alert."""
-    if not ALERTS:
+    if not ALERTS or (not released and noise_hold("klb", rows)):
         return
-    lines = [f"{'★ ' if r.get('strong') else ''}{r['sym']} {'▲ LONG' if r['side'] == 'BUY' else '▼ SHORT'} {r['entry']:,.2f} · "
-             f"SL {r['sl']:,.2f} · TP {r['tgt']:,.2f} (1:{r['rr']:.1f}) · "
-             + " ".join(("✓" if x["ok"] else "✗") + x["name"] for x in r.get("checks") or [] if x["ok"] is not None)
-             for r in rows[:6]]
+    lines = []
+    for i, r in enumerate(rows[:6]):
+        lines.append(f"{'★ ' if r.get('strong') else ''}{r['sym']} {'▲ LONG' if r['side'] == 'BUY' else '▼ SHORT'} {r['entry']:,.2f} · "
+                     f"SL {r['sl']:,.2f} · TP {r['tgt']:,.2f} (1:{r['rr']:.1f}) · "
+                     + " ".join(("✓" if x["ok"] else "✗") + x["name"] for x in r.get("checks") or [] if x["ok"] is not None))
+        lines += opt_lines([r], 1) if i < 3 else []
+    if released:
+        lines.append("Held through the morning noise: given at 10:00 from the 10:00 price.")
     title = f"HTF-KLB: {rows[0]['sym']}" + (f" +{len(rows) - 1} more" if len(rows) > 1 else "")
     ALERTS.notify("klb", title, "\n".join(lines), url=alert_url("klb", rows[0]["sym"]))
 
@@ -1431,7 +1500,8 @@ def best_once():
                       ltp_of, now(),
                       option_for=best_option, sector_of=sector_of, news_of=RADAR.score if RADAR else None,
                       news_trades=list(news_plans().values()) if RADAR else [])
-    if GIVEN and BEST.get("market"):                     # what's on screen now is given: remembered and logged
+    BEST["noise"] = bool(BEST.get("market")) and given.noisy(now())
+    if GIVEN and BEST.get("market") and not BEST["noise"]:   # what's on screen now is given (from 10:00): remembered and logged
         src = BEST.get("src") or {}
         GIVEN.sync([dict(r, src=src.get(f"{r['sym']}|{r['side']}") or []) for r in BEST["intraday"]], BEST.get("why"), ltp_of)
     merge_given()
@@ -1559,17 +1629,23 @@ def index_alerts(views):
             seen[k] = now().strftime("%H:%M")
             index_seen_save()
             g = (r.get("odds") or {}).get("grade") or {}
-            lines = [f"{'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} {v['name']} · {r['name']} · confirmed {r['at']}",
-                     f"Index: entry {r['entry']:,.2f} · SL {r['sl']:,.2f} (5-min close) · T1 {r['t1']:,.2f} · T2 {r['t2']:,.2f}"]
+            o = r.get("opt") or {}
+            lines = []
+            if o.get("entry"):                           # option buying: the trade itself first
+                lines.append(f"BUY {o['label']} · Entry ~{o['entry']:,.2f} · Stoploss {o['sl']:,.2f} · "
+                             f"Target {o['t1']:,.2f} (book half) · then {o['t2']:,.2f}")
+            lines += [f"{'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} {v['name']} · {r['name']} · given {r['at']}",
+                      f"Index: entry {r['entry']:,.2f} · SL {r['sl']:,.2f} (exit on a 5-min close past it) · "
+                      f"T1 {r['t1']:,.2f} · T2 {r['t2']:,.2f}"]
+            if r.get("noise"):
+                lines.append(r["noise"][0].upper() + r["noise"][1:])
             if r.get("odds"):
                 lines.append(f"Odds: target first {r['odds']['target']}% · {'good' if g.get('word') == 'good' else 'ok, trade smaller'} "
                              f"(good from {g.get('good_from')}%, avoid below {g.get('avoid_below')}%)")
-            if r.get("opt"):
-                o = r["opt"]
-                lines.append(f"{o['label']}: buy ~{o['entry']:,.2f} · SL {o['sl']:,.2f} · T1 {o['t1']:,.2f} · T2 {o['t2']:,.2f}")
             if r.get("fit"):
                 lines.append(f"Fits today ({(v.get('daytype') or {}).get('name', '')}): {r['fit']['why']}")
-            ALERTS.notify("index", f"{v['name']}: {r['side']} setup confirmed ({r['name'].split(' + ')[0]})",
+            what = f"buy {o['label']}" if o.get("label") else f"{r['side']} setup"
+            ALERTS.notify("index", f"{v['name']}: {what} ({r['name'].split(' + ')[0]})",
                           "\n".join(lines), url=alert_url("index", v["sym"]))
 
 
@@ -1682,11 +1758,15 @@ def ob_alert_note(day, r):
         return {"text": f"No alert: the odds say avoid ({r['avoid']})"}
     if r.get("weak"):
         return {"text": f"No alert: {r['weak']}"}
+    if r.get("verdict") == "held":
+        return {"text": "Alert at 10:00 if it still holds (morning noise)"}
+    if r.get("verdict") == "noise":
+        return {"text": f"No alert: {r.get('noise') or 'did not hold through the morning noise'}"}
     start = (OPENB_SEEN.get("_from") or {}).get(day)
     if not start:
         return {"text": "No alert: the desk wasn't watching at 9:25 that day (it is now, on market days)"}
-    if start > "09:40":
-        return {"text": f"No alert: the desk started watching at {start}, after the 9:25 entry"}
+    if start > "10:15":
+        return {"text": f"No alert: the desk started watching at {start}, after the 10:00 entry"}
     return None
 
 
@@ -1719,8 +1799,13 @@ def openbreak_once(alert=False):
             ss = openbreak.sessions(bars)
             d = datetime.strptime(day, "%Y-%m-%d").date()
             td = ss.get(d) or []
-            r = dict(sg)
-            st = openbreak.follow(sg, td, now_ts=t.timestamp())
+            w, nstate, nwhy = openbreak.wait_noise(sg, td, now_ts=t.timestamp())   # the morning noise: held to 10:00
+            r = dict(w or sg, noise=nwhy)
+            if w:
+                st = openbreak.follow(w, td, now_ts=t.timestamp())
+            else:
+                st = {"status": "Held to 10:00 (morning noise)" if nstate == "hold" else "No trade: did not hold through the morning noise",
+                      "r": None, "t1_at": None, "events": []}
             r.update(status=st["status"], r=st["r"], now_r=st.get("now_r"), t1_at=st["t1_at"],
                      events=[[datetime.fromtimestamp(a, IST).strftime("%H:%M"), x] for a, x in st["events"]],
                      at=datetime.fromtimestamp(sg["t"], IST).strftime("%H:%M"),
@@ -1735,13 +1820,14 @@ def openbreak_once(alert=False):
                 r["avoid"] = g.get("why") or "odds say avoid"
             done = r["r"] is not None
             r["weak"] = openbreak.weak(sg, r["sector_ok"], rule)
-            r["verdict"] = ("skip" if r.get("skip") or r.get("avoid") else "weak" if r["weak"] else "done" if done
+            r["verdict"] = ("skip" if r.get("skip") or r.get("avoid") else "weak" if r["weak"]
+                            else "held" if nstate == "hold" else "noise" if not w else "done" if done
                             else "trade" if not r["t1_at"] and OPENB_DAY.get("live") else "running")
-            if r["verdict"] in ("trade", "running") and OPENB_DAY.get("live"):
-                r["opt"] = best_option(sym, sg["side"], {"entry": sg["entry"], "sl": sg["sl"], "t1": sg["t1"]})
+            if r["verdict"] in ("trade", "running", "held") and OPENB_DAY.get("live"):
+                r["opt"] = best_option(sym, sg["side"], {"entry": r["entry"], "sl": r["sl"], "t1": r["t1"]})
             rows.append(r)
-        order = {"trade": 0, "running": 1, "done": 2, "weak": 3, "skip": 4}
-        rows.sort(key=lambda r: (order.get(r.get("verdict"), 4), -(1 if r.get("sector_ok") else 0), r["sym"]))
+        order = {"trade": 0, "running": 1, "held": 2, "done": 3, "weak": 4, "noise": 5, "skip": 6}
+        rows.sort(key=lambda r: (order.get(r.get("verdict"), 6), -(1 if r.get("sector_ok") else 0), r["sym"]))
         if alert and OPENB_DAY.get("live"):
             frm = OPENB_SEEN.setdefault("_from", {})
             if day not in frm:
@@ -1771,6 +1857,7 @@ def openbreak_alerts(day, rows):
         lines = [f"{side} {r['sym']} · 9:15 and 9:20 candles closed {'above' if r['side'] == 'BUY' else 'below'} the 2-day "
                  f"{'high' if r['side'] == 'BUY' else 'low'} {r['level']:,.2f}",
                  f"Entry {r['entry']:,.2f} · SL {r['sl']:,.2f} (5-min close) · T1 {r['t1']:,.2f} (book half) · rest: 9 EMA trail",
+                 (r.get("noise") or "")[:1].upper() + (r.get("noise") or "")[1:],
                  f"Sector {r['sector']}: {r['sector_pct']:+.2f}%{' ✓ strong' if r['sector_ok'] else ''}" if r.get("sector_pct") is not None
                  else f"Sector {r['sector']}: not enough stocks to judge"]
         if r.get("vol_x"):
@@ -1779,9 +1866,11 @@ def openbreak_alerts(day, rows):
         if o.get("target") is not None:
             g = o.get("grade") or {}
             lines.append(f"Odds: T1 first {o['target']}% · {g.get('word', '')} (good from {g.get('good_from')}%)")
-        if r.get("opt"):
+        lines = [x for x in lines if x]
+        if r.get("opt") and r["opt"].get("entry"):
             p = r["opt"]
-            lines.append(f"Option {p.get('label') or p.get('strike')}: ~{p.get('entry')} · SL {p.get('sl')} · T1 {p.get('t1')}")
+            lines.insert(0, f"BUY {p.get('label') or p.get('strike')} · Entry ~{p['entry']:,.2f} · Stoploss {p['sl']:,.2f} · "
+                            f"Target {p['t1']:,.2f}")
         ALERTS.notify("opening", f"{r['sym']}: 2-day {'high' if r['side'] == 'BUY' else 'low'} opening breakout", "\n".join(lines),
                       url=alert_url("open", r["sym"]))
 
@@ -1916,6 +2005,7 @@ def best_loop():
                     GIVEN.update(given_mins, ltp_of)
                 best_once()
                 news_retest_alerts()
+                noise_release()
         except Exception:
             traceback.print_exc()
         t = now()
@@ -1933,9 +2023,25 @@ def news_retest_alerts():
     if not (RADAR and ALERTS and MOVERS):
         return
     t, fresh = now(), time.time() - 20 * 60
+    if given.noisy(t):                                 # the morning noise: nothing before 10:00
+        return
     day = t.strftime("%Y-%m-%d")
-    new = [x for x in news_plans().values() if x["verdict"] == "trade" and (x["levels"].get("confirm_t") or 0) + 900 >= fresh
-           and (x["sym"], day) not in MOVERS.retest_seen]
+    cut = given.quiet_cut(t.date())
+    if fresh < cut:                                    # 10:00–10:20: the ones that confirmed in the noise too
+        fresh = min(fresh, cut - 6 * 3600)
+    new = []
+    for x in news_plans().values():
+        at = (x["levels"] or {}).get("confirm_t")
+        if x["verdict"] != "trade" or not at or at + 900 < fresh or (x["sym"], day) in MOVERS.retest_seen:
+            continue
+        lv = x["levels"]
+        n = noise_check(x["sym"], x["side"], lv["entry"], lv["sl"], lv["t1"], at + 900, t)
+        if n and n["state"] != "go":
+            MOVERS.retest_seen.add((x["sym"], day))
+            continue
+        if n:
+            x = dict(x, levels=dict(lv, entry=n["entry"]), noise=n["why"])
+        new.append(x)
     if not new:
         return
     for x in new:
@@ -1948,7 +2054,9 @@ def news_retest_alerts():
                      f"T {lv['t1']:,.2f} / {lv['t2']:,.2f}")
         if x.get("opt"):
             o = x["opt"]
-            lines.append(f"   {o['label']}: buy ~{o['entry']:,.2f} · SL {o['sl']:,.2f} · T {o['t1']:,.2f}")
+            lines.append(f"   BUY {o['label']} · Entry ~{o['entry']:,.2f} · Stoploss {o['sl']:,.2f} · Target {o['t1']:,.2f}")
+        if x.get("noise"):
+            lines.append("   Held through the morning noise: given at 10:00 from the 10:00 price.")
     ALERTS.notify("retest", f"Retest confirmed (news): {new[0]['sym']}" + (f" +{len(new) - 1} more" if len(new) > 1 else ""),
                   "\n".join(lines), url=alert_url("news", new[0]["sym"]))
 

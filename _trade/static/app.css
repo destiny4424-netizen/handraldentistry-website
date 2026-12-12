@@ -532,3 +532,6 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .ob-tbl td.ob-use { text-decoration: underline; text-underline-offset: 3px; }
 .ob-rule { margin: 6px 0; }
 .ix-day { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+
+.ob-noise { color: var(--muted); }
+.bx-noise { margin: 4px 0 8px; }

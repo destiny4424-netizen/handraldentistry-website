@@ -26,6 +26,9 @@ NEAR = 0.25                                 # within a quarter of the risk of th
 NO_NEW_ENTRY = (15, 0)
 SQUARE_OFF = (15, 15)
 KEEP_DAYS = 120                                          # ★ Best's record (stratbt.best_record) builds from these
+QUIET_UNTIL = (10, 0)       # the morning noise (owner, 12 Dec 2026): nothing is given before 10:00
+CHASE = 0.6                 # at 10:00 a held setup more than 0.6R past its entry is not chased
+CLOSE_TO_STOP = 0.3         # nor one within 0.3R of its stop
 DONE = ("SL hit", "Stopped at cost", "T2 hit", "Closed at 3:15", "Not triggered", "Cancelled")
 
 
@@ -35,6 +38,47 @@ def _hm(ts):
 
 def _px(x):
     return f"{x:,.2f}"
+
+
+def quiet_cut(day):
+    """10:00 of that day (a date) as a timestamp: the end of the morning noise."""
+    return datetime(day.year, day.month, day.day, *QUIET_UNTIL, tzinfo=IST).timestamp()
+
+
+def noisy(now):
+    """True before 10:00: the morning noise, when no new trade is given."""
+    return (now.hour, now.minute) < QUIET_UNTIL
+
+
+def after_noise(side, entry, sl, t1, bars, given_at, now_ts, bar=BAR):
+    """The morning-noise rule (owner, 12 Dec 2026: "the trade should be given after morning noise is gone or simply
+    there will be more stoploss hits"). A setup confirmed before 10:00 is held; at 10:00 it is given only if it held:
+    no candle closed past the stop, T1 wasn't reached, the price isn't more than 0.6R past the entry nor within 0.3R
+    of the stop. Then the entry is the 10:00 price. bars: that day's closed candles (bar seconds long).
+    None: confirmed at or after 10:00, nothing to do. Else {"state": "hold" / "skip" / "go", "why"}; "go" adds
+    "entry" and "at" (10:00)."""
+    day = datetime.fromtimestamp(given_at, IST).date()
+    cut = quiet_cut(day)
+    if given_at >= cut:
+        return None
+    s = 1 if side == "BUY" else -1
+    risk = abs(entry - sl) or 1e-9
+    held = f"confirmed {_hm(given_at)} in the morning noise"
+    if now_ts < cut:
+        return {"state": "hold", "why": f"{held}: given at {QUIET_UNTIL[0]}:{QUIET_UNTIL[1]:02d} if it still holds then"}
+    upto = [b for b in bars if b["t"] + bar > given_at and b["t"] + bar <= cut]
+    for b in upto:
+        if (b["c"] - sl) * s <= 0:
+            return {"state": "skip", "why": f"{held}; a candle closed past the stop by {_hm(b['t'] + bar)}: the noise took it out"}
+        if ((b["h"] if s == 1 else b["l"]) - t1) * s >= 0:
+            return {"state": "skip", "why": f"{held}; it reached T1 by {_hm(b['t'] + bar)}, before the noise was over: missed"}
+    p = upto[-1]["c"] if upto else entry
+    if (p - entry) * s > CHASE * risk:
+        return {"state": "skip", "why": f"{held}; at 10:00 it was already {(p - entry) * s / risk:.1f}R past the entry: not chased"}
+    if (p - sl) * s < CLOSE_TO_STOP * risk:
+        return {"state": "skip", "why": f"{held}; at 10:00 it was too close to the stop"}
+    return {"state": "go", "entry": round(p, 2), "at": cut,
+            "why": f"{held}; it held through the noise, so it is given at 10:00 from {_px(p)}"}
 
 
 def bars5(mins, now_ts):
