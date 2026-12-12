@@ -770,3 +770,19 @@ The owner asked to "keep [a backtest] button on all strategies so that we can im
 - otherwise at 3:15.
 
 **What each table shows:** results are in R after 0.05% costs, with win %, average R and profit factor. The trades are also split into the first and second half of the period, so you can tell an edge from luck.
+
+## Index: the liquidity sweep of yesterday's high, low and 50% (12 Dec 2026)
+
+This setup comes from the owner's notes of Shubham Pundir's reel "Daily candle strategy". The reel shows yesterday's high, 50% and low and a sell setup confirmed by a 15-minute liquidity sweep, but not its exact rules. It is added to the 📈 Index screen with the usual rules for this method (`indexsetup.sweep_setups`):
+
+- **Sell sweep:** a 15-minute candle that opened below PDH (or below the 50%, coming up from the lower half), went above it and closed back below it.
+  - It is confirmed when a candle within the next hour closes below the sweep candle's low. The entry is at that close.
+  - The stop is 0.1 ATR above the sweep's high.
+  - T1 is the next level down that is at least 1R away (the 50%, then PDL). T2 is the level after that.
+- **Buy sweep:** the mirror, at PDL and at the 50% coming down from the upper half.
+- **When it doesn't count:**
+  - A close back past the sweep's high (low for buys) means the sweep failed.
+  - No follow-through within the hour means it expired.
+  - If the next level is under 1R away, there is no trade.
+- **Index rules:** these apply as for every setup: the stop counts only on a 5-minute close, odds, alerts, ATM option, no new trade after 3:00.
+- **Backtest:** the Index backtest has a "Liquidity sweeps" row for it.

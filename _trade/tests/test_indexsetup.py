@@ -167,3 +167,55 @@ class Grade(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Sweep(unittest.TestCase):
+    """12 Dec 2026: yesterday's 50% level and a 15-minute liquidity sweep."""
+    def bars(self, rows):
+        from datetime import datetime as _dt
+        out = []
+        for d, rs in rows:
+            t0 = int(_dt(d.year, d.month, d.day, 9, 15, tzinfo=indexsetup.IST).timestamp())
+            for i, (o, h, l, c) in enumerate(rs):
+                out.append({"t": t0 + 900 * i, "o": o, "h": h, "l": l, "c": c, "v": 0})
+        return out
+
+    def setUp(self):
+        from datetime import date
+        self.y, self.d = date(2026, 12, 10), date(2026, 12, 11)
+        self.yday = [(100, 101, 99, 100)] * 10 + [(100, 110, 100, 105)] + [(105, 106, 90, 95)] + [(95, 96, 94, 95)] * 13
+        self.lv = {"pdh": 110, "pdl": 90}
+
+    def test_sell_sweep_of_pdh(self):
+        today = [(108, 109, 107, 108.5), (108.5, 111, 108, 109),            # opened under 110, above it, closed back
+                 (109, 109.5, 107.5, 107.6), (107.6, 108, 106, 106.5)]       # closes under the sweep's low (108)
+        b = self.bars([(self.y, self.yday), (self.d, today)])
+        ev = [e for e in indexsetup.sweep_setups(b, self.d, self.lv) if e["name"] == "Sweep of PDH (sell)"][0]
+        self.assertEqual(ev["status"], "confirmed")
+        self.assertEqual(ev["entry"], 107.6)
+        self.assertGreater(ev["sl"], 111)                                     # above the sweep's high
+        self.assertEqual(ev["tgt"], 100)                                      # the 50%
+        self.assertEqual(ev["t2"], 90)                                        # then PDL
+
+    def test_failed_and_waiting(self):
+        failed = [(108, 109, 107, 108.5), (108.5, 111, 108, 109), (109, 112, 108.5, 111.5)]
+        b = self.bars([(self.y, self.yday), (self.d, failed)])
+        ev = [e for e in indexsetup.sweep_setups(b, self.d, self.lv) if "PDH" in e["name"]][0]
+        self.assertEqual(ev["status"], "fake-out")
+        waiting = [(108, 109, 107, 108.5), (108.5, 111, 108, 109)]
+        b = self.bars([(self.y, self.yday), (self.d, waiting)])
+        ev = [e for e in indexsetup.sweep_setups(b, self.d, self.lv) if "PDH" in e["name"]][0]
+        self.assertEqual(ev["status"], "swept")
+
+    def test_a_close_above_is_a_breakout_not_a_sweep(self):
+        today = [(108, 109, 107, 108.5), (108.5, 112, 108, 111.5)]
+        b = self.bars([(self.y, self.yday), (self.d, today)])
+        self.assertFalse([e for e in indexsetup.sweep_setups(b, self.d, self.lv) if "PDH" in e["name"]])
+
+    def test_buy_sweep_of_the_50_from_above(self):
+        today = [(102, 103, 101, 102), (101.5, 102, 99, 100.8), (100.8, 102.6, 100.5, 102.5)]
+        b = self.bars([(self.y, self.yday), (self.d, today)])
+        ev = [e for e in indexsetup.sweep_setups(b, self.d, self.lv) if e["name"] == "Sweep of yesterday's 50% (buy)"][0]
+        self.assertEqual(ev["status"], "confirmed")
+        self.assertEqual(ev["tgt"], 110)
+        self.assertLess(ev["sl"], 99)

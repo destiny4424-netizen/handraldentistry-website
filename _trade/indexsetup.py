@@ -8,6 +8,8 @@ Setups, on the index's own candles (Dhan's 5-minute candles; 15-minute ones buil
     - CPR top and bottom (TC / BC) and pivots R1 / S1, from yesterday's high, low and close
     - golden / death cross of the 15-minute 50 and 200 EMA
   HTF-KLB: the owner's indicator on 15-minute candles (its own retest rule).
+  Liquidity sweep (12 Dec 2026): yesterday's high / low / 50% swept by a 15-minute candle that closes back, then a
+    close past the sweep candle; targets the next of those levels (sweep_setups).
   Noise-area momentum: the Index Options Lab's day setup (daysetup.py): a 5-minute close at 10:00, 10:30 … 14:30
     outside the day's noise area (the usual move from the open by that time, 14 sessions) — momentum, so no retest;
     stop one noise width back inside.
@@ -124,6 +126,70 @@ def noise_setup(bars5, today):
     return out, area
 
 
+SWEEP_WAIT = 4                                           # 15-minute candles a sweep has to follow through (1 hour)
+
+
+def sweep_setups(bars15, today, lv):
+    """Yesterday's candle 50% level and a 15-minute liquidity sweep (owner, 12 Dec 2026: Shubham Pundir's reel
+    "Daily candle strategy"; the reel shows yesterday's High, 50% and Low and a sell setup confirmed by a 15-minute
+    liquidity sweep, but not the exact rules, so these are the usual ones for this method):
+      - the levels: yesterday's high (PDH), low (PDL) and its 50% ((PDH + PDL) / 2)
+      - SELL sweep: a 15-minute candle that opened below PDH (or below the 50%, coming up from the lower half), went
+        above it and CLOSED back below it: the stops above were taken, no buyers stayed. Confirmed when a candle
+        within the next hour closes below the sweep candle's low. Entry that close; stop just above the sweep's high
+        (0.1 ATR); T1 the next level down at least 1R away (the 50%, then PDL), T2 the one after
+      - BUY sweep: the mirror at PDL and at the 50% coming down from the upper half
+      - a close back above the sweep's high first: the sweep failed; no follow-through within the hour: expired
+    The Index rules then apply as for every setup (stop on a 5-min close, odds, no trade after 3:00...)."""
+    if not lv.get("pdh") or not lv.get("pdl"):
+        return []
+    H, L = lv["pdh"], lv["pdl"]
+    M = (H + L) / 2
+    idx = [i for i, b in enumerate(bars15) if _d(b["t"]).date() == today]
+    if not idx:
+        return []
+    A = retest.atr(bars15)
+    plans = ((-1, H, "PDH", [M, L]), (-1, M, "yesterday's 50%", [L]), (1, L, "PDL", [M, H]), (1, M, "yesterday's 50%", [H]))
+    out = []
+    for side, X, nm, ahead in plans:
+        name = f"Sweep of {nm} ({'sell' if side == -1 else 'buy'})"
+        k = next((i for i in idx if (bars15[i]["o"] - X) * side > 0 and (bars15[i]["c"] - X) * side > 0
+                  and ((bars15[i]["h"] if side == -1 else bars15[i]["l"]) - X) * side < 0), None)
+        if k is None:
+            continue
+        sw = bars15[k]
+        ev = {"kind": "sweep", "name": name, "dir": side, "level": round(X, 2), "break_t": sw["t"], "status": "swept",
+              "why": f"swept {nm} {X:,.2f} at {_hm(sw['t'] + 900)}: waiting for a 15-min close "
+                     f"{'below' if side == -1 else 'above'} the sweep candle's {'low' if side == -1 else 'high'}"}
+        ext = sw["h"] if side == -1 else sw["l"]
+        trig = sw["l"] if side == -1 else sw["h"]
+        for j in [i for i in idx if i > k][:SWEEP_WAIT]:
+            b = bars15[j]
+            ext = max(ext, b["h"]) if side == -1 else min(ext, b["l"])
+            if (b["c"] - (sw["h"] if side == -1 else sw["l"])) * side < 0:
+                ev.update(status="fake-out", why=f"closed {'above' if side == -1 else 'below'} the sweep's "
+                                                 f"{'high' if side == -1 else 'low'}: the sweep failed")
+                break
+            if (b["c"] - trig) * side > 0:
+                a = A[j] or abs(b["h"] - b["l"]) or 1e-9
+                entry, sl = b["c"], ext - side * 0.1 * a
+                risk = abs(entry - sl)
+                tg = [p for p in ahead if (p - entry) * side >= risk]
+                if risk <= 0 or not tg:
+                    ev.update(status="ran away", why=f"swept {nm}, but the next level is under 1R away: no room")
+                    break
+                t1 = tg[0]
+                rest = [p for p in ahead if (p - t1) * side > 0]
+                ev.update(status="confirmed", confirm_t=b["t"], end_t=b["t"] + 900, entry=round(entry, 2), sl=round(sl, 2),
+                          tgt=round(t1, 2), t2=round(rest[0], 2) if rest else None, rr=round(abs(t1 - entry) / risk, 2))
+                break
+        else:
+            if len([i for i in idx if i > k]) >= SWEEP_WAIT:
+                ev.update(status="ran away", why=f"swept {nm}, no follow-through within the hour")
+        out.append(ev)
+    return out
+
+
 def klb_setups(bars15, today):
     try:
         res = klb.compute(bars15, 15)
@@ -162,6 +228,7 @@ def analyse(sym, bars5, now, ltp=None, odds_n=3000):
         evs += [dict(e, end_t=(e.get("confirm_t") or e.get("retest_t") or e["break_t"]) + 900)
                 for e in retest.scan(b15, extra_levels(lv))]
         evs += klb_setups(b15, today)
+        evs += sweep_setups(b15, today, lv)
     noise, area = noise_setup(closed5, today)
     evs += noise
     one_way = {"Opening range high": 1, "Opening range low": -1}   # the range's high is for buys, its low for sells
@@ -191,14 +258,14 @@ def analyse(sym, bars5, now, ltp=None, odds_n=3000):
              "retested": _hm(e["retest_t"] + 900) if e.get("retest_t") else None}
         if e["status"] != "confirmed":
             late = (now.hour, now.minute) >= LATEST
-            r["verdict"] = "watch" if e["status"] in ("waiting", "retesting") and not late else "skip"
-            r["why"] = {"waiting": "broke: waiting for the retest", "retesting": "retesting the level now: waiting to confirm",
+            r["verdict"] = "watch" if e["status"] in ("waiting", "retesting", "swept") and not late else "skip"
+            r["why"] = e.get("why") or {"waiting": "broke: waiting for the retest", "retesting": "retesting the level now: waiting to confirm",
                         "fake-out": "fake-out: closed back through the level", "ran away": "ran away without a retest: not chased"
                         }.get(e["status"], e["status"]) + (" (after 3:00 PM: no new trade today)" if late else "")
             rows.append(r)
             continue
         entry, sl, t1 = e["entry"], e["sl"], e["tgt"]
-        t2 = round(t1 + 0.5 * (t1 - entry), 2)
+        t2 = e.get("t2") or round(t1 + 0.5 * (t1 - entry), 2)
         given_at = e["end_t"]
         r.update(entry=entry, sl=sl, t1=t1, t2=t2, at=_hm(given_at))
         tr = {"side": side, "entry": entry, "sl": sl, "t1": t1, "t2": t2, "given_at": given_at, "in_given": given_at}
