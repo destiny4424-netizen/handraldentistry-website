@@ -216,7 +216,8 @@ def index_bt(bars_by_ul, analyse, job=lambda s: None):
                                    "at": r.get("at") or "", "entry": r.get("entry"), "sl": r.get("sl"), "tgt": r.get("t1"),
                                    "r": r["r"], "status": r.get("state") or "", "grade": g})
     groups = ([(n, (lambda t, n=n: t["sym"] == n)) for _s, n in bars_by_ul] + by_name(trades, "group")
-              + [("Two levels at once (confluence)", lambda t: t["confluence"]),
+              + [("Liquidity sweeps (yesterday's high / low / 50%)", lambda t: "Sweep of" in str(t["name"])),
+                 ("Two levels at once (confluence)", lambda t: t["confluence"]),
                  ("Odds: good", lambda t: t["grade"] == "good"), ("Odds: ok", lambda t: t["grade"] == "ok")] + _sides())
     return summary(trades, groups)
 
