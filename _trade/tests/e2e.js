@@ -753,6 +753,16 @@ function check(ok, what) {
   }
   check(oddsOk && await page.$$eval('#tkOdds .odds-fan polyline', p => p.length) > 10,
     `ticket: odds check, target or stop first over 10,000 replays (${(await page.textContent('#tkOdds .odds-nums').catch(() => '')).replace(/\s+/g, ' ').trim()})`);
+  const odTxt = await page.textContent('#tkOdds');
+  check(/after costs/.test(odTxt) && await page.$$eval('#tkOdds .odds-tg tr', r => r.length) >= 4 && /\(yours\)/.test(odTxt),
+    'ticket: odds after costs, and the same replays with other targets (1R, 1.5R, 2R, 3R)');
+  const useBtn = await page.$('#tkOdds [data-otgt]');
+  if (useBtn) {
+    const want = await useBtn.getAttribute('data-otgt');
+    await useBtn.click();
+    const used = await page.waitForFunction(w => document.querySelector('#tkTgt').value === w && /Target first/.test(document.querySelector('#tkOdds').textContent), want, {timeout: 20000}).then(() => true, () => false);
+    check(used, 'ticket: Use puts that target in the ticket and checks the odds again');
+  }
   await shot('30b-odds');
   await page.click('.sh-close');
   await page.fill('#scSym', 'NOTASTOCK');

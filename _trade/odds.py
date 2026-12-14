@@ -100,10 +100,10 @@ def grade(o):
     loss = o.get("loss_r") or 1.0                       # the average loss in R when the stop comes first
     need = 100 * loss / (o["rr"] + loss)                 # target-first share that breaks even
     good_from, avoid_below = need + GOOD_EDGE, need + OK_EDGE
-    tp, avg = o["target"], o["avg_r"]
+    tp, avg = o["target"], o.get("avg_net", o["avg_r"])
     if avg <= 0 or tp < avoid_below:
         word = "avoid"
-        why = ("the average trade loses" if avg <= 0 else
+        why = (("the average trade loses after costs" if "avg_net" in o else "the average trade loses") if avg <= 0 else
                f"target first {tp}% is below break-even ({need:.0f}%)" if tp < need else
                f"target first {tp}% is too close to break-even ({need:.0f}%)")
     elif tp >= good_from and avg >= GOOD_AVG:
@@ -113,6 +113,52 @@ def grade(o):
     if word != "avoid" and o.get("open", 0) >= 50:
         word, why = "ok", f"{o['open']}% of the replays reach neither by 3:15: a slow trade"
     return {"word": word, "need": round(need), "good_from": round(good_from), "avoid_below": round(avoid_below), "why": why}
+
+
+COST_PCT = 0.05                                  # brokerage, taxes and slippage of a round trip, % of the price
+TRY_R = (1.0, 1.5, 2.0, 3.0)                     # other targets checked on the same replays
+
+
+def _score(paths, tr, cost_r):
+    """Target tr R away on the replays: target / stop / neither shares, average R (and after costs), the
+    average loss and the average result of the ones that reach neither by 3:15."""
+    n = len(paths) or 1
+    win = loss = 0
+    end_r, loss_r, open_r, at = [], [], [], []
+    for fav, stop_r, last_r in paths:
+        j = next((i for i, f in enumerate(fav) if f >= tr - 1e-9), None)
+        if j is not None:
+            win += 1
+            end_r.append(tr)
+            at.append(j + 1)
+        elif stop_r is not None:
+            loss += 1
+            end_r.append(stop_r)
+            loss_r.append(-stop_r)
+        else:
+            end_r.append(last_r)
+            open_r.append(last_r)
+    at.sort()
+    avg = sum(end_r) / n
+    return {"target": round(100 * win / n, 1), "stop": round(100 * loss / n, 1),
+            "open": round(100 * (n - win - loss) / n, 1), "avg_r": round(avg, 2), "avg_net": round(avg - cost_r, 2),
+            "loss_r": round(sum(loss_r) / len(loss_r), 2) if loss_r else 1.0,
+            "open_r": round(sum(open_r) / len(open_r), 2) if open_r else None,
+            "median_at": at[len(at) // 2] if at else None}
+
+
+def other_targets(paths, out, entry, side, risk, cost_r):
+    """The same replays with the target at 1R, 1.5R, 2R and 3R (and the one asked): which target pays best.
+    [{r, price, target, avg_net, grade, mine, best}]."""
+    rows = []
+    for tr in sorted(set(TRY_R) | {round(out["rr"], 2)}):
+        x = _score(paths, tr, cost_r)
+        x.update(rr=tr)
+        rows.append({"r": tr, "price": round(entry + side * tr * risk, 2), "target": x["target"], "stop": x["stop"],
+                     "avg_net": x["avg_net"], "grade": (grade(x) or {}).get("word"), "mine": abs(tr - out["rr"]) < 0.01})
+    top = max(rows, key=lambda r: r["avg_net"])
+    top["best"] = True
+    return rows
 
 
 def simulate(bars, side, entry, sl, tgt, now, n=10000, seed=7, step=15, stop_close=False):
@@ -139,50 +185,47 @@ def simulate(bars, side, entry, sl, tgt, now, n=10000, seed=7, step=15, stop_clo
         pools.append(pool or [(1, 1, 1, 1)])
     risk = abs(entry - sl)
     rnd = random.Random(seed)
-    win = loss = 0
-    t_win, end_r, fan, loss_r = [], [], [], []
+    # Each replay runs to its stop or to 3:15 (not only to the target), keeping how far it went the trade's way before
+    # the stop: one set of replays then answers any target (other_targets), the same way as the main one.
+    paths = []                                       # per replay: (best move the trade's way so far, per candle before
+    fan = []                                         # the stop), R at the stop (None if not stopped), R at the last candle
     for p in range(n):
-        px, path, res = entry, [entry], None
-        for j, pool in enumerate(pools):
-            o, h, l, c = rnd.choice(pool)
+        px, path, fav, fav_at, stop_r, main_at = entry, [entry], [], None, None, None
+        best = 0.0
+        draws = [rnd.choice(pool) for pool in pools]     # all drawn first: every replay uses the same random numbers
+        for j, (o, h, l, c) in enumerate(draws):
             hi, lo, cl = px * (1 + (h - 1) * k), px * (1 + (l - 1) * k), px * (1 + (c - 1) * k)
             if stop_close:                               # only a close past the stop counts; out at that close
                 hit_sl = cl <= sl if side == 1 else cl >= sl
             else:
                 hit_sl = lo <= sl if side == 1 else hi >= sl
-            hit_tg = hi >= tgt if side == 1 else lo <= tgt
             if hit_sl:
-                res, px = "stop", (cl if stop_close else sl)
-            elif hit_tg:
-                res, px = "target", tgt
-            else:
-                px = cl
-            path.append(px)
-            if res:
+                stop_r = ((cl if stop_close else sl) - entry) * side / risk
+                if main_at is None and p < FAN:
+                    path.append(cl if stop_close else sl)
                 break
-        if res == "target":
-            win += 1
-            t_win.append(j + 1)
-            end_r.append((tgt - entry) * side / risk)
-        elif res == "stop":
-            loss += 1
-            end_r.append((px - entry) * side / risk)
-            loss_r.append(-(px - entry) * side / risk)
-        else:
-            end_r.append((px - entry) * side / risk)
+            best = max(best, ((hi if side == 1 else lo) - entry) * side / risk)
+            fav.append(best)
+            px = cl
+            if main_at is None:
+                if (hi >= tgt if side == 1 else lo <= tgt):
+                    main_at = j + 1
+                    if p < FAN:
+                        path.append(tgt)
+                elif p < FAN:
+                    path.append(px)
         if p < FAN:
             fan.append([round(x, 2) for x in path])
-    t_win.sort()
+        paths.append((fav, stop_r, (px - entry) * side / risk))
     first = (slots[start] if same_day else FIRST)
-    out = {
-        "n": n, "target": round(100 * win / n, 1), "stop": round(100 * loss / n, 1),
-        "open": round(100 * (n - win - loss) / n, 1), "avg_r": round(sum(end_r) / n, 2),
-        "rr": round(abs(tgt - entry) / risk, 2),
-        "median_min": t_win[len(t_win) // 2] * step if t_win else None,
-        "loss_r": round(sum(loss_r) / len(loss_r), 2) if loss_r else 1.0, "step": step, "stop_close": stop_close,
-        "candles": len(pools), "from": "%02d:%02d" % divmod(first, 60), "today": same_day,
-        "vol": round(k, 2), "days": days, "fan": fan,
-        "entry": entry, "sl": sl, "tgt": tgt, "side": "BUY" if side == 1 else "SELL",
-    }
+    cost_r = COST_PCT / 100 * entry / risk
+    main = _score(paths, abs(tgt - entry) / risk, cost_r)
+    out = dict(main, n=n, rr=round(abs(tgt - entry) / risk, 2), step=step, stop_close=stop_close,
+               candles=len(pools), **{"from": "%02d:%02d" % divmod(first, 60)}, today=same_day,
+               vol=round(k, 2), days=days, fan=fan, entry=entry, sl=sl, tgt=tgt, side="BUY" if side == 1 else "SELL",
+               cost_r=round(cost_r, 2))
+    out["median_min"] = main["median_at"] * step if main["median_at"] else None
+    out["grade"] = grade(out)
+    out["targets"] = other_targets(paths, out, entry, side, risk, cost_r)
     out["grade"] = grade(out)
     return out

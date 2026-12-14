@@ -842,3 +842,21 @@ be more stoploss hits, same applies for stock options too".
   list are given and logged.
 
 Tests: `tests/test_noise.py`, `tests/test_openbreak.py` (MorningNoise), and the e2e checks.
+
+## Odds, improved (14 Dec 2026)
+
+The owner sent a ticket's odds (UNIONBANK: "Avoid", target first 22.1% vs 40% break-even, yet "Average +0.07R")
+and said "This odds feature, improvise it".
+
+- **After costs** (`odds.COST_PCT` 0.05% of the price a round trip, shown in R): the average is shown after costs
+  and the grade goes by it ("the average trade loses after costs"). The replays that reach neither by 3:15 now say
+  where they end on average, so the average and the target-first share no longer seem to disagree.
+- **Other targets on the same replays** (`odds.other_targets`): each replay now runs to its stop or 3:15, so one set of
+  replays answers 1R, 1.5R, 2R, 3R and your own target: first %, average after costs, grade. The best one is starred
+  and a **Use** button puts it in the ticket and checks again; if none pays: "skip it, or wait for a better entry".
+  All replays draw their candles up front, so touch and close stops (and every target) are compared on the same paths.
+- **Real record**: a ticket opened from Retest ✓, HTF-KLB, News, ★ Best or 2D High shows what that setup did in
+  its own backtest (`trade.setup_record`: the row for its level, e.g. "Swing L", else its side, else All), with a
+  warning when it lost money. The replays only know the stock's moves, not the setup.
+- **No stock alert when the odds say avoid** (`trade.odds_gate`): Retest ✓, HTF-KLB and News alerts are checked on
+  5-minute candles first (Index and 2D High already were); the rest carry an odds line, and a better target when one pays more.
