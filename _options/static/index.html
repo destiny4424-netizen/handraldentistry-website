@@ -162,7 +162,7 @@
   .prow:last-child { border-bottom: 0; }
   .prow .nm { font-weight: 700; font-size: 18px; overflow-wrap: anywhere; }
   .prow .mt { font-size: 14.5px; color: var(--muted); }
-  .prow .r { text-align: right; } .prow .pl { font-weight: 800; font-size: 20px; white-space: nowrap; }
+  .prow .r { text-align: right; max-width: 48vw; } .prow .pl { font-weight: 800; font-size: 20px; white-space: nowrap; }
   .prow .ft { grid-column: 1 / -1; font-size: 14.5px; color: var(--muted); }
   .prow .ft b { color: var(--text); font-weight: 600; }
   .tg { display: inline-block; font: 700 12.5px/1.6 inherit; padding: 0 7px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
@@ -673,8 +673,8 @@ function renderPositions() {
     h = day.closed.length ? day.closed.map(c => `<div class="prow">
         <div><div class="nm">${esc(IDXB(c.book) ? `${c.name} ${c.leg.replace(/^(BUY|SELL) /, "")}` : c.leg.replace(/^(BUY|SELL) /, ""))}</div>
           <div class="mt">${tag(c.side)}${esc(c.qty)} · ${esc(c.book_label)} · ${esc(c.in || "")} → ${esc(c.out || "")}</div></div>
-        <div class="r"><div class="pl ${cls(c.pnl)}">${pr(c.pnl)}</div><div class="mt">${esc(c.why)}</div></div>
-        <div class="ft">Bought <b>${fmt(c.side < 0 ? c.px_out : c.px_in, 2)}</b> · Sold <b>${fmt(c.side < 0 ? c.px_in : c.px_out, 2)}</b></div></div>`).join("")
+        <div class="r"><div class="pl ${cls(c.pnl)}">${pr(c.pnl)}</div></div>
+        <div class="ft">Bought <b>${fmt(c.side < 0 ? c.px_out : c.px_in, 2)}</b> · Sold <b>${fmt(c.side < 0 ? c.px_in : c.px_out, 2)}</b>${c.why ? `<div style="margin-top:2px">${esc(c.why)}</div>` : ""}</div></div>`).join("")
       : '<div class="empty">Nothing closed today.</div>';
   } else {
     h = day.skipped.length ? day.skipped.map(x => `<div class="prow" style="cursor:default">
