@@ -52,7 +52,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "12 Dec 2026 · Morning noise: nothing given before 10:00 (index and stocks), option entry, stoploss and target in every alert"
+VERSION = "14 Dec 2026 · Odds: after costs, other targets compared, the setup's real backtest record; no stock alert when the odds say avoid"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1049,6 +1049,31 @@ def noise_release():
             fn(out[kind], released=True)
 
 
+def odds_gate(rows, kind, tgt="tgt"):
+    """Stock alerts only for trades whose odds don't say avoid (as the Index and 2D High alerts): each row's odds on
+    its 5-minute candles from now, with costs; "avoid" rows are dropped (and logged). A row whose odds can't be
+    worked out (too little history) is kept without them."""
+    keep = []
+    for r in rows:
+        try:
+            o = odds.simulate(odds_bars5(r["key"]), r["side"], ltp_of(r["key"]) or r["entry"], r["sl"], r[tgt], now(),
+                              n=3000, step=5, stop_close=True)
+        except Exception as e:
+            o = {"error": str(e)}
+        if o.get("error"):
+            keep.append(r)
+            continue
+        g = o["grade"]
+        if g["word"] == "avoid":
+            audit("alert_dropped_odds", kind=kind, sym=r["sym"], why=g["why"])
+            continue
+        best = next((x for x in o.get("targets") or [] if x.get("best")), None)
+        line = (f"   Odds: target first {o['target']}% · {g['word']} · {o['avg_net']:+.2f}R a trade after costs"
+                + (f" · a {best['r']}R target ({best['price']:,.2f}) pays better" if best and not best["mine"] and best["avg_net"] > o["avg_net"] + 0.05 else ""))
+        keep.append(dict(r, odds_line=line))
+    return keep
+
+
 def opt_lines(rows, n=3):
     """The option to buy for the first few stocks of an alert: entry, stoploss and target (best_option)."""
     out = []
@@ -1066,11 +1091,15 @@ def retest_alert(rows, released=False):
     """A breakout (or golden / death cross) that broke, came back to the level, held and moved on: one alert."""
     if not ALERTS or (not released and noise_hold("retest", rows)):
         return
+    rows = odds_gate(rows, "retest")
+    if not rows:
+        return
     live = bool(rows[0].get("live"))                  # Scan now: the candle hasn't closed yet
     lines = []
     for r in rows[:6]:
         lines.append(f"✅ {r['sym']} {'▲ BUY' if r['side'] == 'BUY' else '▼ SELL'} · {r['name']} {r['level']:,.2f} broke, retested, "
                      f"{'holding' if live else 'held'} · entry {r['entry']:,.2f} · SL {r['sl']:,.2f} · T {r['tgt']:,.2f} (1:{r['rr']:.1f})")
+        lines += [r["odds_line"]] if r.get("odds_line") else []
         lines += opt_lines([r], 1) if rows.index(r) < 3 else []
     if released:
         lines.append("Held through the morning noise: given at 10:00 from the 10:00 price.")
@@ -1099,11 +1128,15 @@ def klb_alert(rows, released=False):
     """New HTF-KLB signals on the 15-minute candle that just closed: one phone alert."""
     if not ALERTS or (not released and noise_hold("klb", rows)):
         return
+    rows = odds_gate(rows, "klb")
+    if not rows:
+        return
     lines = []
     for i, r in enumerate(rows[:6]):
         lines.append(f"{'★ ' if r.get('strong') else ''}{r['sym']} {'▲ LONG' if r['side'] == 'BUY' else '▼ SHORT'} {r['entry']:,.2f} · "
                      f"SL {r['sl']:,.2f} · TP {r['tgt']:,.2f} (1:{r['rr']:.1f}) · "
                      + " ".join(("✓" if x["ok"] else "✗") + x["name"] for x in r.get("checks") or [] if x["ok"] is not None))
+        lines += [r["odds_line"]] if r.get("odds_line") else []
         lines += opt_lines([r], 1) if i < 3 else []
     if released:
         lines.append("Held through the morning noise: given at 10:00 from the 10:00 price.")
@@ -1346,6 +1379,33 @@ def odds_bars5(key):
     return bars
 
 
+BT_LABEL = {"retest": "Retest ✓", "klb": "HTF-KLB", "news": "News", "index": "Index", "best": "★ Best", "open": "2D High"}
+
+
+def setup_record(bt, grp=None, side=None):
+    """What this kind of setup actually did in its own backtest (the replays only know the stock's moves, not the
+    setup): {"name", "n", "tgt_pct", "win_pct", "avg_r", "pf", "of"} from the row for its level (grp), else its side,
+    else All; None when there is no backtest yet."""
+    if bt == "open":
+        st = ((OPENB_BT.get("result") or {}).get("stats") or {})
+        name = openbreak.FILTERED + (", buys" if side == "BUY" else ", sells" if side == "SELL" else "")
+        x = st.get(name) or st.get(openbreak.FILTERED)
+        if not x or not x.get("n"):
+            return None
+        return {"name": name if st.get(name) else openbreak.FILTERED, "n": x["n"], "tgt_pct": x.get("t1_pct"),
+                "win_pct": x.get("win_pct"), "avg_r": x.get("avg_r"), "pf": x.get("pf"), "of": BT_LABEL["open"]}
+    if bt not in BT_LABEL:
+        return None
+    rows = {r["name"]: r for r in ((bt_state(bt)["result"] or {}).get("rows") or [])}
+    names = ([stratbt.level_group(grp)] if grp else []) + [{"BUY": "Buys", "SELL": "Sells"}.get(side or ""), "All"]
+    for nm in names:
+        r = rows.get(nm)
+        if r and r.get("n", 0) >= 5:
+            return {"name": nm, "n": r["n"], "tgt_pct": r.get("tgt_pct"), "win_pct": r.get("win_pct"),
+                    "avg_r": r.get("avg_r"), "pf": r.get("pf"), "of": BT_LABEL[bt]}
+    return None
+
+
 def odds_check(q):
     try:
         entry, sl, tgt = (float(q.get(k) or 0) for k in ("entry", "sl", "tgt"))
@@ -1358,6 +1418,11 @@ def odds_check(q):
             r = odds.simulate(odds_bars(q.get("key", "")), q.get("side", "BUY"), entry, sl, tgt, now())
         except ValueError as e:
             return {"error": str(e)}
+    if q.get("bt") and not r.get("error"):
+        try:
+            r["record"] = setup_record(q["bt"], q.get("grp"), q.get("side"))
+        except Exception:
+            r["record"] = None
     return r
 
 
@@ -2046,6 +2111,11 @@ def news_retest_alerts():
         return
     for x in new:
         MOVERS.retest_seen.add((x["sym"], day))
+    ok = odds_gate([{"sym": x["sym"], "key": x["key"], "side": x["side"], "entry": x["levels"]["entry"],
+                     "sl": x["levels"]["sl"], "tgt": x["levels"]["t1"], "x": x} for x in new if x.get("key")], "news")
+    new = [dict(g["x"], odds_line=g.get("odds_line")) for g in ok]
+    if not new:
+        return
     lines = []
     for x in new[:6]:
         lv = x["levels"]
@@ -2055,6 +2125,8 @@ def news_retest_alerts():
         if x.get("opt"):
             o = x["opt"]
             lines.append(f"   BUY {o['label']} · Entry ~{o['entry']:,.2f} · Stoploss {o['sl']:,.2f} · Target {o['t1']:,.2f}")
+        if x.get("odds_line"):
+            lines.append(x["odds_line"])
         if x.get("noise"):
             lines.append("   Held through the morning noise: given at 10:00 from the 10:00 price.")
     ALERTS.notify("retest", f"Retest confirmed (news): {new[0]['sym']}" + (f" +{len(new) - 1} more" if len(new) > 1 else ""),

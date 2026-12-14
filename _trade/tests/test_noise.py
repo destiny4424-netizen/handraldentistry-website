@@ -133,7 +133,8 @@ class StockAlertsHeld(unittest.TestCase):
         self.sent = []
         self.p = [mock.patch.object(t, "ALERTS", mock.Mock(notify=lambda *a, **k: self.sent.append(a))),
                   mock.patch.object(t, "best_option", lambda *a, **k: {"label": "SBIN 800 CE", "entry": 12.0, "sl": 9.0, "t1": 18.0}),
-                  mock.patch.object(t, "audit", lambda *a, **k: None)]
+                  mock.patch.object(t, "audit", lambda *a, **k: None),
+                  mock.patch.object(t, "odds_gate", lambda rows, kind, tgt="tgt": rows)]
         for p in self.p:
             p.start()
         t.NOISE_HELD.update(day=None, rows=[])
@@ -173,6 +174,43 @@ class StockAlertsHeld(unittest.TestCase):
             t.retest_alert([self.row("SBIN", at(10, 30))])
         self.assertEqual(len(self.sent), 1)
         self.assertIn("Stoploss", self.sent[0][2])
+
+
+class OddsGate(unittest.TestCase):
+    """Stock alerts are not sent when the odds say avoid; the rest carry their odds. The ticket's odds can show the
+    setup's real backtest record."""
+    @classmethod
+    def setUpClass(cls):
+        import trade
+        cls.trade = trade
+
+    def run_gate(self, word):
+        t = self.trade
+        o = {"target": 22.1, "grade": {"word": word, "why": "x"}, "avg_net": -0.1 if word == "avoid" else 0.2,
+             "targets": [{"r": 1.0, "price": 101, "mine": False, "best": True, "avg_net": 0.4}]}
+        with mock.patch.object(t, "odds_bars5", lambda k: []), mock.patch.object(t.odds, "simulate", lambda *a, **k: o), \
+                mock.patch.object(t, "ltp_of", lambda k: 100.0), mock.patch.object(t, "audit", lambda *a, **k: None):
+            return t.odds_gate([{"sym": "UNIONBANK", "key": "NSE_EQ:1", "side": "SELL", "entry": 202.77, "sl": 204.2,
+                                 "tgt": 199.91}], "retest")
+
+    def test_avoid_is_dropped(self):
+        self.assertEqual(self.run_gate("avoid"), [])
+
+    def test_ok_is_sent_with_its_odds_and_a_better_target(self):
+        r = self.run_gate("ok")
+        self.assertEqual(len(r), 1)
+        self.assertIn("target first 22.1% · ok · +0.20R a trade after costs", r[0]["odds_line"])
+        self.assertIn("a 1.0R target (101.00) pays better", r[0]["odds_line"])
+
+    def test_setup_record(self):
+        t = self.trade
+        res = {"rows": [{"name": "All", "n": 40, "tgt_pct": 30, "win_pct": 45, "avg_r": -0.1, "pf": 0.8},
+                        {"name": "Swing L", "n": 12, "tgt_pct": 50, "win_pct": 58, "avg_r": 0.3, "pf": 1.6},
+                        {"name": "Sells", "n": 3, "avg_r": 1.0}]}
+        with mock.patch.dict(t.BT, {"retest": {"running": False, "job": "", "error": None, "result": res, "loaded": True}}):
+            self.assertEqual(t.setup_record("retest", "Swing L", "SELL")["name"], "Swing L")
+            self.assertEqual(t.setup_record("retest", "Swing H (3 Dec)", "SELL")["name"], "All")   # Sells: too few
+            self.assertIsNone(t.setup_record("nope"))
 
 
 if __name__ == "__main__":

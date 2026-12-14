@@ -535,3 +535,11 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 
 .ob-noise { color: var(--muted); }
 .bx-noise { margin: 4px 0 8px; }
+
+.odds-tg { margin-top: 8px; }
+.odds-tg table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; }
+.odds-tg th, .odds-tg td { text-align: left; padding: 2px 4px; }
+.odds-tg tr.og-mine td { font-weight: 600; }
+.odds-tg tr.og-best td:first-child::after { content: ' ★'; }
+.odds-tg button.sm { padding: 2px 8px; }
+.odds-rec { margin-top: 8px; }

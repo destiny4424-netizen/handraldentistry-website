@@ -627,7 +627,7 @@ function drawKLB(key, tf, rows, tfn, candles) {
     save(v);
   };
   $('#klbReset').onclick = () => save({});
-  if ($('#klbTrade')) $('#klbTrade').onclick = () => openTicket(key, op.dir > 0 ? 'BUY' : 'SELL', {sl: String(+op.stop.toFixed(2)), target: String(+op.tgt.toFixed(2)),
+  if ($('#klbTrade')) $('#klbTrade').onclick = () => openTicket(key, op.dir > 0 ? 'BUY' : 'SELL', {sl: String(+op.stop.toFixed(2)), target: String(+op.tgt.toFixed(2)), bt: 'klb',
     note: `HTF-KLB ${op.dir > 0 ? 'long' : 'short'} from ₹${px(op.entry)} · SL ₹${px(op.stop)} · TP ₹${px(op.tgt)} (R:R 1:${op.rr.toFixed(1)})`});
 }
 
@@ -642,7 +642,7 @@ async function openTicket(key, side, preset = {}) {
   S.ticket = {key, it, side, eq, lot, product: preset.product || 'INTRADAY', type: preset.type || 'LIMIT',
     lots: preset.qty ? Math.max(1, Math.round(preset.qty / lot)) : 1, price: preset.price ?? (q ? q.ltp : ''), trigger: '',
     superOn: false, target: preset.target ?? '', sl: preset.sl ?? '', trail: '', validity: 'DAY', amo: false, slice: false, exit: !!preset.exit,
-    priceTouched: !!preset.price, note: preset.note || ''};
+    priceTouched: !!preset.price, note: preset.note || '', bt: preset.bt || '', grp: preset.grp || ''};
   renderTicket();
   pollQuotes();
   if (preset.note && preset.sl && preset.target) checkOdds();   // a screener plan: show its odds straight away
@@ -720,7 +720,11 @@ function renderTicket() {
   if ($('#tkConfirm')) $('#tkConfirm').onchange = () => { t.confirm = $('#tkConfirm').checked; };
   ['tkLots', 'tkPrice', 'tkTrig', 'tkTgt', 'tkSl'].forEach(id => { const el = $('#' + id); if (el) el.oninput = () => { if (id === 'tkPrice') t.priceTouched = true; if (id === 'tkLots') t.lotsTouched = true; readTicket(); syncTicketFields(); }; });
   $('#tkRevPref').onchange = () => { setPref('review', $('#tkRevPref').checked); readTicket(); renderTicket(); };
-  $('#tkOdds').onclick = e => { if (e.target.closest('[data-odds]')) checkOdds(); };
+  $('#tkOdds').onclick = e => {
+    const u = e.target.closest('[data-otgt]');
+    if (u) { const f = $('#tkTgt'); if (f) f.value = u.dataset.otgt; S.ticket.target = u.dataset.otgt; return checkOdds(); }   // use that target
+    if (e.target.closest('[data-odds]')) checkOdds();
+  };
   $('#tkReview').onclick = () => (pref('review', false) ? reviewOrder() : sendNow());
 }
 // One tap: straight to Dhan. The server still runs every check (loss limit, rules, size, double tap); only an
@@ -754,7 +758,7 @@ async function checkOdds() {
   t.odds = {loading: true}; showOdds(t);
   let r;
   try {
-    r = await api(`/api/odds?key=${encodeURIComponent(t.key)}&side=${t.side}&entry=${entry}&sl=${sl}&tgt=${tgt}`);
+    r = await api(`/api/odds?key=${encodeURIComponent(t.key)}&side=${t.side}&entry=${entry}&sl=${sl}&tgt=${tgt}${t.bt ? `&bt=${t.bt}&grp=${encodeURIComponent(t.grp || '')}` : ''}`);
   } catch (e) { r = {error: e.message || 'Could not check'}; }
   if (S.ticket !== t) return;
   t.odds = r; showOdds(t);
@@ -783,12 +787,34 @@ function oddsHtml(t) {
     <div class="odds-bar"><span class="up" style="width:${o.target}%"></span><span class="flat" style="width:${o.open}%"></span><span class="down" style="width:${o.stop}%"></span></div>
     <div class="odds-nums"><span>Target first <b class="up">${o.target}%</b></span><span>Stop first <b class="down">${o.stop}%</b></span><span>Neither by 3:15 <b>${o.open}%</b></span></div>
     ${o.grade ? oddsGrade(o) : `<div class="small">At 1:${o.rr} a trade pays off if the target comes first more than <b>${need}%</b> of the time: <b class="${good ? 'up' : 'down'}">${good ? 'yes' : 'no'}</b></div>`}
-    <div class="small muted">Average ${o.avg_r > 0 ? '+' : ''}${o.avg_r}R a trade${o.median_min ? ` · target usually in ${mins(o.median_min)}` : ''}${o.stop_close ? ` · stop only on a ${o.step}-min close (average loss ${o.loss_r}R)` : ''}</div>
+    <div class="small muted">${o.avg_net !== undefined ? `Average <b class="${o.avg_net > 0 ? 'up' : 'down'}">${sgn(o.avg_net)}R a trade after costs</b> (${sgn(o.avg_r)}R before, costs ${o.cost_r}R)` : `Average ${sgn(o.avg_r)}R a trade`}${o.median_min ? ` · target usually in ${mins(o.median_min)}` : ''}${o.stop_close ? ` · stop only on a ${o.step}-min close (average loss ${o.loss_r}R)` : ''}${o.open_r !== null && o.open_r !== undefined ? ` · the ${o.open}% that reach neither end at ${sgn(o.open_r)}R on average at 3:15` : ''}</div>
+    ${oddsRecord(o)}${oddsTargets(o)}
     <details class="odds-more"><summary class="muted small">See ${o.fan.length} of the replays · how it works</summary>
       ${oddsFan(o)}
       <div class="muted small">Simulation, not a prediction: ${o.step || 15}-minute candles drawn at random from this stock's last ${o.days} sessions at the same time of day${o.vol !== 1 ? `, scaled to today's swings (×${o.vol})` : ''}. ${o.stop_close ? 'The stop counts only when a candle closes past it (out at that close).' : 'A candle touching both counts as the stop.'} Good from ${GRADE_EDGE.good} points above break-even with +0.15R a trade; avoid below ${GRADE_EDGE.ok} points above it.</div></details>`;
 }
 const GRADE_EDGE = {good: 10, ok: 3};
+const sgn = v => `${v > 0 ? '+' : ''}${v}`;
+function oddsTargets(o) {                                  // the same replays with other targets: which pays best
+  const T = o.targets || []; if (T.length < 2) return '';
+  const best = T.find(x => x.best), mine = T.find(x => x.mine) || {};
+  const W = {good: ['✅', 'up'], ok: ['⚠️', 'warn-t'], avoid: ['⛔', 'down']};
+  const say = !best ? '' : best.avg_net <= 0 ? '<span class="down">No target makes this trade pay on these replays: skip it, or wait for a better entry.</span>'
+    : best.mine ? '<span class="up">Your target is the best of these.</span>'
+    : `<span class="warn-t">A target at ${best.r}R (₹${px(best.price)}) pays better: ${sgn(best.avg_net)}R a trade vs ${sgn(mine.avg_net)}R.</span>`;
+  return `<div class="odds-tg small"><div><b>Other targets</b> (same replays, same stop) · ${say}</div>
+    <table><tr><th>Target</th><th>Price</th><th>First</th><th>After costs</th><th></th></tr>${T.map(x => `<tr class="${x.mine ? 'og-mine' : ''}${x.best && x.avg_net > 0 ? ' og-best' : ''}">
+      <td>${x.r}R${x.mine ? ' (yours)' : ''}</td><td>${px(x.price)}</td><td>${x.target}%</td><td class="${x.avg_net > 0 ? 'up' : 'down'}">${sgn(x.avg_net)}R</td>
+      <td>${W[x.grade] ? W[x.grade][0] : ''} ${x.mine ? '' : `<button class="ghost sm" data-otgt="${x.price}">Use</button>`}</td></tr>`).join('')}</table></div>`;
+}
+function oddsRecord(o) {                                   // what this kind of setup did in its own backtest
+  const r = o.record;
+  if (o.record === undefined) return '';
+  if (!r) return '<div class="small muted odds-rec">📊 No backtest of this setup yet: run it on its tab to see its real record here.</div>';
+  const bad = r.n >= 20 && r.avg_r <= 0, good = r.n >= 20 && r.avg_r > 0.1;
+  return `<div class="small odds-rec">📊 <b>Real record</b> (${esc(r.of)} backtest${r.name !== 'All' ? `, ${esc(r.name)}` : ''}): ${r.n} trades · ${r.tgt_pct ?? '–'}% hit the target · ${r.win_pct ?? '–'}% won · <b class="${r.avg_r > 0 ? 'up' : 'down'}">${sgn(r.avg_r)}R a trade</b>${r.pf ? ` · PF ${r.pf}` : ''}
+    ${bad ? '<div class="down">This setup has lost money in its backtest: the replays above don\'t know that. Skip or trade small.</div>' : good ? '<div class="up">It has made money in its backtest.</div>' : r.n < 20 ? '<div class="muted">Too few trades to go by yet.</div>' : ''}</div>`;
+}
 function oddsGrade(o) {                                     // how good the target-first % is for this risk:reward
   const g = o.grade, W = {good: ['✅', 'Good to trade', 'up'], ok: ['⚠️', 'OK, trade smaller', 'warn-t'], avoid: ['⛔', 'Avoid', 'down']}[g.word];
   return `<div class="odds-grade og-${g.word}"><b class="${W[2]}">${W[0]} ${W[1]}</b> <span class="small">${esc(g.why)}</span>
@@ -2314,7 +2340,7 @@ $('#scBody').onclick = async e => {
   const obs = e.target.closest('[data-obs]'), obo = e.target.closest('[data-obo]'), obc = e.target.closest('[data-obc]');
   if (obs || obo || obc) {                                  // 2D High: trade the stock or its option, or open the 5-min chart
     const x = (S.obList || [])[+(obs || obo || obc).dataset[obs ? 'obs' : obo ? 'obo' : 'obc']]; if (!x) return;
-    if (obs) return openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.t1),
+    if (obs) return openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.t1), bt: 'open',
       note: `${x.sym} 2-day ${x.side === 'BUY' ? 'high' : 'low'} breakout: ${x.side === 'BUY' ? 'buy' : 'sell'} ~₹${px(x.entry)} · SL ₹${px(x.sl)} on a 5-min close · T1 ₹${px(x.t1)} book half, trail the rest on the 9 EMA.`});
     if (obo && x.opt) return openTicket(x.opt.key, 'BUY', {sl: String(x.opt.sl), target: String(x.opt.t1),
       note: `${x.opt.label}: buy ~₹${px(x.opt.entry)} · SL ₹${px(x.opt.sl)} · T1 ₹${px(x.opt.t1)} (when ${x.sym} is at ₹${px(x.entry)}).`});
@@ -2337,7 +2363,7 @@ $('#scBody').onclick = async e => {
   if (bxs || bxo || bxc) {                                  // Best: trade the stock or its option, or open the chart
     const x = (S.bestList || [])[+(bxs || bxo || bxc).dataset[bxs ? 'bxs' : bxo ? 'bxo' : 'bxi']]; if (!x) return;
     const t2 = x.t2 && x.t2 !== x.t1 ? ` / ₹${px(x.t2)}` : '';
-    if (bxs) return openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.t1),
+    if (bxs) return openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.t1), bt: 'best',
       note: `${x.sym}: ${x.side === 'BUY' ? 'buy' : 'sell'} ~₹${px(x.entry)} · SL ₹${px(x.sl)} · targets ₹${px(x.t1)}${t2}.`});
     if (bxo && x.opt) return openTicket(x.opt.key, 'BUY', {sl: String(x.opt.sl), target: String(x.opt.t1),
       note: `${x.opt.label}: buy ~₹${px(x.opt.entry)} · SL ₹${px(x.opt.sl)} · targets ₹${px(x.opt.t1)} / ₹${px(x.opt.t2)} (when ${x.sym} is at ₹${px(x.entry)}).`});
@@ -2347,7 +2373,7 @@ $('#scBody').onclick = async e => {
   const nps = e.target.closest('[data-nps]'), npo = e.target.closest('[data-npo]');
   if (nps || npo) {                                         // News: trade the stock or its option at the plan's levels
     const x = (S.nwList || [])[+(nps || npo).dataset[nps ? 'nps' : 'npo']], p = x && x.plan, lv = p && p.levels; if (!lv) return;
-    if (nps) return openTicket(x.key, lv.side, {sl: String(lv.sl), target: String(lv.t1),
+    if (nps) return openTicket(x.key, lv.side, {sl: String(lv.sl), target: String(lv.t1), bt: 'news',
       note: `${x.sym} (news): ${lv.side === 'BUY' ? 'buy above' : 'sell below'} ₹${px(lv.entry)} · SL ₹${px(lv.sl)} · targets ₹${px(lv.t1)} / ₹${px(lv.t2)}.`});
     if (p.opt) return openTicket(p.opt.key, 'BUY', {sl: String(p.opt.sl), target: String(p.opt.t1),
       note: `${p.opt.label}: buy ~₹${px(p.opt.entry)} · SL ₹${px(p.opt.sl)} · targets ₹${px(p.opt.t1)} / ₹${px(p.opt.t2)} (when ${x.sym} is at ₹${px(lv.entry)}).`});
@@ -2362,7 +2388,7 @@ $('#scBody').onclick = async e => {
   const rtt = e.target.closest('[data-rtt]');
   if (rtt) {                                                // a confirmed retest: the stock's ticket with its SL and target
     const r = (S.rtList || [])[+rtt.dataset.rtt]; if (!r) return;
-    return openTicket(r.key, r.side, {sl: String(r.sl), target: String(r.tgt),
+    return openTicket(r.key, r.side, {sl: String(r.sl), target: String(r.tgt), bt: 'retest', grp: r.name,
       note: `${r.name} ${px(r.level)} broke at ${r.broke}, retested and held: ${r.side === 'BUY' ? 'buy' : 'sell'} ~₹${px(r.entry)} · SL ₹${px(r.sl)} · target ₹${px(r.tgt)}.`});
   }
   const rr = e.target.closest('[data-rti]');

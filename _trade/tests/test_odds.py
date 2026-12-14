@@ -80,5 +80,41 @@ class Odds(unittest.TestCase):
         self.assertIn("already past the stop", odds.simulate(sessions(20), "SELL", 102, 101, 98, AT_10)["error"])
 
 
+class Better(unittest.TestCase):
+    """Owner, 14 Dec 2026 ("This odds feature, improvise it"): costs, other targets, a clearer verdict."""
+    def test_costs_taken_off(self):
+        r = odds.simulate(sessions(20), "SELL", 100, 101.4, 97.2, AT_10, n=2000)
+        self.assertAlmostEqual(r["cost_r"], 0.05 / 1.4, places=2)
+        self.assertAlmostEqual(r["avg_net"], r["avg_r"] - r["cost_r"], places=1)
+
+    def test_grade_goes_by_the_result_after_costs(self):
+        base = {"target": 60, "rr": 1.0, "open": 10, "loss_r": 1.0}
+        self.assertNotEqual(odds.grade(dict(base, avg_r=0.2))["word"], "avoid")
+        g = odds.grade(dict(base, avg_r=0.2, avg_net=-0.01))
+        self.assertEqual(g["word"], "avoid")
+        self.assertIn("after costs", g["why"])
+
+    def test_other_targets_on_the_same_replays(self):
+        r = odds.simulate(sessions(20), "BUY", 100, 99, 101.5, AT_10, n=3000)
+        T = r["targets"]
+        self.assertEqual([x["r"] for x in T], [1.0, 1.5, 2.0, 3.0])          # 1.5R is the one asked: not twice
+        mine = next(x for x in T if x["mine"])
+        self.assertEqual((mine["r"], mine["price"], mine["target"], mine["avg_net"]), (1.5, 101.5, r["target"], r["avg_net"]))
+        self.assertEqual(sum(1 for x in T if x.get("best")), 1)
+        self.assertEqual(next(x for x in T if x.get("best"))["avg_net"], max(x["avg_net"] for x in T))
+        firsts = [x["target"] for x in T]
+        self.assertEqual(firsts, sorted(firsts, reverse=True))                # nearer targets come first more often
+
+    def test_neither_by_315_has_its_average(self):
+        r = odds.simulate(sessions(20, swing=0.001), "BUY", 100, 90, 115, AT_10, n=1000)
+        self.assertGreater(r["open"], 90)
+        self.assertIsNotNone(r["open_r"])
+
+    def test_touch_and_close_use_the_same_replays(self):
+        a = odds.simulate(sessions(20), "BUY", 100, 99.5, 101, AT_10, n=2000, step=15)
+        b = odds.simulate(sessions(20), "BUY", 100, 99.5, 101, AT_10, n=2000, step=15, stop_close=True)
+        self.assertGreaterEqual(b["target"], a["target"])                    # only closes stop: never fewer targets
+
+
 if __name__ == "__main__":
     unittest.main()
