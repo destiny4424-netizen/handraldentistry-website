@@ -82,6 +82,8 @@ h1{font-family:Fraunces,Georgia,serif;font-weight:600;font-size:clamp(30px,8vw,3
  * Get each one from Google Business Profile → "Ask for reviews" (or "Get more reviews") → Copy link.
  * It looks like https://g.page/r/XXXXXXXX/review and opens the "write a review" box directly.
  * While a link is empty, the button opens the clinic on Google Maps instead and shows how to find "Write a review".
+ * Vidyagiri's Maps link is the exact Google listing (HANDRAL DENTISTRY, 19th Main, Vidyagiri; listing id 14046236259755839517).
+ * Bagalkot Main and Navanagar have no Google listing of their own on the clinic's account yet, so they use a Maps search.
  */
 var REVIEW_LINKS = {
   bagalkot:  '',
@@ -93,7 +95,7 @@ var CLINICS = [
   {id:'bagalkot',  name:'Bagalkot Main', place:'Opp. Dhanush Hospital', color:'#16a34a',
    maps:'https://www.google.com/maps/search/?api=1&query=Handral+Dentistry+Opp+Dhanush+Hospital+Bagalkot'},
   {id:'vidyagiri', name:'Vidyagiri', place:'Handral Dental Care · BVVS Complex', color:'#2563eb',
-   maps:'https://www.google.com/maps/search/?api=1&query=Handral+Dental+Care+BVVS+Complex+Vidyagiri+Bagalkot'},
+   maps:'https://maps.google.com/?cid=14046236259755839517'},
   {id:'navanagar', name:'Navanagar', place:'Sector 33, Opp. Income Tax Office', color:'#7c3aed',
    maps:'https://www.google.com/maps/search/?api=1&query=Handral+Dentistry+Sector+33+Navanagar+Bagalkot'}
 ];
