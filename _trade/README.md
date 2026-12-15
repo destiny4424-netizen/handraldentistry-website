@@ -860,3 +860,18 @@ and said "This odds feature, improvise it".
   warning when it lost money. The replays only know the stock's moves, not the setup.
 - **No stock alert when the odds say avoid** (`trade.odds_gate`): Retest ✓, HTF-KLB and News alerts are checked on
   5-minute candles first (Index and 2D High already were); the rest carry an odds line, and a better target when one pays more.
+
+## Changing an order: checked before Dhan sees it (15 Dec 2026)
+
+The owner: "Basic Validation Failed" from Dhan whenever they changed an order (an M&M put, switched to Market) or
+trailed the stop-loss.
+
+- `trade.modify_plan` checks a change first and says what's wrong in plain words: the order is no longer open, the
+  quantity isn't a whole number of lots or is under what's filled, a Limit/SL with no price, an SL with no trigger,
+  a buy stop-limit priced under its trigger (sell: over), a trigger already on the wrong side of the price.
+- **Options: no bare Market change.** Market on an option goes as a limit 3% past the price (`MARKET_GAP`), which
+  fills like market but never far away (the same rule the desk uses for option stops). The toast says so.
+- **A triggered stop can't be moved:** once a stop-limit has triggered and waits to fill at its limit, Dhan doesn't
+  allow moving its trigger. The − / + buttons and Modify now say so and point to Exit instead of sending it.
+- A change Dhan still rejects is logged with exactly what was sent (`order_modify_failed` in the audit log), so the
+  cause can be read from the droplet.

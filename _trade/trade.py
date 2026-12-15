@@ -52,7 +52,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "14 Dec 2026 · Odds: after costs, other targets compared, the setup's real backtest record; no stock alert when the odds say avoid"
+VERSION = "15 Dec 2026 · Changing an order or trailing a stop: checked first, explained plainly; an option's Market change goes as a limit"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -633,6 +633,58 @@ def fresh_ltp(key, it, fallback=0.0):
     return 0.0
 
 
+MARKET_GAP = 0.03                                  # an option "market" change: a limit 3% past the price (fills like market)
+
+
+def modify_plan(o, b, it, ltp=0.0):
+    """The change to send to Dhan for a normal order, checked first, so a mistake is explained here instead of
+    Dhan's bare "Basic Validation Failed". o: the order as Dhan has it now; b: what the owner asked for.
+    Returns (body for D.modify_order, None) or (None, error in plain words)."""
+    tick = (it or {}).get("tick") or float(b.get("tick") or 0.05)
+    otype = str(b.get("type") or o.get("orderType") or "").upper()
+    if otype not in dhanlib.ORDER_TYPES:
+        return None, "Choose the order type."
+    status = o.get("orderStatus")
+    if status and status not in WORKING:
+        return None, f"This order is {str(status).lower().replace('_', ' ')} now, so it can't be changed. Refresh the list."
+    if status == "TRIGGERED":
+        return None, ("This stop-loss has already triggered at Dhan and is waiting to fill at its limit price. "
+                      "A triggered stop can't be moved: exit the position from Positions, or cancel it.")
+    qty = int(b.get("qty") or o.get("quantity") or 0)
+    lot = int((it or {}).get("lot") or 1) if not str(o.get("exchangeSegment") or "").endswith("_EQ") else 1
+    if qty <= 0 or qty % max(1, lot):
+        return None, f"Quantity must be a multiple of {lot}."
+    filled = int(o.get("filledQty") or 0)
+    if filled and qty <= filled:
+        return None, f"{filled} are already filled: the new quantity must be more than that."
+    price, trigger = round_tick(b.get("price"), tick), round_tick(b.get("trigger"), tick)
+    buy = o.get("transactionType") == "BUY"
+    note = ""
+    if otype == "MARKET" and (it or {}).get("opt"):    # options: never a bare market order (owner's rule for stops too)
+        if not ltp:
+            return None, "Couldn't get the option's price just now. Try again, or choose Limit."
+        otype, price = "LIMIT", round_tick(ltp * (1 + MARKET_GAP) if buy else max(tick, ltp * (1 - MARKET_GAP)), tick)
+        note = f"Sent as a limit at {price:,.2f} ({int(MARKET_GAP * 100)}% past the price): fills like market, never far away."
+    if otype in ("LIMIT", "STOP_LOSS") and price <= 0:
+        return None, "Fill in the price."
+    if otype.startswith("STOP"):
+        if trigger <= 0:
+            return None, "A stop-loss order needs a trigger price."
+        if otype == "STOP_LOSS" and (price < trigger if buy else price > trigger):
+            return None, (f"For a {'buy' if buy else 'sell'} stop-loss the price must be {'at or above' if buy else 'at or below'} "
+                          f"the trigger ({trigger:,.2f}).")
+        if ltp and (trigger <= ltp if buy else trigger >= ltp):
+            return None, (f"The trigger {trigger:,.2f} is already {'below' if buy else 'above'} the price {ltp:,.2f}: "
+                          f"a {'buy' if buy else 'sell'} stop must be {'above' if buy else 'below'} it.")
+    if otype in ("MARKET", "STOP_LOSS_MARKET"):
+        price = 0.0
+    if not otype.startswith("STOP"):
+        trigger = 0.0
+    body = {"orderType": otype, "quantity": qty, "price": price, "triggerPrice": trigger,
+            "validity": b.get("validity") or o.get("validity") or "DAY", "legName": b.get("leg") or o.get("legName") or ""}
+    return dict(body, _note=note), None
+
+
 def move_stop(b):
     """Move a position's stop-loss to a new trigger (the +/- buttons), or add one if it has none."""
     key = str(b.get("key") or "")
@@ -669,6 +721,9 @@ def move_stop(b):
         o = D.order(oid)
         if o.get("orderStatus") not in WORKING:
             return 400, {"error": f"That stop order is {str(o.get('orderStatus') or 'gone').lower()} now; refresh."}
+        if o.get("orderStatus") == "TRIGGERED" or o.get("orderType") not in ("STOP_LOSS", "STOP_LOSS_MARKET"):
+            return 400, {"error": "This stop-loss has already triggered at Dhan and is waiting to fill at its limit price, "
+                                  "so it can't be moved any more. Exit the position from Positions if you want out now."}
         otype = o.get("orderType") or "STOP_LOSS_MARKET"
         price = 0.0
         if otype == "STOP_LOSS_MARKET" and is_opt:     # an older option SL-M: becomes a stop-limit when moved
@@ -2847,13 +2902,23 @@ class Handler(BaseHTTPRequestHandler):
                                                   "orderType": b.get("type") or "LIMIT", "quantity": b.get("qty") or 0,
                                                   "price": round_tick(b.get("price"), tick)})
             else:
-                otype = str(b["type"]).upper()
-                if otype not in dhanlib.ORDER_TYPES:
-                    return self.send(400, {"error": "Order type"})
-                r = D.modify_order(oid, {"orderType": otype, "quantity": int(b["qty"]),
-                                         "price": round_tick(b.get("price"), tick) if otype in ("LIMIT", "STOP_LOSS") else 0,
-                                         "triggerPrice": round_tick(b.get("trigger"), tick) if otype.startswith("STOP") else 0,
-                                         "validity": b.get("validity") or "DAY", "legName": b.get("leg") or ""})
+                try:
+                    cur = D.order(oid)
+                except dhanlib.DhanError:
+                    cur = {}
+                it = INST.get(f"{cur.get('exchangeSegment')}:{cur.get('securityId')}") if cur else None
+                ltp = fresh_ltp(it["key"], it) if it and it.get("key") else 0.0
+                body, err = modify_plan(cur, b, it, ltp)
+                if err:
+                    return self.send(400, {"error": err})
+                note = body.pop("_note")
+                try:
+                    r = D.modify_order(oid, body)
+                except dhanlib.DhanError as e:
+                    audit("order_modify_failed", order_id=oid, change=b, sent=body, error=str(e))
+                    raise
+                audit("order_modified", order_id=oid, change=b, sent=body, reply=r)
+                return self.send(200, {"ok": True, "reply": r, "note": note})
             audit("order_modified", order_id=oid, change=b, reply=r)
             return self.send(200, {"ok": True, "reply": r})
         if path == "/api/stop/move":
