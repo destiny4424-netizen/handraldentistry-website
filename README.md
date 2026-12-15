@@ -158,6 +158,16 @@ TDS and tax paid, and the Statements vault. F2 changes the year, F3 the person, 
 F12 shows every ledger and narration, Alt+E exports (TallyPrime XML, Excel workbook, ITR filing sheet,
 statements zip) and Alt+P prints. It works on the phone too, with the keys as buttons at the bottom.
 
+**Return filing desk** (R, the first item on the Gateway) takes one year's return from start to finish,
+starting with FY 2025-26 (AY 2026-27): connect Gmail right there (address, App Password, statement
+passwords) and fetch every statement of the year; a month-by-month grid of every bank and card account
+(✓ in, ✗ statement missing); the tax documents still needed (AIS/26AS, Form 16, CAS, broker P&L,
+certificates); unsorted entries; the form, regime and balance to pay; and each step ticked as it is done
+(Enter opens the screen for it). It knows the time limits: on time until 31 July (31 October with a tax
+audit), then a belated return u/s 139(4) until 31 December, new regime only (unless Form 10-IEA was filed
+in time), with the 234F late fee, 234A/234B interest estimates and no carry-forward of losses; after that
+only ITR-U. If the government extends the due date, enter the new date on the desk.
+
 Tests: from `_books/`, `python3 -m unittest discover tests`; then with
 `BOOKS_DB=/tmp/demo.db python3 tests/demo_db.py` and `BOOKS_DB=/tmp/demo.db BOOKS_PORT=3029 python3 books.py`
 running, `node tests/e2e_tally.js http://127.0.0.1:3029` (headless Chromium, made-up data).

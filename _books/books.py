@@ -3152,6 +3152,60 @@ def compute_tax(f, fy, regime, method):
                 cess=round(cess, 2))
 
 
+def today():
+    """Today's date (a function, so tests can set the day)."""
+    return Date.today()
+
+
+def months_or_part(start, end):
+    """Months, counting a part month as whole, from start to end (both dates included)."""
+    if end < start:
+        return 0
+    return (end.year - start.year) * 12 + end.month - start.month + 1
+
+
+def filing_window(fy, audit=False, on=None):
+    """Where the return for a year stands on a day: on time (139(1)), belated (139(4)),
+    updated (139(8A), ITR-U) or closed. The owner can enter an extended due date."""
+    on = on or today()
+    con = db()
+    ext = check_date(setting(con, f"itr_due_{fy}"))
+    iea = setting(con, f"itr_10iea_{fy}") == "1"
+    con.close()
+    due = Date.fromisoformat(ext) if ext else Date(fy + 1, 10 if audit else 7, 31)
+    belated = Date(fy + 1, 12, 31)
+    updated = Date(fy + 6, 3, 31)            # 48 months from the end of the assessment year
+    if on <= due:
+        stage, section, last = "on time", "139(1)", due
+    elif on <= belated:
+        stage, section, last = "belated", "139(4)", belated
+    elif on <= updated:
+        stage, section, last = "updated", "139(8A)", updated
+    else:
+        stage, section, last = "closed", "", updated
+    return dict(due=due.isoformat(), due_text=f"{due.day} {due.strftime('%B %Y')}", extended=bool(ext),
+                stage=stage, section=section, last=last.isoformat(),
+                last_text=f"{last.day} {last.strftime('%B %Y')}", days_left=(last - on).days,
+                on=on.isoformat(), iea=iea)
+
+
+def late_costs(opt, f, fy, win):
+    """Late fee and interest the portal will add, worked out the same way (an estimate)."""
+    on = Date.fromisoformat(win["on"])
+    net = max(opt["due"] - f.get("tds", 0) - f["paid"], 0)     # tax not covered by TDS and advance tax
+    out = dict(fee=0, i234a=0.0, i234b=0.0, months_a=0, months_b=0)
+    owed = opt["due"] - f.get("tds", 0)
+    if owed >= 10000 and f["paid"] < owed * 0.9:                # advance tax short: 234B from 1 April
+        out["months_b"] = months_or_part(Date(fy + 1, 4, 1), on)
+        out["i234b"] = (net // 100 * 100) * out["months_b"] / 100
+    if win["stage"] != "on time":
+        out["months_a"] = months_or_part(Date.fromisoformat(win["due"]) + timedelta(days=1), on)
+        out["i234a"] = (net // 100 * 100) * out["months_a"] / 100
+        exempt = tax_rules(fy, opt["regime"])["slabs"][0][0]
+        out["fee"] = 0 if opt["total"] <= exempt else 1000 if opt["total"] <= 500000 else 5000
+    return out
+
+
 def api_tax(q):
     fy = int(qget(q, "fy") or fy_of(datetime.now().strftime("%Y-%m-%d")))
     owner = qget(q, "owner") or "Self"
@@ -3165,11 +3219,44 @@ def api_tax(q):
         for method in (["44ADA"] if can_44ada else []) + ["books"]:
             c = compute_tax(f, fy, regime, method)
             c.update(regime=regime, method=method)
+            audit = f["turnover"] > 1e8 or (method == "books" and (not can_44ada or c["prof"] < f["receipts"] * 0.5))
+            win = filing_window(fy, audit)
+            c.update(window=win, audit=audit, blocked="")
+            if win["stage"] != "on time" and regime == "old" and not win["iea"]:
+                c["blocked"] = ("Not allowed: after the due date the return can only be in the new regime "
+                                "(sec 115BAC(6)), unless Form 10-IEA was filed before it.")
+            late = late_costs(c, f, fy, win)
+            c["late"] = late
+            extra = [(f"Late fee u/s 234F (filed after {win['due_text']})", late["fee"]),
+                     (f"Interest u/s 234A, 1% a month for {late['months_a']} months (estimate)", late["i234a"]),
+                     (f"Interest u/s 234B, advance tax short, {late['months_b']} months (estimate)", late["i234b"])]
+            extra = [x for x in extra if x[1]]
+            if extra:
+                add_on = sum(v for _, v in extra)
+                last = c["lines"].pop()
+                c["lines"] += [dict(label=k, value=round(v, 2), bold=False) for k, v in extra]
+                c["balance"] = round(c["balance"] + add_on)
+                c["lines"].append(dict(label="Balance to pay" if c["balance"] >= 0 else "Refund due",
+                                       value=c["balance"], bold=True))
+            if win["stage"] != "on time" and c["carried"]:
+                c["carried_lost"] = True
             options.append(c)
     # Declaring clinic income below 50% of receipts needs full books and a tax audit.
     audit = can_44ada and books_income < f["receipts"] * 0.5
-    best = min(options, key=lambda o: (o["due"] + (25000 if o["method"] == "books" and audit else 0)))
+    allowed = [o for o in options if not o["blocked"]] or options
+    best = min(allowed, key=lambda o: (o["balance"] + (25000 if o["method"] == "books" and audit else 0)))
     notes = []
+    win = best["window"]
+    if win["stage"] == "belated":
+        notes.append(f"The due date ({win['due_text']}) has passed. A belated return u/s 139(4) can still be "
+                     f"filed until {win['last_text']} ({win['days_left']} days left): new regime only, late fee "
+                     f"u/s 234F, 1% a month interest on unpaid tax, and losses can't be carried forward.")
+    elif win["stage"] == "updated":
+        notes.append(f"Too late for a normal return. An updated return (ITR-U, sec 139(8A)) can be filed until "
+                     f"{win['last_text']} with 25% to 70% extra tax on the tax and interest due; it can't show a "
+                     f"loss or a bigger refund. Do it with the CA.")
+    elif win["stage"] == "closed":
+        notes.append("Every time limit for this year has passed.")
     if f["turnover"] > 1e8:
         notes.append("F&O turnover is above Rs 10 crore: a tax audit is needed.")
     if audit:
@@ -3183,7 +3270,7 @@ def api_tax(q):
     if f["fno"] or f["intraday"]:
         notes.append("With F&O or intraday income the return is ITR-3, not ITR-4.")
     return dict(fy=fy, owner=owner, figures=f, options=options, best=best, notes=notes,
-                can_44ada=can_44ada, cash_share=round(cash_share, 4))
+                can_44ada=can_44ada, cash_share=round(cash_share, 4), window=win)
 
 
 def itr_guide(q):
@@ -3237,17 +3324,29 @@ def itr_guide(q):
         form, form_why = "ITR-3", "Because of " + ", ".join(why) + "."
     else:
         form, form_why = "ITR-4 (Sugam)", "Clinic income under 44ADA with only salary, interest and dividends."
-    audit = f["turnover"] > 1e8 or (books and (not t["can_44ada"] or best["prof"] < f["receipts"] * 0.5))
-    due = f"31 October {fy + 1}" if audit else f"31 July {fy + 1}"
+    win = best["window"]
+    late = win["stage"] != "on time"
+    due = win["due_text"]
     regime = "New regime" if best["regime"] == "new" else "Old regime"
-    regime_note = ("New regime is the default; nothing to file for it." if best["regime"] == "new" else
-                   f"Old regime is cheaper. With clinic income, file Form 10-IEA on the portal "
-                   f"(e-File, Income Tax Forms) before {due}, then file the return. Once you leave the "
-                   f"new regime with business income, you can come back to it only once.")
+    if best["regime"] == "new":
+        regime_note = ("New regime is the default; nothing to file for it." +
+                       (" After the due date it is the only one allowed." if late else ""))
+    elif late:
+        regime_note = ("Old regime, as Form 10-IEA was filed before the due date (have its acknowledgement "
+                       "number ready; the CA should confirm).")
+    else:
+        regime_note = (f"Old regime is cheaper. With clinic income, file Form 10-IEA on the portal "
+                       f"(e-File, Income Tax Forms) before {due}, then file the return. Once you leave the "
+                       f"new regime with business income, you can come back to it only once.")
     rows = []  # (schedule, field, value, note)
     add = lambda s, k, v, n="": rows.append(dict(schedule=s, field=k, value=None if v is None else round(v, 2), note=n))
     add("General", "Assessment year", None, f"AY {ay} (FY {fy}-{str(fy + 1)[2:]})")
     add("General", "Form", None, form)
+    if win["section"]:
+        add("General", "Filed under section", None,
+            {"139(1)": f"139(1), on or before the due date ({due})",
+             "139(4)": f"139(4), belated return (due date {due} has passed; last day {win['last_text']})",
+             "139(8A)": f"139(8A), updated return ITR-U (last day {win['last_text']})"}[win["section"]])
     add("General", "Tax regime", None, regime + (" (Form 10-IEA first)" if best["regime"] == "old" else ""))
     add("General", "Nature of profession", None, "Search 'Medical' in the code list and pick the doctor / "
         "medical professional entry")
@@ -3308,7 +3407,8 @@ def itr_guide(q):
         add("Schedule VI-A", "80G", f["d80g"], "Needs the trust's PAN and receipt")
         add("Schedule VI-A", "80TTA", min(f["interest"], 10000), "Savings bank interest only")
     for label, v in best["carried"]:
-        add("Schedule CFL", label + " to carry forward", v, "Only if filed by " + due)
+        add("Schedule CFL", label + (" (lost: the return is late)" if late else " to carry forward"), v,
+            "Losses of a belated return can't be carried forward" if late else "Only if filed by " + due)
     for r in sorted(tds, key=lambda r: (not r["section"].startswith("192"), r["source"], -r["tds"])):
         add("Schedule TDS1 (salary)" if r["section"].startswith("192") else
             ("Schedule TCS" if r["source"] == "TCS" else "Schedule TDS2"),
@@ -3329,6 +3429,13 @@ def itr_guide(q):
         add(s, "Surcharge", best["sc"])
     add(s, "Cess 4%", best["cess"])
     add(s, "Tax for the year", best["due"], "The portal adds 234A/B/C interest if advance tax fell short")
+    lc = best["late"]
+    if lc["i234a"]:
+        add(s, "Interest 234A", lc["i234a"], f"{lc['months_a']} months; the portal works it out to the day you file")
+    if lc["i234b"]:
+        add(s, "Interest 234B", lc["i234b"], f"{lc['months_b']} months from 1 April; the portal also adds any 234C")
+    if lc["fee"]:
+        add(s, "Fee 234F", lc["fee"], "Late filing fee")
     add(s, "TDS / TCS (26AS)", f["tds"])
     add(s, "Advance / self-assessment tax", f["paid"])
     add(s, "Balance to pay" if best["balance"] >= 0 else "Refund", abs(best["balance"]),
@@ -3348,13 +3455,134 @@ def itr_guide(q):
         "Fill each schedule with the figures below; most of General, TDS and OS are prefilled, so compare.",
         "Pay any balance first (e-Pay Tax, Challan 280, Self-assessment tax 300) and add it in Schedule IT.",
         "Preview, submit, and e-verify with Aadhaar OTP within 30 days.",
-        f"Due date {due}. A late return (up to 31 December {fy + 1}) costs Rs 5,000 (Rs 1,000 if income is "
-        f"under 5 lakh) and losses can no longer be carried forward.",
+        (f"Due date {due}. A late return (up to 31 December {fy + 1}) costs Rs 5,000 (Rs 1,000 if income is "
+         f"under 5 lakh) and losses can no longer be carried forward." if not late else
+         f"Due date {due} has passed: choose 'Belated return u/s 139(4)' when asked how you are filing. "
+         f"Last day {win['last_text']} ({win['days_left']} days left). Pay the balance, which includes the "
+         f"234F fee and interest, before submitting." if win["stage"] == "belated" else
+         f"Only an updated return (ITR-U) is possible now, until {win['last_text']}; do it with the CA."),
     ]
-    return dict(fy=fy, owner=owner, ay=ay, form=form, form_why=form_why, due=due, regime=regime,
+    return dict(fy=fy, owner=owner, ay=ay, form=form, form_why=form_why, due=due, regime=regime, window=win,
                 regime_note=regime_note, best=best, rows=rows, tds=tds, challans=challans, steps=steps, ais=ais, up=up,
                 tis_cats=TIS_CATS,
                 notes=t["notes"])
+
+
+def fy_months(fy):
+    return [f"{fy + (m < 4)}-{m:02d}" for m in list(range(4, 13)) + [1, 2, 3]]
+
+
+def api_filing(q):
+    """The return filing desk: everything a year's return needs, in order, with what is done."""
+    fy = int(qget(q, "fy") or fy_of(today().isoformat()) - 1)
+    owner = qget(q, "owner") or "Self"
+    q = {"fy": [str(fy)], "owner": [owner]}
+    g = itr_guide(q)
+    t = api_tax(q)
+    f, best, win = t["figures"], t["best"], t["window"]
+    a, b = fy_range(fy)
+    con = db()
+    cfg = mail_settings(con)
+    mail = dict(user=cfg["user"], ready=bool(cfg["user"] and cfg["password"]), since=cfg["since"],
+                covers=cfg["since"] <= a, pdf_saved=cfg["pdf_saved"], extra=cfg["extra"],
+                running=MAIL["running"], message=MAIL["message"],
+                read=con.execute("SELECT COUNT(*) FROM mail_log WHERE date BETWEEN ? AND ?",
+                                 (a, f"{fy + 1}-12-31")).fetchone()[0])
+    kinds = {r[0]: r[1] for r in con.execute("SELECT kind, COUNT(*) FROM docs WHERE fy=? GROUP BY kind", (fy,))}
+    has = lambda sql, *args: con.execute(sql, args).fetchone()[0] > 0
+    trading = has("SELECT COUNT(*) FROM accounts WHERE kind='Trading' AND owner=?", owner)
+    pnl = has("SELECT COUNT(*) FROM trading_pnl p JOIN accounts x ON x.id=p.account_id WHERE p.fy=? AND x.owner=?",
+              fy, owner)
+    mf = has("SELECT COUNT(*) FROM mf_txns WHERE owner=?", owner)
+    loans = has("SELECT COUNT(*) FROM loans WHERE owner=? AND (closed='' OR closed>=?)", owner, a)
+    policies = has("SELECT COUNT(*) FROM policies WHERE owner=? AND (closed='' OR closed>=?)", owner, a)
+    unsorted = con.execute("SELECT COUNT(*) FROM txns WHERE category='' AND date BETWEEN ? AND ? AND account_id IN"
+                           " (SELECT id FROM accounts WHERE owner=?)", (a, b, owner)).fetchone()[0]
+    filed = [dict(r) for r in con.execute("SELECT form, filename, uploaded FROM itr_returns WHERE ay=? AND owner=?"
+                                          " ORDER BY id DESC", (fy + 1, owner))]
+    con.close()
+    months = fy_months(fy)
+    banks = []
+    for acc in api_coverage()["accounts"]:
+        if acc["owner"] != owner:
+            continue
+        gaps = [m for m in acc["missing"] if m["end"] >= a and m["start"] <= b]
+        bad = set()
+        for x in gaps:  # months with no entries in a gap are missing; a break inside one month marks it
+            span = [m for m in months if x["start"][:7] <= m <= x["end"][:7]]
+            empty = [m for m in span if not acc["months"].get(m)]
+            bad.update(empty or ([] if "entry" in x["note"] else span[-1:]))
+        cells = ["gap" if m in bad else "in" if acc["months"].get(m) else "none" for m in months]
+        banks.append(dict(name=acc["name"], kind=acc["kind"], cells=cells,
+                          gaps=[dict(x, start=max(x["start"], a), end=min(x["end"], b)) for x in gaps],
+                          entries=sum(acc["months"].get(m, 0) for m in months)))
+    ais_in = bool(g["up"]["ais"][0] or g["up"]["tds"][0] or kinds.get("AIS / 26AS"))
+    docs = []
+    doc = lambda kind, label, need, have, tip: docs.append(dict(kind=kind, label=label, need=need,
+                                                                have=have, tip=tip))
+    doc("AIS / 26AS", "AIS and Form 26AS", "must", ais_in,
+        "Not sent by email: incometax.gov.in → AIS → download JSON, then upload it in AIS vs Books.")
+    doc("Form 16", "Form 16 (salary)", "must" if f["salary"] else "if any", kinds.get("Form 16", 0),
+        "From the employer, usually emailed in June.")
+    doc("Interest certificate", "Bank / FD interest certificates", "if any", kinds.get("Interest certificate", 0),
+        "AIS also shows the interest; the certificate settles any difference.")
+    doc("Mutual fund CAS", "Mutual fund CAS / capital gains", "must" if mf else "if any",
+        kinds.get("Mutual fund CAS", 0) + kinds.get("Capital gains", 0),
+        "CAMS or KFintech CAS for 1-Apr to 31-Mar, emailed on request (camsonline.com, mfcentral.com).")
+    doc("Broker P&L", "Broker tax P&L (F&O, shares)", "must" if trading else "if any",
+        kinds.get("Broker P&L", 0) + int(pnl), "Each broker's Tax P&L for the year; enter it in Trading.")
+    doc("Demat CAS", "NSDL / CDSL CAS", "if any", kinds.get("Demat CAS", 0), "Monthly from NSDL or CDSL.")
+    doc("Insurance certificate", "Insurance premium certificates", "must" if policies else "if any",
+        kinds.get("Insurance certificate", 0), "For 80C / 80D, old regime only.")
+    doc("Loan certificate", "Loan interest certificates", "must" if loans else "if any",
+        kinds.get("Loan certificate", 0), "Home loan (24(b)) or clinic loan interest.")
+    doc("Tax challan", "Tax challans (advance / self-assessment)", "if any",
+        kinds.get("Tax challan", 0) + len(g["challans"]), "Also found in bank entries.")
+    bank_gaps = sum(1 for x in banks for c in x["cells"] if c == "gap")
+    balance = best["balance"]
+    steps = [
+        dict(key="gmail", label="Connect Gmail (App Password) so statements come in by themselves",
+             done=mail["ready"], tip="Below, or in the Books app → Banking → Statements from Gmail."),
+        dict(key="fetch", label=f"Fetch every statement for FY {fy}-{str(fy + 1)[2:]} from Gmail",
+             done=mail["ready"] and mail["covers"] and mail["read"] > 0 and not mail["running"],
+             tip=f"{mail['read']} emails read for this year so far." if mail["ready"] else "Press F5 once Gmail is set up."),
+        dict(key="banks", label="Every month of every bank and card account is in",
+             done=bool(banks) and not bank_gaps,
+             tip=(f"{bank_gaps} account-months missing: download those statements from net banking and import "
+                  "them in the Books app." if bank_gaps else "No accounts yet." if not banks else "All 12 months in.")),
+        dict(key="ais", label="Upload the AIS (or Form 26AS) and compare with the books", done=ais_in,
+             tip="Enter opens AIS vs Books. The portal asks for an OTP, so this one is by hand."),
+        dict(key="docs", label="Tax documents in the vault", done=all(d["have"] for d in docs if d["need"] == "must"),
+             tip="Missing: " + (", ".join(d["label"] for d in docs if d["need"] == "must" and not d["have"]) or "none")),
+        dict(key="sort", label="Every entry of the year sorted (nothing in Suspense)", done=unsorted == 0,
+             tip=f"{unsorted} entries not sorted: Books app → Entries → Show unsorted." if unsorted else "All sorted."),
+        dict(key="comp", label=f"Check the Computation of Income ({'new' if best['regime'] == 'new' else 'old'} "
+             f"regime, {'44ADA' if best['method'] == '44ADA' else 'books'})", done=None, tip="Enter opens it; every way of filing is compared."),
+        dict(key="pay", label="Pay the balance (Challan 280, self-assessment tax 300)", done=balance <= 0,
+             tip=(f"Rs {balance:,.0f} to pay, including fee and interest." if balance > 0 else "Nothing to pay.")),
+        dict(key="file", label=f"File {g['form']} on incometax.gov.in and e-verify within 30 days", done=bool(filed),
+             tip=("Filed: " + filed[0]["form"] + " uploaded " + filed[0]["uploaded"]) if filed else
+             "Enter opens the ITR filing guide with every figure; then upload the filed ITR in the Books app (ITR tab) to tick this."),
+    ]
+    return dict(fy=fy, owner=owner, ay=g["ay"], form=g["form"], form_why=g["form_why"], regime=g["regime"],
+                window=win, mail=mail, months=months, banks=banks, docs=docs, unsorted=unsorted, filed=filed,
+                steps=steps, best=dict(total=best["total"], due=best["due"], balance=balance, late=best["late"],
+                                       method=best["method"], regime=best["regime"], carried=best["carried"]),
+                tds=f["tds"], paid=f["paid"], notes=t["notes"])
+
+
+def save_filing_settings(d):
+    fy = int(d["fy"])
+    con = db()
+    with LOCK:
+        if "due" in d:
+            v = check_date(str(d["due"] or "").strip()) or ""
+            con.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (f"itr_due_{fy}", v))
+        if "iea" in d:
+            con.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (f"itr_10iea_{fy}", "1" if d["iea"] else "0"))
+        con.commit()
+    con.close()
+    return {"ok": True}
 
 
 def ais_compare(con, fy, owner, f):
@@ -5849,6 +6077,17 @@ tr[data-k]:hover{background:#f3ecd0}
 .chip{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:10px;padding:0 7px;margin:0 2px;background:#fff}
 .chip.warn{border-color:#d3a13a;background:#fff4d6}
 .chip.bad{border-color:#d58b85;background:#fde9e7}
+.chip.ok{border-color:#8cc29d;background:#e6f4ea}
+.note.bad{background:#fde9e7;border-color:#d58b85}
+.note.ok{background:#e6f4ea;border-color:#8cc29d}
+.mgrid td{text-align:center;padding:2px 1px;font-size:12px;min-width:26px}
+.mgrid td:first-child{text-align:left;white-space:nowrap;padding-right:8px}
+.mgrid th{text-align:center;padding:2px 1px}
+.m-in{background:#cfe9d6}.m-gap{background:#f6c9c4}.m-none{background:#ece8da;color:var(--mute)}
+.st{width:26px;text-align:center;font-weight:700}.st.y{color:var(--good)}.st.n{color:var(--bad)}
+.form{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;max-width:560px}
+.form textarea{font:inherit;border:1px solid var(--line);border-radius:3px;padding:4px;min-height:60px}
+h3.sec{font-size:13px;margin:16px 0 4px;border-bottom:1px solid var(--line);padding-bottom:2px}
 .note{background:#fff7da;border:1px solid #e8d38c;padding:6px 10px;margin:8px 0;border-radius:3px}
 .mute{color:var(--mute)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
@@ -5915,6 +6154,7 @@ async function cached(url){if(!S.cache[url])S.cache[url]=await api(url);return S
 
 // ---------- screens ----------
 const GATEWAY=[
+  ['File your return',[['R','Return filing desk','desk']]],
   ['Reports',[['B','Balance Sheet','bs'],['P','Profit & Loss A/c','pl'],['T','Trial Balance','tb'],['D','Day Book','day'],['L','Ledgers','ledgers']]],
   ['Income tax',[['C','Computation of Income','comp'],['I','ITR filing guide','itr'],['A','AIS vs Books','ais'],['S','TDS and tax paid','tds']]],
   ['Statements',[['V','Statements Vault','vault'],['F','Fetch from Gmail now','fetch']]],
@@ -6001,14 +6241,77 @@ SCREENS.ledger={title:a=>'Ledger: '+a.ledger,render:async a=>{
     vchRows(vs,a.ledger)+'<tr class="g"><td></td><td>Current Total</td><td class="hide-s"></td><td class="hide-s"></td><td class="n">'+inr(d.dr+Math.max(open0,0))+'</td><td class="n">'+inr(d.cr+Math.max(-open0,0))+'</td><td></td></tr>'+
     '<tr class="t"><td></td><td>Closing Balance</td><td class="hide-s"></td><td class="hide-s"></td><td></td><td></td><td class="n">'+drcr(open0+d.dr-d.cr)+'</td></tr></table>';}};
 
+SCREENS.desk={title:'Return filing desk',render:async()=>{
+  const d=await api('/api/filing?'+taxq());const w=d.window,b=d.best,L=b.late;
+  const fyT='FY '+d.fy+'-'+String(d.fy+1).slice(2);
+  let h='';
+  if(w.stage==='on time')h+='<div class="note ok">Due date for '+fyT+' (AY '+esc(d.ay)+'): <b>'+esc(w.due_text)+'</b>, '+w.days_left+' days left.</div>';
+  else if(w.stage==='belated')h+='<div class="note bad"><b>The due date ('+esc(w.due_text)+') has passed.</b> A belated return u/s 139(4) can still be filed until <b>'+esc(w.last_text)+
+    '</b>: <b>'+w.days_left+' days left</b>. New regime only, late fee u/s 234F, 1% a month interest on unpaid tax, and losses can\'t be carried forward.</div>';
+  else if(w.stage==='updated')h+='<div class="note bad">Only an updated return (ITR-U) is possible now, until '+esc(w.last_text)+', with extra tax. Do it with the CA.</div>';
+  else h+='<div class="note bad">Every time limit for this year has passed.</div>';
+  if(d.filed.length)h+='<div class="note ok">Return filed: '+esc(d.filed[0].form)+' ('+esc(d.filed[0].filename)+', uploaded '+dmy(d.filed[0].uploaded)+').'+
+    (w.stage!=='updated'&&w.stage!=='closed'?' A revised return can be filed until 31 December '+(d.fy+1)+' if something was missed.':'')+'</div>';
+  h+='<table style="max-width:560px"><tr class="g"><td>'+esc(d.form)+', '+esc(d.regime)+(b.method==='44ADA'?', clinic under 44ADA':', clinic from the books')+'</td><td></td></tr>'+
+    '<tr><td>Total income</td><td class="n">'+inr(b.total)+'</td></tr><tr><td>Tax for the year</td><td class="n">'+inr(b.due)+'</td></tr>'+
+    '<tr><td>Less: TDS and advance tax</td><td class="n">'+inr(-(d.tds+d.paid))+'</td></tr>'+
+    (L.fee?'<tr><td>Late fee 234F</td><td class="n">'+inr(L.fee)+'</td></tr>':'')+
+    (L.i234a?'<tr><td>Interest 234A ('+L.months_a+' months, estimate)</td><td class="n">'+inr(L.i234a)+'</td></tr>':'')+
+    (L.i234b?'<tr><td>Interest 234B ('+L.months_b+' months, estimate)</td><td class="n">'+inr(L.i234b)+'</td></tr>':'')+
+    '<tr class="t"><td>'+(b.balance>=0?'Balance to pay':'Refund due')+'</td><td class="n">'+inr(Math.abs(b.balance))+'</td></tr></table>'+
+    '<p class="mute">'+esc(d.form_why)+' Every figure for the portal: the last step below (ITR filing guide).</p>';
+  h+='<h3 class="sec">Steps (Enter opens one)</h3><table>';
+  for(const s of d.steps)h+='<tr data-k="step" data-v="'+s.key+'"><td class="st '+(s.done===true?'y':s.done===false?'n':'')+'">'+(s.done===true?'✓':s.done===false?'✗':'•')+
+    '</td><td>'+esc(s.label)+'<div class="nar">'+esc(s.tip)+'</div></td></tr>';
+  h+='</table>';
+  const m=d.mail;
+  h+='<h3 class="sec" id="gm">Statements from Gmail</h3>';
+  if(m.ready)h+='<div class="row"><span class="grow">Reading <b>'+esc(m.user)+'</b> every 6 hours from '+dmy(m.since)+'. '+m.read+' emails for this year read. '+esc(m.running?'Checking now… ':'')+esc(m.message||'')+'</span>'+
+    '<button class="act noprint" id="d_fetch">Fetch now (F5)</button><button class="act noprint" id="d_edit">Change</button></div>';
+  if(m.ready&&!m.covers)h+='<div class="note">Gmail is read only from '+dmy(m.since)+', after this year began. <button class="act" id="d_from">Read from 1-Apr-'+d.fy+'</button></div>';
+  h+='<div id="d_setup"'+(m.ready?' hidden':'')+'><p class="mute">Bank statements, card statements, CAS, broker P&amp;L, Form 16 and certificates are read from Gmail and kept here. '+
+    'Make a Gmail App Password at myaccount.google.com/apppasswords (2-step verification must be on); it is kept only on this server.</p>'+
+    '<div class="form"><label for="g_user">Gmail address</label><input id="g_user" type="email" autocomplete="off" value="'+esc(m.user)+'">'+
+    '<label for="g_pass">App Password</label><input id="g_pass" type="password" autocomplete="new-password" placeholder="'+(m.ready?'saved; type to change':'16 letters')+'">'+
+    '<label for="g_pdf">Statement passwords</label><textarea id="g_pdf" placeholder="'+(m.pdf_saved?m.pdf_saved+' saved; type to replace':'one per line: Customer ID, PAN, DDMMYYYY')+'"></textarea>'+
+    '<label for="g_since">Read from</label><input id="g_since" type="date" value="'+esc(m.since&&m.since<=d.fy+'-04-01'?m.since:d.fy+'-04-01')+'">'+
+    '<span></span><span><button class="act" id="g_save">Save and fetch</button></span></div></div>';
+  h+='<h3 class="sec">Bank and card statements, month by month</h3>';
+  if(!d.banks.length)h+='<p class="mute">No bank or card accounts yet for '+esc(d.owner)+'.</p>';
+  else{h+='<div style="overflow-x:auto"><table class="mgrid"><tr><th></th>'+d.months.map(x=>'<th>'+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+x.slice(5)-1]+'</th>').join('')+'</tr>';
+    for(const a of d.banks)h+='<tr><td>'+esc(a.name)+' <span class="mute">('+a.entries+')</span></td>'+a.cells.map((c,i)=>'<td class="m-'+c+'" title="'+d.months[i]+'">'+(c==='in'?'✓':c==='gap'?'✗':'·')+'</td>').join('')+'</tr>';
+    h+='</table></div><p class="mute">✓ entries in · no entries that month (balance still follows on) ✗ statement missing: download it from net banking and import it in the Books app.</p>';
+    const gaps=d.banks.flatMap(a=>a.gaps.map(g=>[a.name,g]));
+    if(gaps.length)h+='<table>'+gaps.map(([n,g])=>'<tr><td>'+esc(n)+'</td><td>'+dmy(g.start)+' to '+dmy(g.end)+'</td><td class="mute">'+esc(g.note)+(g.amount?' (off by '+inr(g.amount)+')':'')+'</td></tr>').join('')+'</table>';}
+  h+='<h3 class="sec">Tax documents</h3><table><tr><th></th><th>Document</th><th class="hide-s">Needed</th><th class="hide-s">Where from</th></tr>';
+  for(const x of d.docs)h+='<tr data-k="doc" data-v="'+esc(x.kind)+'"><td class="st '+(x.have?'y':x.need==='must'?'n':'')+'">'+(x.have?'✓':x.need==='must'?'✗':'–')+'</td><td>'+esc(x.label)+(x.have&&x.have!==true?' <span class="chip">'+x.have+'</span>':'')+
+    '</td><td class="hide-s">'+(x.need==='must'?'<span class="chip warn">needed</span>':'<span class="chip">if you have it</span>')+'</td><td class="mute hide-s">'+esc(x.tip)+'</td></tr>';
+  h+='</table>';
+  h+='<h3 class="sec">If the due date was extended</h3><div class="row noprint"><label>Due date <input type="date" id="f_due" value="'+(w.extended?esc(w.due):'')+'"></label>'+
+    '<label><input type="checkbox" id="f_iea"'+(w.iea?' checked':'')+'> Form 10-IEA (old regime) was filed before the due date</label><button class="act" id="f_save">Save</button></div>'+
+    '<p class="mute">Leave the date empty for the usual 31 July (31 October with a tax audit). The government sometimes extends it; enter the new date only if it was notified.</p>';
+  for(const n of d.notes.slice(w.stage==='on time'?0:1))h+='<div class="note">'+esc(n)+'</div>';
+  return h;},
+  after:()=>{const on=(id,fn)=>{const e=$(id);if(e)e.onclick=fn;};
+    on('d_fetch',()=>cmd.fetch());on('d_edit',()=>{$('d_setup').hidden=false;$('g_pass').focus();});
+    on('d_from',async()=>{await api('/api/mail/settings',{since:S.fy+'-04-01'});await cmd.fetch();show();});
+    on('g_save',async()=>{try{await api('/api/mail/settings',{user:$('g_user').value.trim(),password:$('g_pass').value,pdf_passwords:$('g_pdf').value,since:$('g_since').value});
+      toast('Saved');await cmd.fetch();show();}catch(e){toast(e.message);}});
+    on('f_save',async()=>{try{await api('/api/filing/settings',{fy:S.fy,due:$('f_due').value,iea:$('f_iea').checked});toast('Saved');show();}catch(e){toast(e.message);}});},
+  go:(k,v)=>{if(k==='doc')return open('vault');
+    ({gmail:()=>{$('d_setup').hidden=false;$('gm').scrollIntoView();($('g_user').value?$('g_pass'):$('g_user')).focus();},fetch:()=>cmd.fetch(),
+      banks:()=>open('vault'),ais:()=>open('ais'),docs:()=>open('vault'),sort:()=>{location.href='/';},comp:()=>open('comp'),
+      pay:()=>open('tds'),file:()=>open('itr')}[v]||(()=>{}))();}};
+
 SCREENS.comp={title:'Computation of Income',render:async a=>{
   const t=await api('/api/tax?'+taxq());const o=a.opt!==undefined?t.options[a.opt]:t.best;
   const name=x=>(x.regime==='new'?'New regime':'Old regime')+', '+(x.method==='44ADA'?'44ADA (presumptive)':'from the books');
   let h='<div class="row"><b class="grow">'+esc(name(o))+(o===t.best?' <span class="chip">cheapest</span>':'')+'</b><span class="mute">'+fyLabel(t.fy)+' · '+esc(t.owner)+'</span></div>';
   h+='<table><tr><th>Particulars</th><th class="n">Amount</th></tr>'+o.lines.map(l=>'<tr'+(l.bold?' class="g"':'')+'><td>'+esc(l.label)+'</td><td class="n">'+inr(l.value)+'</td></tr>').join('')+'</table>';
-  if(o.carried.length)h+='<div class="note">Losses to carry forward: '+o.carried.map(c=>esc(c[0])+' '+inr(c[1])).join('; ')+'. File before the due date or they are lost.</div>';
+  if(o.blocked)h+='<div class="note bad">'+esc(o.blocked)+'</div>';
+  if(o.carried.length)h+='<div class="note">Losses: '+o.carried.map(c=>esc(c[0])+' '+inr(c[1])).join('; ')+(o.carried_lost?'. The due date has passed, so these can no longer be carried forward.':'. File before the due date or they are lost.')+'</div>';
   h+='<h3 style="margin:14px 0 4px;font-size:13px">Every way of filing (Enter to see one)</h3><table><tr><th>Option</th><th class="n">Tax for the year</th><th class="n">Balance / refund</th></tr>'+
-    t.options.map((x,i)=>'<tr data-k="opt" data-v="'+i+'"'+(x===o?' style="font-weight:700"':'')+'><td>'+esc(name(x))+'</td><td class="n">'+inr(x.due)+'</td><td class="n">'+(x.balance>=0?inr(x.balance):inr(-x.balance)+' refund')+'</td></tr>').join('')+'</table>';
+    t.options.map((x,i)=>'<tr data-k="opt" data-v="'+i+'"'+(x===o?' style="font-weight:700"':'')+'><td>'+esc(name(x))+(x.blocked?' <span class="chip bad">not allowed now</span>':'')+'</td><td class="n">'+inr(x.due)+'</td><td class="n">'+(x.balance>=0?inr(x.balance):inr(-x.balance)+' refund')+'</td></tr>').join('')+'</table>';
   for(const n of t.notes)h+='<div class="note">'+esc(n)+'</div>';
   return h;},go:(k,v)=>{const top=S.stack[S.stack.length-1];top.args.opt=+v;show();}};
 
@@ -6138,7 +6441,9 @@ async function upload(kind){
 
 document.addEventListener('keydown',e=>{
   if($('pick').open)return;
-  if(e.target.tagName==='INPUT'&&!['Escape','ArrowDown','ArrowUp','Enter'].includes(e.key))return;
+  if(e.target.tagName==='INPUT'&&e.target.type!=='checkbox'&&!['Escape','ArrowDown','ArrowUp','Enter'].includes(e.key))return;
+  if(['TEXTAREA','SELECT'].includes(e.target.tagName)&&e.key!=='Escape')return;
+  if(e.target.tagName==='INPUT'&&(e.target.closest('.form')||e.target.type==='date')&&e.key!=='Escape')return;
   const k=e.key;
   if(k==='F2'){e.preventDefault();cmd.fy();}
   else if(k==='F3'){e.preventDefault();cmd.owner();}
@@ -6269,6 +6574,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(dict(rows=rows))
             elif u.path == "/api/itr/guide":
                 self.send(itr_guide(q))
+            elif u.path == "/api/filing":
+                self.send(api_filing(q))
             elif u.path == "/itr-filing.xlsx":
                 fy = int(qget(q, "fy") or fy_of(datetime.now().strftime("%Y-%m-%d")))
                 self.send(itr_filing_xlsx(q), "application/vnd.openxmlformats-officedocument"
@@ -6355,6 +6662,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(res)
             if u.path == "/api/mail/settings":
                 return self.send(save_mail_settings(json.loads(self.body() or b"{}")))
+            if u.path == "/api/filing/settings":
+                return self.send(save_filing_settings(json.loads(self.body() or b"{}")))
             if u.path == "/api/tds/upload":
                 owner = qget(q, "owner") or "Self"
                 fy_file, rows, tis = parse_26as(qget(q, "name"), self.body(), qget(q, "pw"))
