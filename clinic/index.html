@@ -629,7 +629,8 @@ const need = (v, msg) => { if (!v) throw new Error(msg); return v; };
 // ════════════════════════════════════════════════════════════════════════
 function settings() {
   return Object.assign({ name: 'Handral Dentistry', doctor: 'Dr. R.K. Handral', phone: '', address: 'Bagalkot, Karnataka', gstin: '',
-    waTemplate: 'Hello {name}, your appointment at Handral Dentistry ({clinic}) is on {date} at {time}. Please reply YES to confirm. – Dr. R.K. Handral' }, get('settings', 'clinic') || {});
+    waTemplate: 'Hello {name}, your appointment at Handral Dentistry ({clinic}) is on {date} at {time}. Please reply YES to confirm. – Dr. R.K. Handral',
+    reviewTemplate: 'Thank you for visiting Handral Dentistry today, {name}. If you were happy with your treatment, please leave us a short Google review: {link} It takes a minute and helps other families in Bagalkot find us. – Dr. R.K. Handral' }, get('settings', 'clinic') || {});
 }
 const doctors = () => {
   const s = all('staff').filter(x => /dr|dentist|ortho|bds|mds|surgeon/i.test(x.name + ' ' + (x.role || ''))).map(x => x.name);
@@ -655,6 +656,34 @@ function waLink(phone, text) { return `https://wa.me/${waNum(phone)}?text=${enco
 function apptMessage(a) {
   return settings().waTemplate.replace(/\{name\}/g, a.name || '').replace(/\{date\}/g, fmtDate(a.date)).replace(/\{time\}/g, fmtTime(a.time) || '')
     .replace(/\{clinic\}/g, CLINICS[a.clinic] || '').replace(/\{treatment\}/g, a.treatment || '');
+}
+
+// Google review requests: the link opens handraldentistry.com/review/ with the patient's clinic first.
+const reviewLink = c => 'https://handraldentistry.com/review/' + (CLINICS[c] ? '?c=' + c : '');
+function reviewMessage(a) {
+  const t = settings().reviewTemplate || '';
+  const msg = t.replace(/\{name\}/g, a.name || '').replace(/\{clinic\}/g, CLINICS[a.clinic] || '').replace(/\{treatment\}/g, a.treatment || '')
+    .replace(/\{link\}/g, reviewLink(a.clinic));
+  return /\{link\}/.test(t) ? msg : msg + ' ' + reviewLink(a.clinic);
+}
+// A patient is asked once; any of their appointments marked reviewAsked counts.
+function reviewAskedFor(a) {
+  const ph = digits(a.phone).slice(-10);
+  return all('appointments').some(x => x.reviewAsked && ((a.patientId && x.patientId === a.patientId) || (ph.length === 10 && digits(x.phone).slice(-10) === ph)));
+}
+function markReviewAsked(id) { const a = get('appointments', id); if (a) { a.reviewAsked = today(); put('appointments', a); } }
+function reviewButton(a, cls) {
+  const asked = reviewAskedFor(a);
+  return `<a class="btn ${cls || ''} ${asked ? 'ghost' : 'wa'}" target="_blank" rel="noopener" href="${esc(waLink(a.phone, reviewMessage(a)))}" onclick="markReviewAsked('${esc(a.id)}');setTimeout(render,300)">${icon('wa', cls ? 'width:16px;height:16px' : '')}${cls ? 'Ask review' : asked ? 'Ask for a Google review again' : 'Ask for a Google review'}</a>`;
+}
+function dueReviews() {
+  const t = today();
+  const list = all('appointments').filter(a => a.date === t && a.status === 'done' && inClinic(a) && a.phone && !reviewAskedFor(a));
+  if (!list.length) return '';
+  return `<div class="card"><div class="card-h"><h3>Ask today's patients for a Google review</h3><span class="muted">${list.length}</span></div><div class="list">
+    ${list.map(a => `<div class="row"><div class="rmain"><b>${esc(a.name)}</b><small>${esc(a.treatment || 'Visit')}${CLINIC === 'all' && a.clinic ? ' · ' + esc(CLINICS[a.clinic] || '') : ''}</small></div>
+      ${reviewButton(a, 'sm')}</div>`).join('')}
+  </div></div>`;
 }
 
 // Patient picker used in appointment, bill and case forms.
@@ -725,6 +754,7 @@ VIEWS.today = () => {
     <div class="card-h"><h3>Today's appointments</h3><button class="btn sm soft" onclick="editAppt({date:'${t}'})">${icon('plus')}Book</button></div>
     <div class="list">${appts.length ? appts.map(apptRow).join('') : `<div class="empty">${icon('cal')}<div>No appointments today${CLINIC !== 'all' ? ' at ' + CLINICS[CLINIC] : ''}.</div></div>`}</div>
   </div>
+  ${dueReviews()}
   ${dueReminders()}`;
 };
 
@@ -787,6 +817,7 @@ function apptMenu(id) {
     </div>
     <div style="display:grid;gap:10px">
       ${a.phone ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(waLink(a.phone, apptMessage(a)))}" onclick="markConfirmSent('${esc(a.id)}')">${icon('wa')}Send WhatsApp reminder</a>
+      ${a.status === 'done' ? reviewButton(a) : ''}
       <a class="btn ghost" href="tel:${esc(digits(a.phone))}">${icon('phone')}Call ${esc(a.phone)}</a>` : ''}
       ${p ? `<button class="btn ghost" onclick="go('patient','${esc(p.id)}')">${icon('users')}Open patient file</button>` : ''}
       <button class="btn ghost" onclick="editAppt(get('appointments','${esc(a.id)}'))">${icon('edit')}Change date / time</button>
@@ -1507,6 +1538,8 @@ VIEWS.settings = () => {
     <label class="f"><span>Address on bills</span><input id="s_address" value="${esc(s.address)}"/></label>
     <label class="f"><span>WhatsApp appointment message</span><textarea id="s_wa">${esc(s.waTemplate)}</textarea></label>
     <p class="muted" style="font-size:13px;margin:-6px 0 12px">Use {name}, {date}, {time}, {clinic} and {treatment}; they are filled in for each patient.</p>
+    <label class="f"><span>WhatsApp Google review request</span><textarea id="s_review">${esc(s.reviewTemplate)}</textarea></label>
+    <p class="muted" style="font-size:13px;margin:-6px 0 12px">Sent after a visit is marked Done. {link} becomes the review page for the patient's clinic; {name}, {clinic} and {treatment} work too.</p>
     <button class="btn" onclick="saveSettings()">Save clinic details</button></div></div>
   <div class="card"><div class="card-h"><h3>Who can sign in</h3><button class="btn sm soft" onclick="editUser()">${icon('plus')}Add login</button></div><div class="list" id="userList"><div class="empty">Loading…</div></div></div>
   <div class="card"><div class="card-h"><h3>Claude AI (reading register photos)</h3><span class="tag ${S.ai ? 'paid' : 'due'}">${S.ai ? 'On' : 'Off'}</span></div><div class="card-b">
@@ -1520,7 +1553,7 @@ VIEWS.settings = () => {
     Server: ${esc(API)} · ${S.outbox.size ? S.outbox.size + ' change(s) waiting to be sent' : 'everything saved'}</div></div>`;
 };
 function saveSettings() {
-  put('settings', Object.assign({}, get('settings', 'clinic') || {}, { id: 'clinic', name: val('s_name'), doctor: val('s_doctor'), phone: val('s_phone'), gstin: val('s_gstin'), address: val('s_address'), waTemplate: val('s_wa') }));
+  put('settings', Object.assign({}, get('settings', 'clinic') || {}, { id: 'clinic', name: val('s_name'), doctor: val('s_doctor'), phone: val('s_phone'), gstin: val('s_gstin'), address: val('s_address'), waTemplate: val('s_wa'), reviewTemplate: val('s_review') }));
   toast('Clinic details saved');
 }
 async function saveAiKey() {
