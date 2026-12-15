@@ -875,3 +875,17 @@ trailed the stop-loss.
   allow moving its trigger. The − / + buttons and Modify now say so and point to Exit instead of sending it.
 - A change Dhan still rejects is logged with exactly what was sent (`order_modify_failed` in the audit log), so the
   cause can be read from the droplet.
+
+## No super orders: a plain entry, then the stop-loss and target as their own orders (15 Dec 2026)
+
+The owner: new orders with a stop-loss didn't go through ("make sure that only to keep limit order not super order"),
+and a stop placed at 82 with the price at 83 couldn't be moved to 84 when the price went to 85, nor back down after
+the + button (super order stop-loss legs).
+
+- The ticket never sends a super order now: the entry goes as a plain Limit (or Market) order. Its stop-loss and
+  target are kept by the desk (`quick.Watcher`, the same one Quick trades use, now for buys and sells): once the
+  entry fills, the stop-loss goes in as its own stop-limit order (limit 5% past the trigger), and once it has filled
+  completely, the target as a limit order. When one fills, the desk cancels the other; a part fill shrinks the other;
+  if the position is closed another way, both are cancelled (checked every 10 seconds). The Trailing jump box is gone.
+- The stop is a normal stop order, so Positions' − / + move it either way, as long as it stays on the right side of
+  the price. Super orders placed before this still show and move as before.

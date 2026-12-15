@@ -699,8 +699,8 @@ function renderTicket() {
     <div id="superBox" class="fields ${t.exit ? 'hidden' : ''}">
       <div class="field"><label>Stop-loss price (optional)</label><input id="tkSl" inputmode="decimal" value="${t.sl}" placeholder="none"></div>
       <div class="field"><label>Target price (optional)</label><input id="tkTgt" inputmode="decimal" value="${t.target}" placeholder="none"></div>
-      <div class="field"><label>Trailing jump (₹, optional)</label><input id="tkTrail" inputmode="decimal" value="${t.trail}"></div>
     </div>
+    ${t.exit ? '' : '<div class="muted small tk-plain">Sent as a plain order (no super order). Once it fills, the stop-loss goes in as its own order, and the target as a limit order; when one fills, the desk cancels the other. Move the stop either way from Positions.</div>'}
     <details class="box"><summary class="muted">More options</summary>
       <label class="toggle"><input type="checkbox" id="tkIoc" ${t.validity === 'IOC' ? 'checked' : ''}> IOC (fill now or cancel)</label>
       <label class="toggle"><input type="checkbox" id="tkAmo" ${t.amo ? 'checked' : ''}> After-market order (AMO)</label>
@@ -825,7 +825,7 @@ function readTicket() {
   const t = S.ticket; if (!t || !$('#tkLots')) return;
   t.lots = parseInt($('#tkLots').value) || 0;
   t.price = $('#tkPrice').value; t.trigger = $('#tkTrig').value;
-  t.target = $('#tkTgt')?.value || ''; t.sl = $('#tkSl')?.value || ''; t.trail = $('#tkTrail')?.value || '';
+  t.target = $('#tkTgt')?.value || ''; t.sl = $('#tkSl')?.value || ''; 
   t.validity = $('#tkIoc')?.checked ? 'IOC' : 'DAY'; t.amo = !!$('#tkAmo')?.checked; t.slice = !!$('#tkSlice')?.checked;
 }
 function syncTicketFields() {
@@ -899,6 +899,7 @@ function showConfirm(r) {
       ${!t.exit && (parseFloat(t.sl) || parseFloat(t.target)) ? `<div class="kv"><span>Target / Stop-loss</span><b>${t.target ? '₹' + px(t.target) : '–'} / ${t.sl ? '₹' + px(t.sl) : '–'}${t.trail ? ' · trail ₹' + t.trail : ''}</b></div>` : ''}
       ${r.risk !== undefined ? `<div class="kv"><span>Money at risk to stop</span><b class="down">${inr(r.risk)}</b></div>` : ''}
       ${r.reward !== undefined ? `<div class="kv"><span>Profit at target</span><b class="up">${inr(r.reward)}${r.risk ? ` · ${(r.reward / r.risk).toFixed(1)}R` : ''}</b></div>` : ''}
+      ${r.super_note ? `<div class="muted small">${esc(r.super_note)}</div>` : ''}
     </div>
     ${r.rules && r.rules.rules && r.rules.level ? `<div class="okbox">✓ Level: ${esc(r.rules.level.name)} ${px(r.rules.level.price)} · ✓ Stop-loss set · ✓ Size within ₹${Math.round(r.rules.risk_allowed).toLocaleString('en-IN')} risk
       ${t.confirm ? '<br>② It waits at the server for a 15-minute candle to react at the level, then sends at market. Expires at 3 PM.' : ''}</div>` : ''}
@@ -2504,7 +2505,7 @@ async function quickPrices() {
   const q = S.quotes && S.quotes[p.key];
   if (q) { if (q.ltp) $('#qkLtp').textContent = px(q.ltp); if (q.bid) $('#qkBid').textContent = px(q.bid); if (q.ask) $('#qkAsk').textContent = px(q.ask); }
 }
-const QK_LABEL = {waiting: ['Waiting to fill', ''], partial: ['Part filled', 'warn'], done: ['Stop-loss in', 'ok'], dropped: ['Not filled', 'bad'], no_stop: ['NO STOP', 'bad']};
+const QK_LABEL = {waiting: ['Waiting to fill', ''], partial: ['Part filled', 'warn'], done: ['Stop-loss in', 'ok'], dropped: ['Not filled', 'bad'], no_stop: ['NO STOP', 'bad'], guard: ['Stop + target in', 'ok'], closed: ['Closed', '']};
 async function loadQuickList() {
   try {
     const items = (await api('/api/quick/orders')).items || [];

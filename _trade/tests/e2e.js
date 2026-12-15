@@ -265,11 +265,17 @@ function check(ok, what) {
   await page.fill('#tkSl', String((ltp * 0.7).toFixed(1)));
   await page.click('#tkReview');
   await page.waitForSelector('#cfGo');
-  check((await page.textContent('#sheetBody')).includes('Money at risk'), 'super order shows money at risk');
+  const cfTxt = await page.textContent('#sheetBody');
+  check(cfTxt.includes('Money at risk') && /plain order/i.test(cfTxt), 'order with stop-loss and target: money at risk, sent as a plain order');
   await shot('9-super-confirm');
   await page.click('#cfGo');
   await page.waitForSelector('.toast.ok');
-  check(true, 'super order placed');
+  check(true, 'order with stop-loss and target placed');
+  // no super order: once the buy fills, the stop-loss and the target go in as their own orders
+  const own = await page.waitForFunction(() => api('/api/orders').then(r => !(r.super || []).length &&
+      r.orders.some(o => o.orderType === 'STOP_LOSS' && o.transactionType === 'SELL') &&
+      r.orders.some(o => o.orderType === 'LIMIT' && o.transactionType === 'SELL')), null, {timeout: 30000, polling: 2000}).then(() => true, () => false);
+  check(own, 'no super order: after the fill the stop-loss (stop-limit) and the target (limit) are separate orders');
 
   // insights
   await page.click('#tabs button[data-tab="account"]'); await page.click('.acc-links [data-go="insights"]');

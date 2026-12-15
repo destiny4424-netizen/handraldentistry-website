@@ -62,8 +62,9 @@ class WatchTraded(unittest.TestCase):
         trade.RULES = trade.BOT = None
         code, r = trade.place({"key": eq("ITC"), "side": "BUY", "qty": 1, "product": "INTRADAY", "type": "MARKET"})
         self.assertEqual(code, 200, r)
-        self.assertIn(eq("ITC"), trade.watch_traded())                          # read from Dhan's trade book
-        self.assertEqual(self.keys()[0], eq("ITC"))
+        added = trade.watch_traded()
+        self.assertIn(eq("ITC"), added)                                          # read from Dhan's trade book
+        self.assertIn(eq("ITC"), self.keys()[:len(added)])                       # at the top (trades in the same second: any order)
 
 
 class OptionKey(unittest.TestCase):

@@ -143,9 +143,8 @@ class Checks(unittest.TestCase):
         self.clock.t = datetime.fromtimestamp(bar + 900 + 30, IST)
         self.r.tick()
         self.assertEqual(a["status"], "sent", a.get("note"))
-        sup = [c for c in mockdhan.M.calls if c[1] == "/super/orders"][-1][2]
-        self.assertEqual(sup["stopLossPrice"], trade.round_tick(p - 10, 0.05))
-        self.assertLessEqual(sup["quantity"] * (sup["price"] - sup["stopLossPrice"]), 1500.01)
+        sent = [c for c in mockdhan.M.calls if c[1] == "/orders" and c[0] == "POST"][-1][2]   # a plain order now
+        self.assertLessEqual(sent["quantity"] * ((sent["price"] or p + 3) - trade.round_tick(p - 10, 0.05)), 1500.01)
 
     def test_confirmation_cancelled_by_stop(self):
         p = self.level["price"]

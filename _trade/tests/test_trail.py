@@ -79,9 +79,11 @@ class Trail(unittest.TestCase):
     def test_super_order_stop_leg(self):
         k = key_of("LT")
         self.pin("LT", 3600)
-        code, r = trade.place({"key": k, "side": "BUY", "qty": 3, "product": "INTRADAY", "type": "LIMIT", "price": 3600,
-                               "super": {"target": 3700, "sl": 3550}})
-        self.assertEqual(code, 200, r)
+        it = trade.INST.get(k)                            # a super order from before (the desk sends none now)
+        trade.D.place_super_order({"securityId": it["id"], "exchangeSegment": it["seg"], "transactionType": "BUY",
+                                   "quantity": 3, "orderType": "LIMIT", "productType": "INTRADAY", "price": 3600,
+                                   "targetPrice": 3700, "stopLossPrice": 3550, "trailingJump": 0})
+        mockdhan.M.match()
         p = self.position("LT")
         st = next(s for s in p["_stops"] if s["kind"] == "super")
         self.assertEqual(st["trigger"], 3550.0)

@@ -48,7 +48,7 @@ function check(ok, what) {
   check((await page.$$('#miniChain .mini-chain tbody tr')).length === 5, 'option chain under the chart (from the options\' quotes)');
   await shot('2-instrument');
 
-  // a market buy with a stop-loss and target: the desk runs it as a super order
+  // a market buy with a stop-loss and target: a plain order, then the stop and target as their own orders
   await page.click('#shBuy');
   await page.waitForSelector('#tkReview');
   await page.click('#tkType button[data-v="MARKET"]');
@@ -58,7 +58,7 @@ function check(ok, what) {
   const key = await page.evaluate(() => S.ticket.it.key);
   const r = await apiPost('/api/order', {key, side: 'BUY', qty: 2, product: 'INTRADAY', type: 'MARKET',
     super: {sl: (ltp * 0.97).toFixed(1), target: (ltp * 1.05).toFixed(1)}});
-  check(r.ok, 'super order (stop-loss + target) accepted' + (r.error ? ': ' + r.error : ''));
+  check(r.ok, 'order with stop-loss + target accepted' + (r.error ? ': ' + r.error : ''));
   await page.click('.sh-close');
   await page.click('#tabs button[data-tab="positions"]');
   const stopIn = await page.waitForFunction(() => /stop/i.test(document.querySelector('#tab-positions').textContent) &&
