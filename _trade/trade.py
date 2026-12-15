@@ -52,7 +52,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "15 Dec 2026 · Changing an order or trailing a stop: checked first, explained plainly; an option's Market change goes as a limit"
+VERSION = "15 Dec 2026 · No super orders: plain entry, then the stop-loss and target as separate orders (one cancels the other); stops move both ways"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -482,10 +482,10 @@ def build_order(b):
          "triggerPrice": trig if otype in ("STOP_LOSS", "STOP_LOSS_MARKET") else 0, "validity": validity,
          "afterMarketOrder": bool(b.get("amo")), "amoTime": str(b.get("amo_time") or "OPEN"),
          "slice": bool(b.get("slice")), "correlationId": str(b.get("cid") or "")[:25]}
-    sup = b.get("super") or None
-    if sup and (sup.get("target") or sup.get("sl")):
+    sup = b.get("super") or None                       # the ticket's stop-loss / target: no super order any more
+    if sup and (sup.get("target") or sup.get("sl")):     # (owner, 15 Dec 2026): a plain entry, then plain orders
         if otype not in ("LIMIT", "MARKET"):
-            stop.append("A super order's entry must be Limit or Market.")
+            stop.append("With a stop-loss or target, the entry must be Limit or Market.")
         entry = price if otype == "LIMIT" else round_tick(ltp, tick)
         if entry <= 0:
             stop.append("No live price yet for the market entry; use a limit price.")
@@ -494,10 +494,10 @@ def build_order(b):
             stop.append("For a buy: target above the entry, stop-loss below it.")
         if side == "SELL" and ((tgt and tgt >= entry) or (sl and sl <= entry)):
             stop.append("For a sell: target below the entry, stop-loss above it.")
-        o["super"] = {"price": entry, "targetPrice": tgt, "stopLossPrice": sl,
-                      "trailingJump": round_tick(sup.get("trail"), tick)}
-        if not sl:
-            warn.append("This super order has no stop-loss leg.")
+        if tgt and not sl:
+            stop.append("A target needs a stop-loss too: without one, the target order could be left behind.")
+        o["_guard"] = {"sl": sl, "tgt": tgt}
+        o["super"] = {"price": entry, "targetPrice": tgt, "stopLossPrice": sl, "trailingJump": 0}   # read by the rules
     mult = 1
     if it["seg"] == "MCX_COMM":
         mult = it.get("mult")
@@ -685,6 +685,14 @@ def modify_plan(o, b, it, ltp=0.0):
     return dict(body, _note=note), None
 
 
+def position_net(key):
+    """The open position's net quantity in this instrument now (0 when flat)."""
+    for p in positions_view(get_positions())[0]:
+        if p.get("_key") == key:
+            return int(p.get("netQty") or 0)
+    return 0
+
+
 def move_stop(b):
     """Move a position's stop-loss to a new trigger (the +/- buttons), or add one if it has none."""
     key = str(b.get("key") or "")
@@ -813,12 +821,8 @@ def place(b, internal=False, level=None):
     RECENT[sig] = t
     clean = {k: v for k, v in o.items() if not k.startswith("_")}
     try:
-        if o.get("super"):
-            s = o["super"]
-            r = D.place_super_order(dict(clean, price=s["price"], targetPrice=s["targetPrice"],
-                                         stopLossPrice=s["stopLossPrice"], trailingJump=s["trailingJump"]))
-        else:
-            r = D.place_order(clean)
+        clean.pop("super", None)                       # never a super order (owner, 15 Dec 2026): stop and target follow
+        r = D.place_order(clean)
     except dhanlib.DhanError as e:
         audit("order_failed", order=clean, sym=it["sym"], error=str(e), code=e.code)
         RECENT.pop(sig, None)
@@ -830,6 +834,16 @@ def place(b, internal=False, level=None):
         return 400, {"error": msg, "code": e.code}
     rows = r if isinstance(r, list) else [r]
     audit("order_sent", order=clean, sym=it["sym"], reply=rows, opening=opening, internal=internal)
+    g = o.get("_guard")
+    if g and g.get("sl") and opening and rows and rows[0].get("orderId"):
+        if QUICK:
+            QUICK.add(str(rows[0]["orderId"]), it["key"], it.get("name") or it["sym"], o["quantity"], o["price"] or fresh_ltp(it["key"], it),
+                      g["sl"], o["productType"], it["tick"], side=o["transactionType"], target=g.get("tgt") or None)
+            QUICK_WAKE.set()
+        warn = list(warn) + [f"Plain {o['orderType'].lower()} order sent. Once it fills, the desk places the stop-loss "
+                             f"₹{g['sl']:,.2f} as a separate stop-limit order"
+                             + (f", then the target ₹{g['tgt']:,.2f} as a limit order; when one fills it cancels the other."
+                                if g.get("tgt") else ".")]
     if RULES:
         RULES.record_sent(o, it, rows, level, opening, confirmed=internal)
     return 200, {"ok": True, "orders": rows, "sym": it["name"], "warnings": warn}
@@ -938,7 +952,7 @@ def preview(b):
     out["needs_big_ok"] = bool(big and o["_value"] > float(big))
     if not stop:
         try:
-            m = D.margin({**o, "price": o["price"] or (o.get("super") or {}).get("price") or
+            m = D.margin({**o, "price": o["price"] or
                           float((QUOTES.get(it["key"]) or {}).get("ltp") or 0)})
             out["margin"] = {k: m.get(k) for k in ("totalMargin", "availableBalance", "insufficientBalance",
                                                    "brokerage", "leverage", "spanMargin", "exposureMargin")}
@@ -949,12 +963,15 @@ def preview(b):
         kind = it["kind"]
         out["charges"] = insights.estimate_charges(kind, o["productType"], o["transactionType"], o["quantity"],
                                                    o["price"] or float((QUOTES.get(it["key"]) or {}).get("ltp") or 0))
-        sup = o.get("super")
-        if sup and sup.get("stopLossPrice"):
-            risk = abs(sup["price"] - sup["stopLossPrice"]) * o["quantity"] * o["_mult"]
-            out["risk"] = round(risk, 2)
-            if sup.get("targetPrice"):
-                out["reward"] = round(abs(sup["targetPrice"] - sup["price"]) * o["quantity"] * o["_mult"], 2)
+        g = o.get("_guard")
+        if g and g.get("sl"):
+            entry = o["price"] or float((QUOTES.get(it["key"]) or {}).get("ltp") or 0)
+            out["risk"] = round(abs(entry - g["sl"]) * o["quantity"] * o["_mult"], 2)
+            if g.get("tgt"):
+                out["reward"] = round(abs(g["tgt"] - entry) * o["quantity"] * o["_mult"], 2)
+            out["super_note"] = ("A plain order. Once it fills, the stop-loss goes in as its own stop-limit order"
+                                 + (", then the target as a limit order; whichever fills first, the other is cancelled."
+                                    if g.get("tgt") else "."))
         try:
             positions = get_positions()
             lim = float(limits().get("daily_loss_limit") or 0)
@@ -3245,7 +3262,8 @@ def main():
     ALERTS = Alerts(str(DATA), PUSH, now)
     global QUICK
     QUICK = quick.Watcher(str(DATA), D.order, place, D.modify_order,
-                          notify=lambda t, body: PUSH.send(t, body, tag="quick", url="/#quick") if PUSH else None)
+                          notify=lambda t, body: PUSH.send(t, body, tag="quick", url="/#quick") if PUSH else None,
+                          cancel_fn=D.cancel_order, net_fn=position_net)
     threading.Thread(target=quick_loop, daemon=True).start()
     global MOVERS
     MOVERS = Movers(D, INST, now, lambda: BOT.hist if BOT else {}, lambda: SETTINGS.get("liquidity"), QUOTES,

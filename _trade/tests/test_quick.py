@@ -164,5 +164,96 @@ class WithPretendDhan(unittest.TestCase):
         self.assertEqual(code, 400)
 
 
+class Book:
+    """A pretend Dhan order book: orders by id with status and filled quantity."""
+    def __init__(self):
+        self.o, self.placed, self.cancelled, self.modified, self.notes, self.net = {}, [], [], [], [], None
+
+    def order(self, oid):
+        return dict(self.o[oid])
+
+    def place(self, b):
+        oid = f"O{len(self.placed) + 1}"
+        self.placed.append(dict(b, id=oid))
+        self.o[oid] = {"orderStatus": "PENDING", "filledQty": 0, "quantity": b["qty"], "orderType": b["type"],
+                       "price": b.get("price", 0), "triggerPrice": b.get("trigger", 0)}
+        return 200, {"ok": True, "orders": [{"orderId": oid}]}
+
+    def modify(self, oid, m):
+        self.modified.append((oid, m))
+        self.o[oid]["quantity"] = m["quantity"]
+
+    def cancel(self, oid):
+        self.cancelled.append(oid)
+        self.o[oid]["orderStatus"] = "CANCELLED"
+
+
+class StopAndTarget(unittest.TestCase):
+    """The ticket's stop-loss and target without a super order (owner, 15 Dec 2026): a plain entry, then a stop-limit
+    and a target limit; when one fills the other is cancelled."""
+    def make(self, side="BUY", stop=95.0, target=110.0):
+        b = Book()
+        b.o["E1"] = {"orderStatus": "PENDING", "filledQty": 0, "quantity": 100}
+        clock = [1000.0]
+        w = quick.Watcher(tempfile.mkdtemp(), b.order, b.place, b.modify, notify=lambda t, x: b.notes.append(t),
+                          now=lambda: clock[0], cancel_fn=b.cancel, net_fn=lambda k: b.net)
+        w.add("E1", "NSE_EQ:1", "SBIN", 100, 100.0, stop, "INTRADAY", 0.05, side=side, target=target)
+        b.o["E1"].update(orderStatus="TRADED", filledQty=100, averageTradedPrice=100.0)
+        w.check()
+        return b, w, clock
+
+    def tick(self, w, clock):
+        clock[0] += 11
+        w.check()
+
+    def test_stop_then_target_after_the_fill(self):
+        b, w, _ = self.make()
+        st, tg = b.placed
+        self.assertEqual((st["side"], st["type"], st["trigger"], st["price"]), ("SELL", "STOP_LOSS", 95.0, 90.25))
+        self.assertEqual((tg["side"], tg["type"], tg["price"], tg["qty"]), ("SELL", "LIMIT", 110.0, 100))
+        self.assertEqual(w.items[0]["status"], "guard")
+
+    def test_target_fills_stop_cancelled(self):
+        b, w, clock = self.make()
+        b.o["O2"].update(orderStatus="TRADED", filledQty=100)
+        self.tick(w, clock)
+        self.assertEqual(b.cancelled, ["O1"])
+        self.assertEqual(w.items[0]["status"], "closed")
+        self.assertIn("target filled", w.items[0]["note"])
+
+    def test_stop_fills_target_cancelled(self):
+        b, w, clock = self.make()
+        b.o["O1"].update(orderStatus="TRADED", filledQty=100)
+        self.tick(w, clock)
+        self.assertEqual(b.cancelled, ["O2"])
+
+    def test_position_closed_by_hand_cancels_both(self):
+        b, w, clock = self.make()
+        b.net = 0
+        self.tick(w, clock)
+        self.assertEqual(sorted(b.cancelled), ["O1", "O2"])
+        self.assertIn("position was closed", w.items[0]["note"])
+
+    def test_part_of_the_target_shrinks_the_stop(self):
+        b, w, clock = self.make()
+        b.net = 60
+        b.o["O2"].update(orderStatus="PART_TRADED", filledQty=40)
+        self.tick(w, clock)
+        self.assertEqual(b.modified[-1][0], "O1")
+        self.assertEqual(b.modified[-1][1]["quantity"], 60)
+        self.assertEqual(w.items[0]["status"], "guard")
+
+    def test_a_short_gets_a_buy_stop_above(self):
+        b, w, _ = self.make(side="SELL", stop=105.0, target=90.0)
+        st, tg = b.placed
+        self.assertEqual((st["side"], st["trigger"], st["price"]), ("BUY", 105.0, 110.25))
+        self.assertEqual((tg["side"], tg["price"]), ("BUY", 90.0))
+
+    def test_no_target_just_the_stop(self):
+        b, w, _ = self.make(target=None)
+        self.assertEqual(len(b.placed), 1)
+        self.assertEqual(w.items[0]["status"], "done")
+
+
 if __name__ == "__main__":
     unittest.main()

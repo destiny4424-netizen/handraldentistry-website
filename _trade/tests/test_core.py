@@ -112,9 +112,10 @@ class Orders(unittest.TestCase):
         code, r = trade.place({"key": k, "side": "BUY", "qty": 10, "product": "INTRADAY", "type": "LIMIT", "price": 240,
                                "super": {"target": 250, "sl": 235, "trail": 1}})
         self.assertEqual(code, 200, r)
-        b = self.last_call("/super/orders")[2]
-        self.assertEqual((b["price"], b["targetPrice"], b["stopLossPrice"], b["trailingJump"]), (240.0, 250.0, 235.0, 1.0))
-        self.assertNotIn("validity", b)
+        b = self.last_call("/orders")[2]                # never a super order (owner, 15 Dec 2026): a plain limit buy
+        self.assertEqual((b["orderType"], b["price"], b["transactionType"]), ("LIMIT", 240.0, "BUY"))
+        self.assertNotIn("stopLossPrice", b)
+        self.assertTrue(any("stop-loss" in w for w in r["warnings"]))
 
     def test_big_order_needs_ok(self):
         trade.SETTINGS["limits"] = {"max_order_value": 10000}
