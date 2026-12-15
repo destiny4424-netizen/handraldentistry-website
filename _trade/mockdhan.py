@@ -477,6 +477,10 @@ class Handler(BaseHTTPRequestHandler):
                 o["orderStatus"] = "CANCELLED"
                 return 200, {"orderId": o["orderId"], "orderStatus": "CANCELLED"}
             if method == "PUT":
+                t = b.get("orderType")
+                if (t in ("LIMIT", "STOP_LOSS") and not float(b.get("price") or 0)) or \
+                        (str(t).startswith("STOP") and not float(b.get("triggerPrice") or 0)):
+                    return 400, err("DH-906", "Order_Error", "Basic Validation Failed")
                 for k in ("orderType", "quantity", "price", "triggerPrice", "validity", "disclosedQuantity"):
                     if k in b:
                         o[k] = b[k]

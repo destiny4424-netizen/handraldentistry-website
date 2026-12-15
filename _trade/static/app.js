@@ -1023,9 +1023,9 @@ function openModify(o) {
     const qty = parseInt($('#mdQty').value);
     if (!qty || qty % lot) return $('#mdMsg').innerHTML = `<div class="badbox">Quantity must be a multiple of ${lot}.</div>`;
     try {
-      await api('/api/order/modify', {order_id: o.orderId, type, qty, price: parseFloat($('#mdPrice').value) || 0, trigger: parseFloat($('#mdTrig').value) || 0,
+      const r = await api('/api/order/modify', {order_id: o.orderId, type, qty, price: parseFloat($('#mdPrice').value) || 0, trigger: parseFloat($('#mdTrig').value) || 0,
         validity: o.validity, leg: o.legName || '', tick: o._tick});
-      closeSheet(); toast('Change sent', 'ok'); setTimeout(loadOrders, 500);
+      closeSheet(); toast(r.note ? `Change sent. ${r.note}` : 'Change sent', 'ok', r.note ? 7000 : 3000); setTimeout(loadOrders, 500);
     } catch (e) { $('#mdMsg').innerHTML = `<div class="badbox">${esc(e.message)}</div>`; }
   };
 }
