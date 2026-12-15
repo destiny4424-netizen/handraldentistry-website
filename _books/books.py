@@ -561,6 +561,11 @@ CREATE TABLE IF NOT EXISTS nicknames(name TEXT PRIMARY KEY COLLATE NOCASE, nickn
 CREATE TABLE IF NOT EXISTS ais(
   id INTEGER PRIMARY KEY, owner TEXT DEFAULT 'Self', fy INTEGER, category TEXT, amount REAL DEFAULT 0,
   source TEXT DEFAULT '', uploaded TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS docs(
+  id INTEGER PRIMARY KEY, sha TEXT UNIQUE, msgid TEXT DEFAULT '', date TEXT DEFAULT '', fy INTEGER,
+  kind TEXT DEFAULT 'Other', source TEXT DEFAULT '', title TEXT DEFAULT '', filename TEXT DEFAULT '',
+  size INTEGER DEFAULT 0, locked INTEGER DEFAULT 0, data BLOB, added TEXT DEFAULT '');
+CREATE INDEX IF NOT EXISTS ix_docs_fy ON docs(fy, kind);
 CREATE TABLE IF NOT EXISTS tds(
   id INTEGER PRIMARY KEY, owner TEXT DEFAULT 'Self', fy INTEGER, deductor TEXT DEFAULT '',
   tan TEXT DEFAULT '', section TEXT DEFAULT '', paid REAL DEFAULT 0, tds REAL DEFAULT 0,
@@ -1670,6 +1675,10 @@ def password_candidates(con, saved):
     words, digits = list(dict.fromkeys(words))[:6], list(dict.fromkeys(digits))[:4]
     good = [p for p in setting(con, "pdf_pw_good").splitlines() if p]
     made = [w + d for w in words for d in digits]
+    made += [m.lower() for m in made]                      # ICICI and others: name in small letters
+    pans = [p.upper() for p in saved if re.fullmatch(r"[A-Za-z]{5}\d{4}[A-Za-z]", p)]
+    dobs = [p for p in saved if re.fullmatch(r"[0-3]\d[01]\d(19|20)\d\d", p)]
+    made += pans + [p.lower() for p in pans] + [p.lower() + d for p in pans for d in dobs]
     return list(dict.fromkeys(good + saved + [p.upper() for p in saved if re.fullmatch(r"[a-z]{4}\d{4}", p)] + made))
 
 
@@ -1680,7 +1689,9 @@ def mail_settings(con):
         pdf_passwords=password_candidates(con, saved), pdf_saved=len(saved),
         accounts=digits_list(setting(con, "mail_accounts", "6324 7177 9867")),
         daughter=digits_list(setting(con, "mail_daughter", "9867")),
-        since=setting(con, "mail_since", "2023-04-01"))
+        since=setting(con, "mail_since", "2023-04-01"),
+        skip=digits_list(setting(con, "mail_skip")),
+        extra=setting(con, "mail_extra", "1") == "1")
 
 
 def smart_encrypt(text):
@@ -1833,10 +1844,12 @@ def statement_sections(lines):
     return out
 
 
-def mail_account(con, last4, kind, cfg, label=""):
+def mail_account(con, last4, kind, cfg, label="", bank="HDFC"):
     """Account id for these last digits; adds the account the first time."""
     pat = re.compile(rf"(?<!\d){re.escape(last4)}(?!\d)")
     rows = con.execute("SELECT id, name, kind FROM accounts").fetchall()
+    # The same last 4 digits at two banks: the one named after this bank wins.
+    rows = sorted(rows, key=lambda r: bank.split()[0].lower() not in r["name"].lower())
     for r in rows:
         if pat.search(r["name"]) and (r["kind"] == "Credit card") == (kind == "Credit card"):
             return r["id"]
@@ -1845,7 +1858,7 @@ def mail_account(con, last4, kind, cfg, label=""):
                  and re.search(rf"{last4}(?!\d)", r["name"])]
         if len(cards) == 1:
             return cards[0]["id"]
-    name = f"HDFC {label + ' ' if label else ''}{'card ' if kind == 'Credit card' else ''}{last4}"
+    name = f"{bank} {label + ' ' if label else ''}{'card ' if kind == 'Credit card' else ''}{last4}"
     owner = "Daughter" if last4 in cfg["daughter"] else "Self"
     with LOCK:
         con.execute("INSERT OR IGNORE INTO accounts(name,owner,kind) VALUES(?,?,?)",
@@ -1854,11 +1867,11 @@ def mail_account(con, last4, kind, cfg, label=""):
     return con.execute("SELECT id FROM accounts WHERE name=?", (name,)).fetchone()[0]
 
 
-def mail_import(con, last4, kind, txns, cfg, label=""):
+def mail_import(con, last4, kind, txns, cfg, label="", bank="HDFC"):
     txns = [t for t in txns if t["date"] >= cfg["since"]]
     if not txns:
         return dict(found=0, added=0)
-    return import_txns(mail_account(con, last4, kind, cfg, label), txns)
+    return import_txns(mail_account(con, last4, kind, cfg, label, bank), txns)
 
 
 def _decode(v):
@@ -1935,9 +1948,16 @@ def handle_broker_pnl(con, msg, subject, cfg, broker):
 
 def handle_statement(con, msg, subject, cfg):
     """Import one statement email. Returns (account label, found, added, detail, file, filename)."""
-    broker = broker_of(msg.get("From"))
-    if broker:
-        return handle_broker_pnl(con, msg, subject, cfg, broker)
+    kind, source = classify_mail(msg.get("From"), subject)
+    if kind == "Broker P&L":
+        return handle_broker_pnl(con, msg, subject, cfg, source)
+    if kind in ("Bank statement", "Card statement"):
+        return handle_bank_mail(con, msg, subject, cfg, source, kind)
+    if kind in ("Mutual fund CAS", "Demat CAS") or (
+            kind == "Capital gains" and source in {n for _, n in CAS_MAIL}):
+        return handle_cas(con, msg, subject, cfg, source, kind)
+    if kind != "HDFC":
+        return handle_doc_mail(con, msg, subject, cfg, source, kind)
     pdfs, body = [], ""
     for part in msg.walk():
         name = _decode(part.get_filename() or "")
@@ -2017,6 +2037,288 @@ def handle_statement(con, msg, subject, cfg):
     return ", ".join(labels) or "-", found, added, "; ".join(notes), data, name
 
 
+# ---------- every bank, CAS and tax documents from Gmail ----------
+#
+# Besides HDFC, statements from other banks and card issuers are read when they come as an
+# attached PDF, Excel or CSV. Mutual fund CAS (CAMS, KFintech: password = PAN) fill the Mutual
+# funds tab. Form 16, TDS and interest certificates, insurance premium and home loan certificates,
+# tax challans and income-tax department mails are kept as documents. Every file that comes in
+# is kept in the Statements vault, by financial year, so the CA can be given all of them at once.
+
+# (piece of the sender's domain, name). Matched against the part after "@".
+BANK_MAIL = [
+    ("sbicard", "SBI Card"), ("sbi.co.in", "SBI"), ("onlinesbi", "SBI"), ("sbi.bank.in", "SBI"),
+    ("icicibank", "ICICI"), ("icici.bank.in", "ICICI"), ("axisbank", "Axis"), ("axis.bank.in", "Axis"),
+    ("kotak", "Kotak"), ("idfcfirst", "IDFC First"), ("yesbank", "Yes Bank"), ("yes.bank.in", "Yes Bank"),
+    ("indusind", "IndusInd"), ("federalbank", "Federal Bank"), ("canarabank", "Canara Bank"),
+    ("canara.bank.in", "Canara Bank"), ("unionbankofindia", "Union Bank"), ("bankofbaroda", "Bank of Baroda"),
+    ("bobcard", "BOB Card"), ("pnb.co.in", "PNB"), ("pnb.bank.in", "PNB"), ("ktkbank", "Karnataka Bank"),
+    ("karnatakabank", "Karnataka Bank"), ("kvb.co.in", "KVB"), ("kvb.bank.in", "KVB"), ("aubank", "AU Bank"),
+    ("rblbank", "RBL Bank"), ("bandhanbank", "Bandhan Bank"), ("americanexpress", "Amex"),
+    ("aexp.com", "Amex"), ("hsbc.co.in", "HSBC"), ("sc.com", "Standard Chartered"), ("dbs.com", "DBS"),
+    ("idbibank", "IDBI"), ("bankofindia", "Bank of India"), ("indianbank", "Indian Bank"),
+    ("iob.in", "IOB"), ("centralbank", "Central Bank"), ("ucobank", "UCO Bank"), ("equitasbank", "Equitas"),
+    ("ujjivan", "Ujjivan"), ("getonecard", "OneCard"), ("kvgbank", "KVG Bank"), ("pkgb", "PKGB"),
+    ("dcbbank", "DCB Bank"), ("csb.co.in", "CSB Bank"), ("southindianbank", "South Indian Bank"),
+    ("tmb.in", "TMB"), ("cityunionbank", "City Union Bank"), ("saraswatbank", "Saraswat Bank"),
+]
+CAS_MAIL = [("camsonline", "CAMS"), ("kfintech", "KFintech"), ("karvy", "KFintech"),
+            ("mfcentral", "MF Central"), ("nsdl", "NSDL"), ("cdslindia", "CDSL"), ("cdslstatement", "CDSL")]
+# (subject pattern, kind) for documents kept for the return; the first match wins.
+TAX_DOCS = [
+    (r"form\s*-?\s*16\s*-?\s*a\b|tds certificate", "TDS certificate"),
+    (r"form\s*-?\s*16\b", "Form 16"),
+    (r"(home|housing|property)\s+loan|loan.*(interest|provisional).*certificate", "Loan certificate"),
+    (r"premium\s+(paid|payment|receipt|certificate|statement)|80\s*d\b|tax (saving|benefit) certificate",
+     "Insurance certificate"),
+    (r"interest certificate|tds on interest|interest earned", "Interest certificate"),
+    (r"capital gain", "Capital gains"),
+    (r"challan|tax payment|itns|e-?pay tax|self.?assessment|advance tax", "Tax challan"),
+    (r"itr|acknowledg|intimation|143\s*\(\s*1\s*\)|refund|e-?verif|income.?tax|notice|26\s*as|\bais\b",
+     "Income tax"),
+]
+DOC_KINDS = ["Bank statement", "Card statement", "Mutual fund CAS", "Demat CAS", "Broker P&L",
+             "Capital gains", "Form 16", "TDS certificate", "Interest certificate", "Insurance certificate",
+             "Loan certificate", "Tax challan", "Income tax", "AIS / 26AS", "Other"]
+TAX_DOC_KINDS = {"Form 16", "TDS certificate", "Interest certificate", "Insurance certificate",
+                 "Loan certificate", "Capital gains", "Broker P&L", "Income tax", "AIS / 26AS"}
+STMT_WORDS = r"statement|e-?stmt|estatement"
+NOT_BANK = r"contract note|funds and securities|securities|demat|holding|transaction statement|ledger"
+BANK_QUERY = ("after:{since} has:attachment (" + " OR ".join(f"from:{d}" for d, _ in BANK_MAIL) +
+              ') (subject:statement OR subject:estatement OR subject:"e-statement")'
+              ' -from:hdfcbank -subject:"contract note"')
+DOC_QUERY = ('after:{since} has:attachment (subject:"Form 16" OR subject:"Form-16" OR subject:Form16 OR'
+             ' subject:"TDS certificate" OR subject:"interest certificate" OR subject:"premium paid" OR'
+             ' subject:"premium certificate" OR subject:"tax certificate" OR subject:"tax saving certificate" OR'
+             ' subject:"Consolidated Account Statement" OR subject:CAS OR subject:"capital gain" OR'
+             ' subject:challan OR from:incometax.gov.in OR from:incometaxindiaefiling OR from:tin-nsdl OR'
+             ' from:protean-tinpan)')
+
+
+def mail_domain(sender):
+    return email.utils.parseaddr(sender or "")[1].rpartition("@")[2].lower()
+
+
+def source_of(sender, table):
+    dom = mail_domain(sender)
+    return next((name for d, name in table if d in dom), None)
+
+
+def classify_mail(sender, subject):
+    """(kind, source) for a statement email: HDFC, Broker P&L, Bank statement, Card statement,
+    Mutual fund CAS, Demat CAS, one of the tax document kinds, or Other."""
+    subj = subject or ""
+    dom = mail_domain(sender)
+    cas = source_of(sender, CAS_MAIL)
+    if cas and re.search(r"consolidated account statement|\bcas\b", subj, re.I):
+        return ("Demat CAS" if cas in ("NSDL", "CDSL") else "Mutual fund CAS"), cas
+    broker = broker_of(sender)
+    if broker and re.search(r"profit|p\s*&\s*l|pnl|tax p|capital gain|reali[sz]ed", subj, re.I):
+        return "Broker P&L", broker
+    if "hdfcbank" in dom and re.search(r"account statement|combined email statement|credit card statement", subj, re.I) \
+            and not re.search(r"year end", subj, re.I):
+        return "HDFC", "HDFC"
+    for pat, kind in TAX_DOCS:
+        if re.search(pat, subj, re.I):
+            if kind == "Income tax" and not re.search(r"incometax|tin-nsdl|protean", dom) \
+                    and not re.search(r"income.?tax|itr|26\s*as|\bais\b", subj, re.I):
+                continue
+            return kind, source_of(sender, BANK_MAIL + CAS_MAIL) or broker or doc_source(sender)
+    bank = "HDFC" if "hdfcbank" in dom else source_of(sender, BANK_MAIL)
+    if bank and re.search(STMT_WORDS, subj, re.I) and not re.search(NOT_BANK, subj, re.I):
+        return ("Card statement" if re.search(r"card", subj, re.I) else "Bank statement"), bank
+    return "Other", doc_source(sender)
+
+
+def doc_source(sender):
+    name, addr = email.utils.parseaddr(sender or "")
+    if re.search(r"incometax|tin-nsdl|protean", addr, re.I):
+        return "Income Tax Dept"
+    return (name or addr.rpartition("@")[2] or "")[:40]
+
+
+def mail_files(msg):
+    """(attachments as [(name, bytes)], body text) of an email."""
+    files, body = [], ""
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        name = _decode(part.get_filename() or "")
+        data = part.get_payload(decode=True)
+        if not data:
+            continue
+        if (name and re.search(r"\.(pdf|xlsx?|csv|zip|json|txt)$", name, re.I)) or data[:4] == b"%PDF":
+            files.append((name or "document.pdf", data))
+        elif part.get_content_type() in ("text/html", "text/plain") and not name:
+            body += data.decode(part.get_content_charset() or "utf-8", "replace")
+    return files, re.sub(r"(?s)<[^>]+>", " ", body)
+
+
+def doc_fy(text, sent, kind):
+    """The financial year a document is for: from "AY 2026-27", "FY 2025-26" or a period in
+    its subject or name, else from when it was sent (tax certificates arrive after the year)."""
+    t = text or ""
+    m = re.search(r"\b(?:A\.?\s*Y\.?|assessment\s+year)\s*:?\s*(20\d\d)\s*[-–/]\s*\d{2,4}", t, re.I)
+    if m:
+        return int(m.group(1)) - 1
+    m = re.search(r"\b(?:F\.?\s*Y\.?|financial\s+year)\s*:?\s*(20\d\d)\s*[-–/]\s*\d{2,4}", t, re.I)
+    if m:
+        return int(m.group(1))
+    fy = report_fy(t)
+    if fy:
+        return fy
+    if not sent:
+        return None
+    if kind in TAX_DOC_KINDS:
+        return fy_of(sent) - (1 if "04" <= sent[5:7] <= "09" else 0)
+    d = datetime.strptime(sent, "%Y-%m-%d") - timedelta(days=15)  # a statement comes after its period
+    return fy_of(d.strftime("%Y-%m-%d"))
+
+
+def save_doc(con, kind, source, title, name, data, sent="", msgid="", fy=None, locked=None):
+    """Keep one file in the Statements vault. The same file is kept once. Returns its id."""
+    sha = hashlib.sha1(data).hexdigest()
+    if fy is None:
+        fy = doc_fy(f"{title} {name}", sent, kind)
+    if locked is None:
+        locked = int(data[:4] == b"%PDF" and b"/Encrypt" in data[:200000])
+    with LOCK:
+        cur = con.execute(
+            "INSERT OR IGNORE INTO docs(sha,msgid,date,fy,kind,source,title,filename,size,locked,data,added)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (sha, msgid, sent, fy, kind if kind in DOC_KINDS else "Other", source or "", (title or "")[:200],
+             (name or "document")[:120], len(data), locked, data, datetime.now().strftime("%Y-%m-%d %H:%M")))
+        con.commit()
+    return cur.lastrowid or con.execute("SELECT id FROM docs WHERE sha=?", (sha,)).fetchone()[0]
+
+
+def account_digits(subject, text, name):
+    """Last 4 digits of the account or card a statement is for."""
+    for src, pat in (
+            (subject, r"(?:[Xx\*]{2,}|ending(?:\s+with)?|a/?c(?:\s*no\.?)?|account(?:\s*no\.?)?|card(?:\s*no\.?)?)"
+                      r"\s*[:\-]?\s*[Xx\*]*\s*(\d{4})\b"),
+            (text, r"Card\s*(?:No|Number)\.?\s*:?\s*[\dXx\* ]{6,19}?(\d{4})\b"),
+            (text, ACCT_LINE),
+            (name, r"[Xx\*]{2,}(\d{4})")):
+        m = re.search(pat, src or "", re.I)
+        if m:
+            d = re.sub(r"\D", "", m.group(1))
+            if len(d) >= 4:
+                return d[-4:]
+    return ""
+
+
+def handle_bank_mail(con, msg, subject, cfg, bank, kind):
+    """A statement from any bank or card issuer, attached as PDF, Excel or CSV."""
+    files, _ = mail_files(msg)
+    stmts = [(n, d) for n, d in files if d[:4] == b"%PDF" or re.search(r"\.(xlsx?|csv)$", n, re.I)]
+    if not stmts:
+        raise ValueError("No statement file attached (this bank may send only a link). Download it from "
+                         "net banking and import it in Banking.")
+    acct_kind = "Credit card" if kind == "Card statement" else "Bank"
+    labels, found, added, notes = [], 0, 0, []
+    for name, data in stmts:
+        pw = pdf_password(data, cfg["pdf_passwords"]) if data[:4] == b"%PDF" else ""
+        text = " ".join(pdf_text_lines(data, pw)[:80]) if data[:4] == b"%PDF" else ""
+        last4 = account_digits(subject, text, name)
+        if not last4:
+            raise ValueError("Could not tell which account this statement is for. Import it by hand in Banking.")
+        if last4 in cfg["skip"]:
+            notes.append(f"skipped: {bank} {last4} is in your list not to import")
+            continue
+        res = mail_import(con, last4, acct_kind, parse_statement(name, data, pw, acct_kind), cfg, bank=bank)
+        labels.append(f"{bank} {'card ' if acct_kind == 'Credit card' else ''}{last4}")
+        found += res["found"]
+        added += res["added"]
+    return ", ".join(labels), found, added, "; ".join(notes), None, ""
+
+
+def handle_cas(con, msg, subject, cfg, source, kind):
+    """A Consolidated Account Statement: mutual fund transactions and gains into the Mutual funds tab."""
+    files, _ = mail_files(msg)
+    pdfs = [(n, d) for n, d in files if d[:4] == b"%PDF"]
+    if not pdfs:
+        raise ValueError("No CAS PDF attached.")
+    name, data = pdfs[0]
+    pw = pdf_password(data, cfg["pdf_passwords"])  # needs the PAN among the statement passwords
+    try:
+        parsed = parse_mf(name, data, pw)
+        if not parsed["txns"] and not parsed["gains"]:
+            raise ValueError("no transactions in it")
+    except ValueError as e:
+        if kind == "Demat CAS":
+            return source, 0, 0, "saved: demat holdings statement, kept in Statements", None, ""
+        return source, 0, 0, f"saved: kept in Statements; its entries could not be read ({e})", None, ""
+    res = store_mf("Self", name, parsed)
+    return f"{source} CAS", res["found"], res["added"], "", None, ""
+
+
+def handle_doc_mail(con, msg, subject, cfg, source, kind):
+    """A tax document: kept in the Statements vault for the return."""
+    files, _ = mail_files(msg)
+    if not files:
+        raise ValueError("No file attached.")
+    return source or kind, 0, 0, f"saved: {kind} kept in Statements", None, ""
+
+
+def keep_mail_files(con, msg, subject, sent, msgid, extra=None):
+    """Put every file of a statement email in the Statements vault."""
+    kind, source = classify_mail(msg.get("From"), subject)
+    if kind == "HDFC":
+        kind = "Card statement" if re.search(r"credit card", subject, re.I) else "Bank statement"
+    files, _ = mail_files(msg)
+    if extra and extra[1] and not any(d == extra[1] for _, d in files):
+        files.append((extra[0] or "statement.pdf", extra[1]))
+    n = 0
+    for name, data in files:
+        if len(data) <= MAX_BYTES:
+            save_doc(con, kind, source, subject, name, data, sent, msgid)
+            n += 1
+    return n
+
+
+def api_docs(q):
+    con = db()
+    fy = qget(q, "fy")
+    where, args = ("WHERE fy=?", [int(fy)]) if fy else ("", [])
+    rows = [dict(r) for r in con.execute(
+        f"SELECT id, date, fy, kind, source, title, filename, size, locked, added FROM docs {where}"
+        " ORDER BY date DESC, id DESC", args)]
+    years = [r[0] for r in con.execute("SELECT DISTINCT fy FROM docs WHERE fy IS NOT NULL ORDER BY 1 DESC")]
+    con.close()
+    have = {r["kind"] for r in rows}
+    # What a return usually needs and is not here yet.
+    want = ["Bank statement", "Form 16", "Interest certificate", "Mutual fund CAS", "AIS / 26AS"]
+    return dict(docs=rows, years=years, kinds=DOC_KINDS, missing=[k for k in want if k not in have],
+                mail=dict(running=MAIL["running"], message=MAIL["message"]))
+
+
+def docs_zip(q):
+    """Every kept file of a year in one zip, a folder per kind."""
+    con = db()
+    fy = qget(q, "fy")
+    where, args = ("WHERE fy=?", [int(fy)]) if fy else ("", [])
+    rows = con.execute(f"SELECT id, date, kind, source, filename, data FROM docs {where} ORDER BY kind, date",
+                       args).fetchall()
+    con.close()
+    buf, used = io.BytesIO(), set()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for r in rows:
+            base = re.sub(r"[^A-Za-z0-9._ -]+", "_", f"{r['date']} {r['source'] or ''} {r['filename']}".strip())
+            path = f"{re.sub(r'[^A-Za-z0-9 &-]+', '', r['kind'])}/{base}"
+            while path in used:
+                path = re.sub(r"(\.\w+)?$", lambda m: f"-{r['id']}{m.group(1) or ''}", path, count=1)
+            used.add(path)
+            z.writestr(path, bytes(r["data"]))
+        z.writestr("README.txt", (
+            "Statements and tax documents kept by Handral Books"
+            + (f" for {fy_label(int(fy))}" if fy else "") + ".\r\n\r\n"
+            "Files are as the bank or office sent them. Locked PDFs open with the same password as\r\n"
+            "always: the Customer ID or NAME+DDMM for banks, the PAN for a CAS, and the PAN in small\r\n"
+            "letters + date of birth (DDMMYYYY) for income-tax documents.\r\n"))
+    return buf.getvalue()
+
+
 def gmail_folder(M):
     """The All Mail folder (its name depends on the Gmail language)."""
     typ, folders = M.list()
@@ -2044,7 +2346,8 @@ def fetch_statements():
                              "App Password at myaccount.google.com/apppasswords and save it here.")
         M.select(gmail_folder(M), readonly=True)
         uids = []
-        for query in (MAIL_QUERY, BROKER_QUERY):
+        backfill = cfg["extra"] and setting(con, "docs_backfill") != "1"
+        for query in (MAIL_QUERY, BROKER_QUERY) + ((BANK_QUERY, DOC_QUERY) if cfg["extra"] else ()):
             q = query.format(since=since)
             typ, data = M.uid("SEARCH", "X-GM-RAW", '"' + q.replace("\\", "\\\\").replace('"', '\\"') + '"')
             uids += [u for u in (data[0] or b"").split() if u not in uids]
@@ -2055,7 +2358,7 @@ def fetch_statements():
             mid = re.search(rb"X-GM-MSGID (\d+)", meta[0] if meta and meta[0] else b"")
             msgid = mid.group(1).decode() if mid else uid.decode()
             old = con.execute("SELECT status FROM mail_log WHERE msgid=?", (msgid,)).fetchone()
-            if old and old[0] != "error":
+            if old and old[0] != "error" and not backfill:
                 continue
             typ, raw = M.uid("FETCH", uid, "(BODY.PEEK[])")
             msg = email.message_from_bytes(raw[0][1])
@@ -2064,10 +2367,17 @@ def fetch_statements():
                 sent = email.utils.parsedate_to_datetime(msg.get("Date")).strftime("%Y-%m-%d")
             except Exception:
                 sent = ""
+            if old and old[0] != "error":  # read before the vault existed: only keep its files
+                if cfg["extra"]:
+                    keep_mail_files(con, msg, subject, sent, msgid)
+                continue
             file, fname = None, ""
             try:
                 acct, found, added, detail, file, fname = handle_statement(con, msg, subject, cfg)
-                status = "skipped" if detail.startswith("skipped") else "ok"
+                status = ("skipped" if detail.startswith("skipped")
+                          else "saved" if detail.startswith("saved") else "ok")
+                if cfg["extra"]:
+                    keep_mail_files(con, msg, subject, sent, msgid, (fname, file))
                 file = None  # keep files only for statements that failed
                 done += 1
             except LinkExpired as e:
@@ -2075,6 +2385,11 @@ def fetch_statements():
             except Exception as e:
                 acct, found, added, detail, status = "", 0, 0, str(e) or e.__class__.__name__, "error"
                 errors += 1
+                if cfg["extra"]:
+                    try:
+                        keep_mail_files(con, msg, subject, sent, msgid)
+                    except Exception:
+                        pass
                 for part in msg.walk():
                     d = None if part.is_multipart() else part.get_payload(decode=True)
                     if d and d[:4] == b"%PDF":
@@ -2095,6 +2410,10 @@ def fetch_statements():
                     " filename=excluded.filename",
                     (msgid, sent, subject, acct, status, found, added, detail,
                      datetime.now().strftime("%Y-%m-%d %H:%M"), file, fname))
+                con.commit()
+        if backfill:
+            with LOCK:
+                con.execute("INSERT OR REPLACE INTO settings VALUES('docs_backfill','1')")
                 con.commit()
     finally:
         try:
@@ -2154,6 +2473,7 @@ def api_mail():
     return dict(user=cfg["user"], has_password=bool(cfg["password"]),
                 pdf_passwords=cfg["pdf_saved"],
                 accounts=" ".join(cfg["accounts"]), daughter=" ".join(cfg["daughter"]),
+                skip=" ".join(cfg["skip"]), extra=cfg["extra"],
                 since=cfg["since"], running=MAIL["running"], message=MAIL["message"],
                 counts=counts, log=log)
 
@@ -2162,9 +2482,12 @@ def save_mail_settings(d):
     con = db()
     with LOCK:
         for key, field in (("mail_user", "user"), ("mail_accounts", "accounts"),
-                           ("mail_daughter", "daughter"), ("mail_since", "since")):
+                           ("mail_daughter", "daughter"), ("mail_since", "since"), ("mail_skip", "skip"),
+                           ("mail_extra", "extra")):
             if field in d:
                 v = str(d[field]).strip()
+                if field == "extra":
+                    v = "1" if d[field] in (True, 1, "1", "true", "on") else "0"
                 if field == "since":
                     v = check_date(v) or "2023-04-01"
                 con.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (key, v))
@@ -5376,6 +5699,22 @@ def tally_xml(q):
     return buf.getvalue()
 
 
+def api_tally_vouchers(q):
+    """Day Book, or one ledger's vouchers with a running balance (debit positive)."""
+    led = qget(q, "ledger")
+    vs = tally_vouchers(q)
+    if led:
+        vs = [v for v in vs if led in (v["dr"], v["cr"])]
+    bal, out = 0.0, []
+    for v in vs:
+        if led:
+            bal += v["amount"] if v["dr"] == led else -v["amount"]
+        out.append(dict(v, balance=round(bal, 2)))
+    return dict(ledger=led, vouchers=out, count=len(out),
+                dr=round(sum(v["amount"] for v in vs if not led or v["dr"] == led), 2),
+                cr=round(sum(v["amount"] for v in vs if not led or v["cr"] == led), 2))
+
+
 def api_tally(q):
     p = tally_pnl(q)
     tb = trial_balance(q)
@@ -5453,6 +5792,382 @@ def export_xlsx(q):
                 sheets.append((b, [("h", ENTRY_HEAD)] + money([r for r in ent if r[2] == b]),
                                ew, True))
     return make_xlsx(sheets)
+
+
+# The Tally-style screen at /tally: Gateway, Balance Sheet, P&L, Trial Balance, Day Book, ledgers,
+# Computation of Income, ITR guide, AIS and the Statements vault, worked with the keyboard.
+TALLY_PAGE = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Handral Books · Tally view</title>
+<style>
+:root{--bar:#1d4f5c;--bar2:#2b6d7b;--bg:#f4f1e6;--panel:#fffdf6;--ink:#1d2622;--mute:#61706a;--line:#cfc8b2;
+--sel:#f6d55c;--key:#b3261e;--dr:#1d2622;--good:#226a3a;--bad:#a1261c}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+display:flex;flex-direction:column}
+header{background:var(--bar);color:#fff;display:flex;align-items:center;gap:14px;padding:6px 12px;
+padding-top:max(6px,env(safe-area-inset-top))}
+header b{font-size:15px;letter-spacing:.02em}
+header .sp{flex:1}
+header button,header a{background:transparent;border:1px solid #ffffff55;color:#fff;border-radius:4px;padding:3px 9px;
+font:inherit;cursor:pointer;text-decoration:none}
+.info{background:var(--bar2);color:#e7f1f2;display:flex;flex-wrap:wrap;gap:4px 20px;padding:4px 12px;font-size:13px}
+.info span b{color:#fff}
+.wrap{flex:1;display:flex;min-height:0}
+main{flex:1;overflow:auto;padding:14px}
+aside{width:168px;background:#e7e1cc;border-left:1px solid var(--line);overflow:auto;padding:6px}
+aside button{display:block;width:100%;text-align:left;margin:0 0 4px;padding:6px 8px;border:1px solid var(--line);
+background:var(--panel);border-radius:3px;font:inherit;font-size:13px;cursor:pointer;color:var(--ink)}
+aside button kbd{font:600 12px/1 inherit;color:var(--key);display:inline-block;min-width:54px}
+aside button:disabled{opacity:.45;cursor:default}
+footer{background:var(--bar);color:#d8e6e8;font-size:12px;padding:3px 12px;padding-bottom:max(3px,env(safe-area-inset-bottom))}
+.screen{background:var(--panel);border:1px solid var(--line);max-width:1100px;margin:0 auto;box-shadow:0 1px 3px #0001}
+.title{background:var(--bar2);color:#fff;padding:6px 12px;display:flex;gap:10px;align-items:center}
+.title h1{font-size:15px;margin:0;font-weight:600;flex:1}
+.title small{opacity:.85}
+.body{padding:10px 12px}
+.gw{max-width:420px}
+.gw h2{font-size:11px;letter-spacing:.12em;color:var(--mute);margin:12px 0 2px;font-weight:600;text-align:center}
+.gw .it{display:block;text-align:center;padding:3px 8px;cursor:pointer;border-radius:2px}
+.k{color:var(--key);font-weight:700}
+.sel{background:var(--sel)!important}
+table{border-collapse:collapse;width:100%}
+th{font-size:12px;text-align:left;color:var(--mute);font-weight:600;border-bottom:1px solid var(--line);padding:4px 6px}
+td{padding:3px 6px;vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.g td{font-weight:700}
+tr.i td:first-child{padding-left:22px}
+tr.t td{font-weight:700;border-top:1px solid var(--ink);border-bottom:3px double var(--ink)}
+tr[data-k]{cursor:pointer}
+tr[data-k]:hover{background:#f3ecd0}
+.nar{color:var(--mute);font-size:12px}
+.two{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+.two>div:first-child{border-right:1px solid var(--line)}
+.two h3{margin:0;padding:6px;font-size:13px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between}
+.chip{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:10px;padding:0 7px;margin:0 2px;background:#fff}
+.chip.warn{border-color:#d3a13a;background:#fff4d6}
+.chip.bad{border-color:#d58b85;background:#fde9e7}
+.note{background:#fff7da;border:1px solid #e8d38c;padding:6px 10px;margin:8px 0;border-radius:3px}
+.mute{color:var(--mute)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.row .grow{flex:1}
+button.act,select,input{font:inherit;border:1px solid var(--line);background:#fff;border-radius:3px;padding:4px 9px;color:var(--ink)}
+button.act,a.act{display:inline-block;cursor:pointer;text-decoration:none;background:var(--bar2);color:#fff;border:1px solid var(--bar2);border-radius:3px;padding:4px 9px}
+a{color:var(--bar)}
+dialog{border:1px solid var(--line);padding:0;min-width:260px;background:var(--panel)}
+dialog .title{cursor:default}
+dialog .body .it{padding:4px 10px;cursor:pointer}
+#toast{position:fixed;bottom:40px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;
+padding:8px 14px;border-radius:4px;display:none;max-width:90vw;z-index:9}
+@media(max-width:760px){
+  .wrap{flex-direction:column}
+  aside{width:auto;border-left:0;border-top:1px solid var(--line);display:flex;overflow-x:auto;padding:4px;order:2}
+  aside button{width:auto;white-space:nowrap;margin:0 4px 0 0}
+  aside button kbd{min-width:0;margin-right:4px}
+  main{padding:6px}
+  .two{grid-template-columns:1fr}.two>div:first-child{border-right:0}
+  footer{display:none}
+  .hide-s{display:none}
+}
+@media print{header,aside,footer,.info button,.noprint{display:none!important}main{overflow:visible}
+  body{display:block;background:#fff}.screen{border:0;box-shadow:none;max-width:none}}
+</style></head>
+<body>
+<header><button id="back" title="Back (Esc)">◀</button><b>Handral Books</b><span class="hide-s">Tally view</span>
+<span class="sp"></span><a href="/" title="Open the full Books app">Books app ↗</a></header>
+<div class="info"><span>Period: <b id="i_fy"></b></span><span>Person: <b id="i_owner"></b></span>
+<span id="i_mail" class="mute"></span></div>
+<div class="wrap"><main id="main"></main>
+<aside id="bar">
+  <button data-cmd="fy"><kbd>F2</kbd>Period</button>
+  <button data-cmd="owner"><kbd>F3</kbd>Person</button>
+  <button data-cmd="fetch"><kbd>F5</kbd>Fetch statements</button>
+  <button data-cmd="detail"><kbd>F12</kbd>Detailed</button>
+  <button data-cmd="export"><kbd>Alt+E</kbd>Export</button>
+  <button data-cmd="print"><kbd>Alt+P</kbd>Print</button>
+  <button data-cmd="home"><kbd>Ctrl+G</kbd>Gateway</button>
+</aside></div>
+<footer>↑ ↓ move · Enter open · Esc back · the red letter opens an item · F2 period · F3 person · F12 detailed</footer>
+<dialog id="pick"><div class="title"><h1 id="pk_t"></h1></div><div class="body" id="pk_b"></div></dialog>
+<input type="file" id="upfile" hidden>
+<div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function inr(v,blank){if(v===null||v===undefined||v==='')return '';v=+v;if(blank&&Math.abs(v)<0.005)return '';
+  const neg=v<0;v=Math.abs(v);let [i,d]=v.toFixed(2).split('.');
+  if(i.length>3){const last=i.slice(-3);i=i.slice(0,-3).replace(/\B(?=(\d{2})+(?!\d))/g,',')+','+last;}
+  return (neg?'-':'')+i+'.'+d;}
+const drcr=v=>Math.abs(v)<0.005?'':inr(Math.abs(v))+(v>0?' Dr':' Cr');
+const fyLabel=y=>'FY '+y+'-'+String(y+1).slice(2)+' (AY '+(y+1)+'-'+String(y+2).slice(2)+')';
+const dmy=d=>{if(!d)return '';const [y,m,dd]=d.split('-');return dd+'-'+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m-1]+'-'+y.slice(2);};
+function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',3500);}
+async function api(p,body,raw){
+  const r=await fetch(p,body===undefined?{}:{method:'POST',body:raw?body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({error:'The server sent something unexpected ('+r.status+')'}));
+  if(!r.ok||d.error)throw new Error(d.error||r.statusText);return d;}
+const S={fy:null,owner:'',years:[],owners:[],detail:false,stack:[],sel:0,cache:{}};
+const q=(extra)=>new URLSearchParams(Object.assign({fy:S.fy,owner:S.owner},extra||{})).toString();
+const taxq=()=>new URLSearchParams({fy:S.fy,owner:S.owner||'Self'}).toString();
+async function cached(url){if(!S.cache[url])S.cache[url]=await api(url);return S.cache[url];}
+
+// ---------- screens ----------
+const GATEWAY=[
+  ['Reports',[['B','Balance Sheet','bs'],['P','Profit & Loss A/c','pl'],['T','Trial Balance','tb'],['D','Day Book','day'],['L','Ledgers','ledgers']]],
+  ['Income tax',[['C','Computation of Income','comp'],['I','ITR filing guide','itr'],['A','AIS vs Books','ais'],['S','TDS and tax paid','tds']]],
+  ['Statements',[['V','Statements Vault','vault'],['F','Fetch from Gmail now','fetch']]],
+  ['Utilities',[['E','Export','export'],['O','Open the full Books app','books']]],
+];
+const SCREENS={};
+SCREENS.gateway={title:'Gateway',render:async()=>{
+  let h='<div class="gw" style="margin:0 auto">';
+  for(const [sec,items] of GATEWAY){h+='<h2>'+esc(sec.toUpperCase())+'</h2>';
+    for(const [k,label,to] of items){const i=label.indexOf(k);
+      h+='<span class="it" data-k="'+to+'" data-key="'+k+'">'+(i>=0?esc(label.slice(0,i))+'<span class="k">'+k+'</span>'+esc(label.slice(i+1)):'<span class="k">'+k+'</span> '+esc(label))+'</span>';}}
+  return h+'</div>';},
+  go:to=>to==='fetch'?cmd.fetch():to==='export'?cmd.export():to==='books'?location.href='/':open(to)};
+
+SCREENS.bs={title:'Balance Sheet',render:async()=>{
+  const d=await cached('/api/tally?'+q());const b=d.bs;
+  if(!b)return '<p>Pick a year (F2) to see the Balance Sheet.</p>';
+  const side=(rows,total,name)=>{let h='<table><tr><th>'+name+'</th><th class="n">'+fyLabel(S.fy).split(' (')[0]+'</th></tr>';
+    for(const g of rows){h+='<tr class="g" data-k="grp" data-v="'+esc(g.group)+'"><td>'+esc(g.group)+'</td><td class="n">'+inr(g.amount)+'</td></tr>';
+      if(S.detail)for(const [n,v] of g.items)h+='<tr class="i" data-k="led" data-v="'+esc(n)+'"><td>'+esc(n)+'</td><td class="n">'+inr(Math.abs(v),1)+'</td></tr>';}
+    return h+'<tr class="t"><td>Total</td><td class="n">'+inr(total)+'</td></tr></table>';};
+  let h='<div class="two"><div>'+side(b.liabilities,b.liab_total,'Liabilities')+'</div><div>'+side(b.assets,b.asset_total,'Assets')+'</div></div>';
+  if(Math.abs(b.liab_total-b.asset_total)>1)h+='<div class="note">The two sides differ by '+inr(Math.abs(b.liab_total-b.asset_total))+
+    '. Unsorted entries sit in Suspense A/c; statements missing for part of the year also leave a gap. See Statements vault.</div>';
+  if(d.suspense)h+='<div class="note">'+inr(Math.abs(d.suspense))+' is in Suspense A/c (entries not yet sorted). Sort them in the Books app for a true picture.</div>';
+  return h;},
+  go:(k,v)=>k==='grp'?open('group',{group:v}):open('ledger',{ledger:v})};
+
+SCREENS.pl={title:'Profit & Loss A/c',render:async()=>{
+  const p=(await cached('/api/tally?'+q())).pnl;
+  const sum=a=>a.reduce((s,x)=>s+x[1],0);
+  const block=(name,items)=>{let h='<tr class="g"><td>'+esc(name)+'</td><td class="n">'+inr(sum(items),1)+'</td></tr>';
+    if(S.detail||items.length<=12)for(const [n,v] of items)h+='<tr class="i" data-k="led" data-v="'+esc(n)+'"><td>'+esc(n)+'</td><td class="n">'+inr(v)+'</td></tr>';return h;};
+  const line=(n,v)=>'<tr class="g"><td>'+esc(n)+'</td><td class="n">'+inr(v)+'</td></tr>';
+  let L='<table><tr><th>Particulars</th><th class="n">Amount</th></tr>'+block('Purchase Accounts',p.purchases)+block('Direct Expenses',p.direct_exp)+
+    (p.gross>=0?line('Gross Profit c/o',p.gross):'');
+  let R='<table><tr><th>Particulars</th><th class="n">Amount</th></tr>'+block('Direct Incomes',p.direct_inc)+(p.gross<0?line('Gross Loss c/o',-p.gross):'');
+  L+=(p.gross<0?line('Gross Loss b/f',-p.gross):'')+block('Indirect Expenses',p.indirect_exp)+(p.net>=0?line('Nett Profit',p.net):'');
+  R+=(p.gross>=0?line('Gross Profit b/f',p.gross):'')+block('Indirect Incomes',p.indirect_inc)+(p.net<0?line('Nett Loss',-p.net):'');
+  const tot=Math.max(sum(p.purchases)+sum(p.direct_exp)+Math.max(p.gross,0),sum(p.direct_inc)+Math.max(-p.gross,0))+
+    Math.max(Math.max(-p.gross,0)+sum(p.indirect_exp)+Math.max(p.net,0),Math.max(p.gross,0)+sum(p.indirect_inc)+Math.max(-p.net,0));
+  return '<div class="two"><div>'+L+'</table></div><div>'+R+'</table></div></div>'+
+    '<p class="mute">Clinic income and expenses from the bank entries. Trading, salary and interest are in Computation of Income (C). Total of both halves: '+inr(tot)+'.</p>';},
+  go:(k,v)=>open('ledger',{ledger:v})};
+
+function tbTable(full,onlyGroup,filter,all){
+  let h='<table><tr><th>Particulars</th><th class="n hide-s">Opening</th><th class="n">Debit</th><th class="n">Credit</th><th class="n">Closing</th></tr>';
+  const t={dr:0,cr:0};
+  for(const [g,items] of full){if(onlyGroup&&g!==onlyGroup)continue;
+    const its=items.filter(i=>!filter||i.name.toLowerCase().includes(filter));if(!its.length)continue;
+    const s=k=>its.reduce((a,i)=>a+i[k],0);
+    if(!onlyGroup)h+='<tr class="g" data-k="grp" data-v="'+esc(g)+'"><td>'+esc(g)+'</td><td class="n hide-s">'+drcr(s('opening'))+'</td><td class="n">'+inr(s('dr'),1)+'</td><td class="n">'+inr(s('cr'),1)+'</td><td class="n">'+drcr(s('closing'))+'</td></tr>';
+    if(S.detail||onlyGroup||filter||all)for(const i of its)h+='<tr class="i" data-k="led" data-v="'+esc(i.name)+'"><td>'+esc(i.name)+'</td><td class="n hide-s">'+drcr(i.opening)+'</td><td class="n">'+inr(i.dr,1)+'</td><td class="n">'+inr(i.cr,1)+'</td><td class="n">'+drcr(i.closing)+'</td></tr>';
+    t.dr+=s('dr');t.cr+=s('cr');}
+  return h+'<tr class="t"><td>Grand Total</td><td class="hide-s"></td><td class="n">'+inr(t.dr)+'</td><td class="n">'+inr(t.cr)+'</td><td></td></tr></table>';}
+SCREENS.tb={title:'Trial Balance',render:async()=>{const d=await cached('/api/tally?'+q());
+  return tbTable(d.full)+'<p class="mute">Press F12 to show every ledger; Enter on a group or ledger to open it.</p>';},
+  go:(k,v)=>k==='grp'?open('group',{group:v}):open('ledger',{ledger:v})};
+SCREENS.group={title:a=>'Group Summary: '+a.group,render:async a=>tbTable((await cached('/api/tally?'+q())).full,a.group),
+  go:(k,v)=>open('ledger',{ledger:v})};
+SCREENS.ledgers={title:'List of Ledgers',render:async a=>{const d=await cached('/api/tally?'+q());
+  return '<div class="row noprint"><input id="lf" class="grow" placeholder="Type to find a ledger" value="'+esc(a.filter||'')+'"></div>'+
+    '<div id="lt">'+tbTable(d.full,null,(a.filter||'').toLowerCase(),true)+'</div>';},
+  after:a=>{const f=$('lf');f.oninput=async()=>{a.filter=f.value;$('lt').innerHTML=tbTable((await cached('/api/tally?'+q())).full,null,f.value.toLowerCase(),true);S.sel=0;mark();};},
+  go:(k,v)=>open('ledger',{ledger:v})};
+
+function vchRows(vs,led){
+  return vs.map(v=>{const other=led?(v.dr===led?v.cr:v.dr):(v.bgroup&&v.dr===v.bank?v.cr:v.dr);
+    const debit=led?v.dr===led:v.dr!==v.bank;
+    return '<tr'+(led?'':' data-k="led" data-v="'+esc(other)+'"')+'><td>'+dmy(v.date)+'</td><td>'+esc(other)+(S.detail?'<div class="nar">'+esc(v.narration)+(v.note?' · '+esc(v.note):'')+'</div>':'')+
+    '</td><td class="hide-s">'+esc(v.type)+'</td><td class="n hide-s">'+v.no+'</td><td class="n">'+(debit?inr(v.amount):'')+'</td><td class="n">'+(debit?'':inr(v.amount))+'</td>'+
+    (led?'<td class="n">'+drcr(v.balance)+'</td>':'')+'</tr>';}).join('');}
+SCREENS.day={title:'Day Book',render:async()=>{const d=await cached('/api/tally/vouchers?'+q());
+  if(!d.count)return '<p>No entries for this period. Import statements in the Books app or fetch them from Gmail (F5).</p>';
+  return '<table><tr><th>Date</th><th>Particulars</th><th class="hide-s">Vch type</th><th class="n hide-s">Vch no.</th><th class="n">Debit</th><th class="n">Credit</th></tr>'+
+    vchRows(d.vouchers)+'</table><p class="mute">'+d.count+' vouchers. F12 shows each narration. Enter opens the ledger.</p>';},
+  go:(k,v)=>open('ledger',{ledger:v})};
+SCREENS.ledger={title:a=>'Ledger: '+a.ledger,render:async a=>{
+  const [d,t]=await Promise.all([api('/api/tally/vouchers?'+q({ledger:a.ledger})),cached('/api/tally?'+q())]);
+  let open0=0;for(const [g,its] of t.full)for(const i of its)if(i.name===a.ledger)open0=i.opening;
+  const vs=d.vouchers.map(v=>Object.assign({},v,{balance:v.balance+open0}));
+  return '<table><tr><th>Date</th><th>Particulars</th><th class="hide-s">Vch type</th><th class="n hide-s">Vch no.</th><th class="n">Debit</th><th class="n">Credit</th><th class="n">Balance</th></tr>'+
+    (open0?'<tr class="g"><td></td><td>Opening Balance</td><td class="hide-s"></td><td class="hide-s"></td><td class="n">'+(open0>0?inr(open0):'')+'</td><td class="n">'+(open0<0?inr(-open0):'')+'</td><td class="n">'+drcr(open0)+'</td></tr>':'')+
+    vchRows(vs,a.ledger)+'<tr class="g"><td></td><td>Current Total</td><td class="hide-s"></td><td class="hide-s"></td><td class="n">'+inr(d.dr+Math.max(open0,0))+'</td><td class="n">'+inr(d.cr+Math.max(-open0,0))+'</td><td></td></tr>'+
+    '<tr class="t"><td></td><td>Closing Balance</td><td class="hide-s"></td><td class="hide-s"></td><td></td><td></td><td class="n">'+drcr(open0+d.dr-d.cr)+'</td></tr></table>';}};
+
+SCREENS.comp={title:'Computation of Income',render:async a=>{
+  const t=await api('/api/tax?'+taxq());const o=a.opt!==undefined?t.options[a.opt]:t.best;
+  const name=x=>(x.regime==='new'?'New regime':'Old regime')+', '+(x.method==='44ADA'?'44ADA (presumptive)':'from the books');
+  let h='<div class="row"><b class="grow">'+esc(name(o))+(o===t.best?' <span class="chip">cheapest</span>':'')+'</b><span class="mute">'+fyLabel(t.fy)+' · '+esc(t.owner)+'</span></div>';
+  h+='<table><tr><th>Particulars</th><th class="n">Amount</th></tr>'+o.lines.map(l=>'<tr'+(l.bold?' class="g"':'')+'><td>'+esc(l.label)+'</td><td class="n">'+inr(l.value)+'</td></tr>').join('')+'</table>';
+  if(o.carried.length)h+='<div class="note">Losses to carry forward: '+o.carried.map(c=>esc(c[0])+' '+inr(c[1])).join('; ')+'. File before the due date or they are lost.</div>';
+  h+='<h3 style="margin:14px 0 4px;font-size:13px">Every way of filing (Enter to see one)</h3><table><tr><th>Option</th><th class="n">Tax for the year</th><th class="n">Balance / refund</th></tr>'+
+    t.options.map((x,i)=>'<tr data-k="opt" data-v="'+i+'"'+(x===o?' style="font-weight:700"':'')+'><td>'+esc(name(x))+'</td><td class="n">'+inr(x.due)+'</td><td class="n">'+(x.balance>=0?inr(x.balance):inr(-x.balance)+' refund')+'</td></tr>').join('')+'</table>';
+  for(const n of t.notes)h+='<div class="note">'+esc(n)+'</div>';
+  return h;},go:(k,v)=>{const top=S.stack[S.stack.length-1];top.args.opt=+v;show();}};
+
+SCREENS.itr={title:'ITR filing guide',render:async()=>{const g=await api('/api/itr/guide?'+taxq());
+  let h='<div class="note"><b>'+esc(g.form)+'</b>, '+esc(g.regime)+'. '+esc(g.form_why)+' Due date: <b>'+esc(g.due)+'</b>.</div>';
+  h+='<div class="row noprint"><a class="act" href="/itr-filing.xlsx?'+taxq()+'">Download the filing sheet (Excel)</a></div>';
+  let last='';h+='<table><tr><th>Schedule / field</th><th class="n">Amount</th><th class="hide-s">Note</th></tr>';
+  for(const r of g.rows){if(r.schedule!==last){h+='<tr class="g"><td colspan="3">'+esc(r.schedule)+'</td></tr>';last=r.schedule;}
+    h+='<tr class="i"><td>'+esc(r.field)+'</td><td class="n">'+(r.value===null?'':inr(r.value))+'</td><td class="mute hide-s">'+esc(r.note||'')+'</td></tr>';}
+  h+='</table><h3 style="font-size:13px;margin:14px 0 4px">Steps on incometax.gov.in</h3><ol>'+g.steps.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol>';
+  for(const n of g.notes)h+='<div class="note">'+esc(n)+'</div>';
+  return h;}};
+
+SCREENS.ais={title:'AIS vs Books',render:async()=>{const g=await api('/api/itr/guide?'+taxq());
+  let h='<p class="mute">The department checks your return against the AIS. AIS and Form 26AS cannot be fetched by themselves (the portal needs your OTP each time): '+
+    'log in at incometax.gov.in, AIS → download JSON (or 26AS as text), then upload it here.</p>'+
+    '<div class="row noprint"><button class="act" id="up_ais">Upload AIS / 26AS file</button><span class="mute">'+
+    (g.up.ais[0]?'AIS uploaded '+esc(g.up.ais[1]||''):'No AIS uploaded for this year yet')+'</span></div>';
+  if(!g.ais.length)return h+'<p>No AIS figures yet.</p>';
+  h+='<table><tr><th>AIS category</th><th class="n">AIS</th><th class="n">Books</th><th>Status</th></tr>';
+  for(const r of g.ais)h+='<tr><td>'+esc(r.category)+(r.note?'<div class="nar">'+esc(r.note)+'</div>':'')+'</td><td class="n">'+inr(r.ais)+'</td><td class="n">'+(r.books===null?'—':inr(r.books))+
+    '</td><td><span class="chip'+(r.status==='ok'?'':r.status==='check'?' warn':' bad')+'">'+esc(r.status)+'</span></td></tr>';
+  return h+'</table>';},
+  after:()=>{const b=$('up_ais');if(b)b.onclick=()=>upload('ais');}};
+
+SCREENS.tds={title:'TDS and tax paid',render:async()=>{const g=await api('/api/itr/guide?'+taxq());
+  let h='<table><tr><th>Deductor</th><th class="hide-s">TAN</th><th>Section</th><th class="n">Paid / credited</th><th class="n">Tax deducted</th></tr>';
+  let a=0,b=0;for(const r of g.tds){a+=r.paid;b+=r.tds;h+='<tr><td>'+esc(r.deductor)+'</td><td class="hide-s">'+esc(r.tan)+'</td><td>'+esc(r.section)+'</td><td class="n">'+inr(r.paid)+'</td><td class="n">'+inr(r.tds)+'</td></tr>';}
+  h+='<tr class="t"><td>Total</td><td class="hide-s"></td><td></td><td class="n">'+inr(a)+'</td><td class="n">'+inr(b)+'</td></tr></table>';
+  if(!g.tds.length)h+='<p class="mute">No TDS yet: upload Form 26AS or the AIS in AIS vs Books (A).</p>';
+  h+='<h3 style="font-size:13px;margin:14px 0 4px">Tax paid from the bank (challans)</h3><table><tr><th>Date</th><th>Kind</th><th class="hide-s">Account</th><th class="n">Amount</th></tr>'+
+    g.challans.map(c=>'<tr><td>'+dmy(c.date)+'</td><td>'+esc(c.kind)+'</td><td class="hide-s">'+esc(c.acct)+'</td><td class="n">'+inr(c.amount)+'</td></tr>').join('')+'</table>';
+  if(!g.challans.length)h+='<p class="mute">No tax payments found in the bank entries for this year.</p>';
+  return h;}};
+
+SCREENS.vault={title:'Statements vault',render:async()=>{
+  const d=await api('/api/docs?fy='+S.fy);
+  let h='<div class="row noprint"><button class="act" id="v_fetch">Fetch from Gmail now (F5)</button>'+
+    '<a class="act" href="/statements.zip?fy='+S.fy+'">Download all for '+fyLabel(S.fy).split(' (')[0]+' (zip)</a>'+
+    '<button class="act" id="v_up">Add a file</button><span class="grow mute">'+esc(d.mail.running?'Checking Gmail… ':'')+esc(d.mail.message||'')+'</span></div>';
+  if(d.missing.length)h+='<div class="note">Not here yet for this year: '+d.missing.map(m=>'<span class="chip warn">'+esc(m)+'</span>').join(' ')+
+    '. Statements and certificates that arrive in Gmail are kept here by themselves every 6 hours; add the others with Add a file.</div>';
+  if(!d.docs.length)return h+'<p>No statements kept for this year yet. Set up Gmail once in the Books app (Banking → Statements from Gmail), then press F5.</p>';
+  const by={};for(const x of d.docs)(by[x.kind]=by[x.kind]||[]).push(x);
+  h+='<table><tr><th>Date</th><th>From</th><th class="hide-s">Subject / file</th><th class="n">Size</th><th></th></tr>';
+  for(const k of d.kinds){if(!by[k])continue;h+='<tr class="g"><td colspan="5">'+esc(k)+' ('+by[k].length+')</td></tr>';
+    for(const x of by[k])h+='<tr class="i" data-k="doc" data-v="'+x.id+'"><td>'+dmy(x.date)+'</td><td>'+esc(x.source)+(x.locked?' 🔒':'')+'</td><td class="hide-s">'+esc(x.title)+'<div class="nar">'+esc(x.filename)+'</div></td><td class="n">'+
+      Math.max(1,Math.round(x.size/1024))+' KB</td><td class="n noprint"><a href="#" data-del="'+x.id+'" title="Remove">✕</a></td></tr>';}
+  return h+'</table><p class="mute">🔒 = locked PDF: it opens with the same password as always (Customer ID or NAME+DDMM for banks, PAN for a CAS).</p>';},
+  after:()=>{$('v_fetch').onclick=()=>cmd.fetch();$('v_up').onclick=()=>upload('doc');
+    $('main').querySelectorAll('[data-del]').forEach(a=>a.onclick=async e=>{e.preventDefault();e.stopPropagation();
+      if(!confirm('Remove this file from the vault? Its entries stay in the books.'))return;
+      await api('/api/docs/delete',{id:+a.dataset.del});show();});},
+  go:(k,v)=>{location.href='/api/docs/file?id='+v;}};
+
+// ---------- navigation ----------
+function open(name,args){S.stack.push({name,args:args||{}});S.sel=0;show();}
+function back(){if(S.stack.length>1){S.stack.pop();S.sel=S.stack[S.stack.length-1].sel||0;show();}}
+function items(){return [...$('main').querySelectorAll('[data-k]')];}
+function mark(){const it=items();it.forEach((e,i)=>e.classList.toggle('sel',i===S.sel));
+  if(it[S.sel])it[S.sel].scrollIntoView({block:'nearest'});}
+async function show(){
+  const top=S.stack[S.stack.length-1],sc=SCREENS[top.name];
+  const title=typeof sc.title==='function'?sc.title(top.args):sc.title;
+  $('back').style.visibility=S.stack.length>1?'visible':'hidden';
+  $('main').innerHTML='<div class="screen'+(top.name==='gateway'?' gw':'')+'"'+(top.name==='gateway'?' style="margin:20px auto"':'')+
+    '><div class="title"><h1>'+esc(title)+'</h1><small>'+(top.name==='gateway'?'':esc(fyLabel(S.fy).split(' (')[0]))+'</small></div><div class="body">Loading…</div></div>';
+  try{const h=await sc.render(top.args);
+    if(S.stack[S.stack.length-1]!==top)return;
+    $('main').querySelector('.body').innerHTML=h;if(sc.after)sc.after(top.args);}
+  catch(e){$('main').querySelector('.body').innerHTML='<div class="note">'+esc(e.message)+'</div>';}
+  document.title=title+' · Handral Books';
+  mark();}
+function activate(el){const top=S.stack[S.stack.length-1];top.sel=S.sel;const sc=SCREENS[top.name];
+  if(sc.go)sc.go(el.dataset.k,el.dataset.v);}
+$('main').addEventListener('click',e=>{const el=e.target.closest('[data-k]');if(!el||e.target.closest('a,button,input'))return;
+  S.sel=items().indexOf(el);mark();activate(el);});
+
+function pick(title,opts,cur,done){$('pk_t').textContent=title;
+  $('pk_b').innerHTML=opts.map((o,i)=>'<div class="it'+(o[0]===cur?' sel':'')+'" data-i="'+i+'">'+esc(o[1])+'</div>').join('');
+  const d=$('pick');let i=Math.max(0,opts.findIndex(o=>o[0]===cur));
+  const set=()=>d.querySelectorAll('.it').forEach((e,j)=>e.classList.toggle('sel',j===i));
+  d.onclick=e=>{const it=e.target.closest('.it');if(it){d.close();done(opts[+it.dataset.i][0]);}else if(e.target===d)d.close();};
+  d.onkeydown=e=>{if(e.key==='ArrowDown'){i=Math.min(opts.length-1,i+1);set();e.preventDefault();}
+    else if(e.key==='ArrowUp'){i=Math.max(0,i-1);set();e.preventDefault();}
+    else if(e.key==='Enter'){e.preventDefault();d.close();done(opts[i][0]);}};
+  d.showModal();}
+function info(){$('i_fy').textContent=S.fy?fyLabel(S.fy)+', 1-Apr-'+S.fy+' to 31-Mar-'+(S.fy+1):'';
+  $('i_owner').textContent=S.owner||'Everyone';
+  localStorage.setItem('tally_fy',S.fy);localStorage.setItem('tally_owner',S.owner);}
+const cmd={
+  fy:()=>pick('Period',S.years.map(y=>[y,fyLabel(y)]),S.fy,y=>{S.fy=y;S.cache={};info();show();}),
+  owner:()=>pick('Person',[['','Everyone']].concat(S.owners.map(o=>[o,o])),S.owner,o=>{S.owner=o;S.cache={};info();show();}),
+  detail:()=>{S.detail=!S.detail;show();},
+  print:()=>window.print(),
+  home:()=>{S.stack=[S.stack[0]];S.sel=0;show();},
+  fetch:async()=>{try{const d=await api('/api/mail/fetch',{});toast(d.started?'Checking Gmail for statements…':d.user?'Already checking':'Set up Gmail first in the Books app (Banking).');pollMail();}
+    catch(e){toast(e.message);}},
+  export:()=>pick('Export',[
+    ['tally','TallyPrime import (masters + vouchers XML, zip)'],['xlsx','Excel workbook: P&L, Trial Balance, Day Book, ITR summary'],
+    ['itr','ITR filing sheet (Excel)'],['docs','All statements and certificates of the year (zip)']],null,k=>{
+      const u={tally:'/export-tally.zip?'+q(),xlsx:'/export.xlsx?'+q(),itr:'/itr-filing.xlsx?'+taxq(),docs:'/statements.zip?fy='+S.fy}[k];location.href=u;}),
+};
+document.querySelectorAll('#bar [data-cmd]').forEach(b=>b.onclick=()=>cmd[b.dataset.cmd]());
+$('back').onclick=back;
+let MP=null;
+async function pollMail(){clearTimeout(MP);try{const d=await api('/api/mail');
+  $('i_mail').textContent=(d.running?'Fetching statements… ':'')+(d.message||'');
+  if(d.running)MP=setTimeout(pollMail,4000);
+  else if(pollMail.was){S.cache={};const top=S.stack[S.stack.length-1];if(top.name!=='gateway')show();}
+  pollMail.was=d.running;}catch(e){}}
+
+async function upload(kind){
+  const f=$('upfile');f.value='';f.accept=kind==='ais'?'.json,.txt,.pdf,.zip':'';
+  f.onchange=async()=>{const file=f.files[0];if(!file)return;
+    try{if(kind==='ais'){let pw='';if(/\.(pdf|zip)$/i.test(file.name))pw=prompt('Password of the file (PAN in small letters + date of birth DDMMYYYY), or leave empty')||'';
+        const r=await api('/api/tds/upload?'+new URLSearchParams({name:file.name,fy:S.fy,owner:S.owner||'Self',pw}),file,true);
+        toast('Read '+r.found+' TDS entries and '+r.tis+' AIS figures.');}
+      else{pick('What is this file?',[['Bank statement','Bank statement'],['Card statement','Credit card statement'],['Form 16','Form 16'],
+          ['TDS certificate','TDS certificate (16A)'],['Interest certificate','Interest certificate'],['Insurance certificate','Insurance premium certificate'],
+          ['Loan certificate','Home loan interest certificate'],['Mutual fund CAS','Mutual fund CAS'],['Capital gains','Capital gains statement'],
+          ['AIS / 26AS','AIS / 26AS'],['Tax challan','Tax challan'],['Other','Other']],null,async k=>{
+          await api('/api/docs/upload?'+new URLSearchParams({name:file.name,kind:k,fy:S.fy}),file,true);toast('Kept in the vault');show();});
+        return;}
+      show();}catch(e){toast(e.message);}};
+  f.click();}
+
+document.addEventListener('keydown',e=>{
+  if($('pick').open)return;
+  if(e.target.tagName==='INPUT'&&!['Escape','ArrowDown','ArrowUp','Enter'].includes(e.key))return;
+  const k=e.key;
+  if(k==='F2'){e.preventDefault();cmd.fy();}
+  else if(k==='F3'){e.preventDefault();cmd.owner();}
+  else if(k==='F5'){e.preventDefault();cmd.fetch();}
+  else if(k==='F12'){e.preventDefault();cmd.detail();}
+  else if(e.altKey&&(k==='e'||k==='E')){e.preventDefault();cmd.export();}
+  else if(e.altKey&&(k==='p'||k==='P')){e.preventDefault();cmd.print();}
+  else if(e.ctrlKey&&(k==='g'||k==='G')){e.preventDefault();cmd.home();}
+  else if(k==='Escape'){e.preventDefault();back();}
+  else if(k==='ArrowDown'||k==='ArrowUp'){const n=items().length;if(!n)return;e.preventDefault();
+    S.sel=(S.sel+(k==='ArrowDown'?1:-1)+n)%n;mark();}
+  else if(k==='Enter'){const el=items()[S.sel];if(el){e.preventDefault();activate(el);}}
+  else if(!e.ctrlKey&&!e.altKey&&!e.metaKey&&/^[a-z]$/i.test(k)&&S.stack[S.stack.length-1].name==='gateway'){
+    const el=$('main').querySelector('[data-key="'+k.toUpperCase()+'"]');if(el){e.preventDefault();S.sel=items().indexOf(el);mark();activate(el);}}
+});
+
+(async()=>{
+  try{const st=await api('/api/state');S.owners=st.owners;
+    const cur=(d=>d.getMonth()>=3?d.getFullYear():d.getFullYear()-1)(new Date());
+    S.years=[...new Set(st.years.concat([cur,cur-1]))].sort((a,b)=>b-a);
+    const saved=+localStorage.getItem('tally_fy');
+    S.fy=S.years.includes(saved)?saved:(st.years.includes(cur-1)?cur-1:(st.years[0]||cur-1));
+    const so=localStorage.getItem('tally_owner');S.owner=so!==null&&(so===''||S.owners.includes(so))?so:'';}
+  catch(e){S.years=[];S.fy=new Date().getFullYear()-1;}
+  info();S.stack=[{name:'gateway',args:{}}];await show();pollMail();
+})();
+</script>
+</body></html>
+"""
 
 
 # ---------- http ----------
@@ -5595,6 +6310,27 @@ class Handler(BaseHTTPRequestHandler):
                     f"attachment; filename=handral-entries-{scope_label(q)[1]}.csv"})
             elif u.path == "/api/tally":
                 self.send(api_tally(q))
+            elif u.path == "/api/tally/vouchers":
+                self.send(api_tally_vouchers(q))
+            elif u.path in ("/tally", "/tally/"):
+                self.send(TALLY_PAGE.encode(), "text/html; charset=utf-8")
+            elif u.path == "/api/docs":
+                self.send(api_docs(q))
+            elif u.path == "/api/docs/file":
+                con = db()
+                r = con.execute("SELECT filename, data FROM docs WHERE id=?", (int(qget(q, "id")),)).fetchone()
+                con.close()
+                if not r:
+                    return self.send({"error": "Not found"}, code=404)
+                fname = re.sub(r"[^A-Za-z0-9._-]+", "_", r["filename"] or "document")
+                ctype = {"pdf": "application/pdf", "csv": "text/csv", "zip": "application/zip",
+                         "json": "application/json"}.get(fname.rsplit(".", 1)[-1].lower(), "application/octet-stream")
+                self.send(bytes(r["data"]), ctype, extra={"Content-Disposition": f"attachment; filename={fname}"})
+            elif u.path == "/statements.zip":
+                fy = qget(q, "fy")
+                self.send(docs_zip(q), "application/zip", extra={
+                    "Content-Disposition": "attachment; filename=statements-"
+                    + (f"FY{fy}-{str(int(fy) + 1)[2:]}" if fy else "all") + ".zip"})
             elif u.path == "/export-tally.zip":
                 self.send(tally_xml(q), "application/zip", extra={
                     "Content-Disposition":
@@ -5676,6 +6412,27 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/mail/fetch":
                 started = start_mail_fetch()
                 return self.send(dict(api_mail(), started=started))
+            if u.path == "/api/docs/upload":
+                data = self.body()
+                if not data:
+                    raise ValueError("The file is empty.")
+                if len(data) > MAX_BYTES:
+                    raise ValueError("File is larger than 15 MB.")
+                kind = qget(q, "kind") if qget(q, "kind") in DOC_KINDS else "Other"
+                fy = int(qget(q, "fy")) if qget(q, "fy") else None
+                con = db()
+                did = save_doc(con, kind, "Uploaded", qget(q, "name"), qget(q, "name") or "document", data,
+                               datetime.now().strftime("%Y-%m-%d"), "", fy)
+                con.close()
+                return self.send(dict(ok=True, id=did))
+            if u.path == "/api/docs/delete":
+                d = json.loads(self.body() or b"{}")
+                with LOCK:
+                    con = db()
+                    con.execute("DELETE FROM docs WHERE id=?", (int(d["id"]),))
+                    con.commit()
+                    con.close()
+                return self.send({"ok": True})
             if u.path == "/api/patient-rule":
                 d = json.loads(self.body() or b"{}")
                 with LOCK:
@@ -6064,7 +6821,8 @@ dialog{max-height:92vh;overflow-y:auto}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);
 color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;z-index:9}
 </style></head><body>
-<header><h1>Handral Books</h1><select id="who" aria-label="Person"></select><select id="fy" aria-label="Financial year"></select></header>
+<header><h1>Handral Books</h1><select id="who" aria-label="Person"></select><select id="fy" aria-label="Financial year"></select>
+<a href="/tally" style="color:#fff;font-size:13px;white-space:nowrap" title="Balance Sheet, P&amp;L, Day Book, tax computation and every statement, worked with the keyboard">Tally view ↗</a></header>
 <main>
 <section id="cards">
   <h2>Credit and debit cards</h2>
@@ -6095,16 +6853,21 @@ color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;
     <button class="pri" id="addacct">Add account</button></div></div>
   <h2>Statements from Gmail</h2>
   <div class="card" id="mailcard">
-    <p class="mute" style="margin:0 0 8px">Reads HDFC account and credit card statements from your Gmail every
-    6 hours and imports them into the matching account. Statements already imported are skipped.</p>
+    <p class="mute" style="margin:0 0 8px">Reads your Gmail every 6 hours: HDFC statements (also by their link), statements
+    from other banks and card issuers that come attached (SBI, ICICI, Axis, Kotak and others), broker P&amp;L reports,
+    mutual fund CAS, Form 16, TDS, interest, insurance and home loan certificates, and income-tax mails. Entries go into
+    the matching account; every file is kept in the Statements vault of the <a href="/tally">Tally view</a> by year.
+    Emails already read are skipped.</p>
     <div class="filters" style="margin:0">
       <input type="email" id="m_user" placeholder="Gmail address" autocomplete="off">
       <input type="password" id="m_pass" placeholder="Gmail App Password" autocomplete="new-password">
       <label class="mute">Accounts to import <input type="text" id="m_accts" placeholder="e.g. 6324 7177 9867" title="Last 4 digits of the bank accounts to import"></label>
       <label class="mute">Daughter's <input type="text" id="m_daughter" placeholder="e.g. 9867" size="8" title="Accounts with these digits are marked as Daughter's"></label>
-      <label class="mute">From <input type="date" id="m_since" aria-label="Import from"></label></div>
+      <label class="mute">From <input type="date" id="m_since" aria-label="Import from"></label>
+      <label class="mute">Don't import <input type="text" id="m_skip" size="10" placeholder="e.g. 4455" title="Last 4 digits of other banks' accounts or cards not to import (their files are still kept)"></label>
+      <label class="mute"><input type="checkbox" id="m_extra"> Other banks, CAS and tax documents</label></div>
     <textarea id="m_pdfpw" rows="3" style="width:100%;margin-top:8px;font:inherit;-webkit-text-security:disc"
-      placeholder="Statement passwords, one per line (Customer ID; NAME + first 4 digits of Customer ID; NAME + DDMM for the card; your daughter's too)" autocomplete="off"></textarea>
+      placeholder="Statement passwords, one per line (Customer ID; NAME + first 4 digits of Customer ID; NAME + DDMM for the card; PAN for CAS; date of birth as DDMMYYYY; each bank's own; your daughter's too)" autocomplete="off"></textarea>
     <div class="row" style="margin-top:8px"><span class="mute grow" id="m_status"></span>
       <button id="m_save">Save</button><button class="pri" id="m_fetch">Fetch now</button></div>
     <details style="margin-top:8px"><summary class="mute">How to get a Gmail App Password</summary>
@@ -7369,15 +8132,17 @@ async function loadMail(){
   if(document.activeElement!==$('m_user'))$('m_user').value=d.user||'';
   $('m_pass').placeholder=d.has_password?'App Password saved (type to change)':'Gmail App Password';
   $('m_pdfpw').placeholder=d.pdf_passwords?d.pdf_passwords+' statement passwords saved (type all of them again to change)':
-    'Statement passwords, one per line: your Customer ID, and NAME + DDMM (first 4 letters of the name in capitals + date of birth), for you and your daughter. The 2026 HDFC format is made from these by itself.';
+    'Statement passwords, one per line: your Customer ID, NAME + DDMM (first 4 letters of the name in capitals + date of birth), your PAN (mutual fund CAS) and date of birth as DDMMYYYY (income-tax PDFs), and any other bank\'s password, for you and your daughter. Common shapes are made from these by themselves.';
   if(document.activeElement!==$('m_accts'))$('m_accts').value=d.accounts;
   if(document.activeElement!==$('m_daughter'))$('m_daughter').value=d.daughter;
   if(document.activeElement!==$('m_since'))$('m_since').value=d.since;
+  if(document.activeElement!==$('m_skip'))$('m_skip').value=d.skip||'';
+  $('m_extra').checked=!!d.extra;
   const c=d.counts||{};
   $('m_status').textContent=[(d.running?'Working: ':'')+(d.message||(d.log.length?'':d.user?'Not checked yet':'Not set up yet')),
-    d.log.length?(c.ok||0)+' imported, '+(c.skipped||0)+' skipped, '+(c.expired||0)+' expired, '+(c.error||0)+' need attention':''].filter(Boolean).join(' · ');
+    d.log.length?(c.ok||0)+' imported, '+(c.saved?c.saved+' kept, ':'')+(c.skipped||0)+' skipped, '+(c.expired||0)+' expired, '+(c.error||0)+' need attention':''].filter(Boolean).join(' · ');
   $('m_fetch').disabled=d.running;
-  const badge=s=>s==='ok'?'<span class="chip">Imported</span>':s==='skipped'?'<span class="chip">Skipped</span>':s==='expired'?'<span class="chip">Link expired</span>':'<span class="chip none">Needs attention</span>';
+  const badge=s=>s==='ok'?'<span class="chip">Imported</span>':s==='saved'?'<span class="chip">Kept</span>':s==='skipped'?'<span class="chip">Skipped</span>':s==='expired'?'<span class="chip">Link expired</span>':'<span class="chip none">Needs attention</span>';
   const errs=d.log.filter(r=>r.status==='error'),gone=d.log.filter(r=>r.status==='expired'),rest=d.log.filter(r=>r.status!=='error'&&r.status!=='expired');
   const row=r=>'<div class="tx" style="cursor:default"><div class="grow"><b>'+esc(r.date)+'</b> '+badge(r.status)+' '+esc(r.account||'')+
     '<div class="mute">'+esc(r.subject)+(r.detail?' — '+esc(r.detail):'')+'</div></div>'+
@@ -7393,7 +8158,7 @@ async function loadMail(){
   loadMail.was=d.running;
   return d;}
 function mailBody(){return {user:$('m_user').value,password:$('m_pass').value,pdf_passwords:$('m_pdfpw').value,
-  accounts:$('m_accts').value,daughter:$('m_daughter').value,since:$('m_since').value};}
+  accounts:$('m_accts').value,daughter:$('m_daughter').value,since:$('m_since').value,skip:$('m_skip').value,extra:$('m_extra').checked};}
 $('m_save').onclick=run(async()=>{await api('/api/mail/settings',mailBody());$('m_pass').value='';$('m_pdfpw').value='';
   toast('Saved');await loadMail();});
 $('m_fetch').onclick=run(async()=>{await api('/api/mail/settings',mailBody());$('m_pass').value='';$('m_pdfpw').value='';

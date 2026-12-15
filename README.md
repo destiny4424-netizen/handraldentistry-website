@@ -132,6 +132,36 @@ the app, one per line, and stay on the droplet. Only the accounts listed are imp
 the daughter's account numbers are added under Daughter. Statements that fail are listed
 with the reason and the PDF, and are tried again on every check.
 
+The same check also reads, with **Other banks, CAS and tax documents** ticked (on by default):
+- statements from other banks and card issuers that come **attached** as PDF, Excel or CSV (SBI, ICICI,
+  Axis, Kotak, IDFC First, Yes, IndusInd, Federal, Canara, Union, Bank of Baroda, PNB, Karnataka Bank,
+  KVB, AU, RBL, Amex, SBI Card and others). The account is found from the last 4 digits in the subject or
+  the statement and added the first time (e.g. "SBI 7891"). List digits under **Don't import** to leave
+  an account or card out. A bank that only sends a link still has to be downloaded from net banking;
+- mutual fund **CAS** from CAMS / KFintech / MF Central (into Assets → Mutual funds) and NSDL / CDSL CAS;
+- **Form 16 / 16A, TDS, interest, insurance premium and home loan certificates, tax challans** and mails
+  from the income-tax department, which are kept as documents.
+
+Add your **PAN** (CAS password) and **date of birth as DDMMYYYY** to the statement passwords. Lower-case
+PAN, PAN + date of birth and lower-case NAME+DDMM are tried by themselves.
+Every file that comes in is kept in the **Statements vault** of the Tally view, by financial year, and
+**Download all** gives the year's files in one zip, a folder per kind, for the CA. The first check after
+this update also goes back over emails read earlier to keep their files. AIS and Form 26AS can't be
+fetched by themselves (the portal asks for an OTP): download them and upload them in AIS vs Books.
+
+### Tally view
+`/tally` (the **Tally view ↗** link at the top of the app) shows the books the way Tally does, worked with
+the keyboard: a Gateway menu (the red letter opens each item), Balance Sheet, Profit & Loss A/c,
+Trial Balance, Day Book and Ledgers, with Enter to drill into a group or ledger's vouchers and Esc to go
+back; Computation of Income (every regime and 44ADA/books option), the ITR filing guide, AIS vs Books,
+TDS and tax paid, and the Statements vault. F2 changes the year, F3 the person, F5 fetches statements now,
+F12 shows every ledger and narration, Alt+E exports (TallyPrime XML, Excel workbook, ITR filing sheet,
+statements zip) and Alt+P prints. It works on the phone too, with the keys as buttons at the bottom.
+
+Tests: from `_books/`, `python3 -m unittest discover tests`; then with
+`BOOKS_DB=/tmp/demo.db python3 tests/demo_db.py` and `BOOKS_DB=/tmp/demo.db BOOKS_PORT=3029 python3 books.py`
+running, `node tests/e2e_tally.js http://127.0.0.1:3029` (headless Chromium, made-up data).
+
 ### Incentives and nicknames
 The **Incentives** tab keeps incentives apart from fixed salary (Tally ledger Staff Incentives). Enter each
 person's fixed monthly salary (or the app uses the amount paid most months); a bank payment above it is
