@@ -37,6 +37,7 @@ from movers import Movers                               # noqa: E402
 from picks import sector_of                             # noqa: E402  (the scanner's sector list)
 import klb                                              # noqa: E402
 import quick                                            # noqa: E402
+import pricealert                                       # noqa: E402
 import stream                                           # noqa: E402
 import screener                                         # noqa: E402
 import news as stocknews                                # noqa: E402
@@ -52,7 +53,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "16 Dec 2026 · Exit all positions removed"
+VERSION = "16 Dec 2026 · Price alerts on the chart"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -2411,6 +2412,25 @@ def bot_loop():
 PUSH = None
 ALERTS = None
 MOVERS = None
+PRICE_ALERTS = None                                      # alerts set at a price on the chart (pricealert.py)
+
+
+def price_alert_notify(a, title, body):
+    if ALERTS:
+        ALERTS.notify("price", title, body, url=f"/#chart/{quote(a['key'], safe='')}")
+
+
+def price_alert_loop():
+    """Every 2 seconds: keep the prices of instruments with a waiting alert coming in, and send the alerts reached."""
+    while True:
+        try:
+            keys = PRICE_ALERTS.active_keys() if PRICE_ALERTS else []
+            if keys:
+                want(keys)
+                PRICE_ALERTS.check(QUOTES)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(2)
 
 
 def alerts_loop():
@@ -2656,6 +2676,8 @@ class Handler(BaseHTTPRequestHandler):
             for r in res:
                 r["fno"] = r["kind"] == "EQUITY" and r["sym"] in fno
             return self.send(200, {"results": res})
+        if path == "/api/price-alerts":
+            return self.send(200, {"alerts": PRICE_ALERTS.list(q.get("key") or None)})
         if path == "/api/instrument":
             it = INST.get(q.get("key", ""))
             return self.send(200, public(it) if it else {"error": "Unknown"})
@@ -3070,6 +3092,23 @@ class Handler(BaseHTTPRequestHandler):
             if MOVERS:
                 MOVERS.snap_at = 0
             return self.send(200, {"ok": True, "liq": cfg})
+        if path == "/api/price-alerts/add":
+            key = str(b.get("key") or "")
+            it = INST.get(key)
+            if not it:
+                return self.send(400, {"error": "Unknown instrument."})
+            want([key])
+            ltp = ltp_of(key) or b.get("ltp")
+            a, err = PRICE_ALERTS.add(key, it.get("name") or it.get("sym") or key, b.get("price"), ltp, b.get("note") or "")
+            if err:
+                return self.send(400, {"error": err})
+            audit("price_alert_set", key=key, price=a["price"], dir=a["dir"])
+            return self.send(200, {"ok": True, "alert": a, "push_on": bool(PUSH and PUSH.subs),
+                                   "kind_on": "price" in ALERTS.cfg()["kinds"]})
+        if path == "/api/price-alerts/remove":
+            if not PRICE_ALERTS.remove(str(b.get("id") or "")):
+                return self.send(404, {"error": "That alert is gone already."})
+            return self.send(200, {"ok": True})
         if path == "/api/alerts/settings":
             err = ALERTS.update_settings(b)
             if err:
@@ -3254,6 +3293,9 @@ def main():
     PUSH = Push(str(DATA), lambda: SETTINGS, save_settings,
                 os.environ.get("MT_PUBLIC_URL") or "https://localhost")
     ALERTS = Alerts(str(DATA), PUSH, now)
+    global PRICE_ALERTS
+    PRICE_ALERTS = pricealert.PriceAlerts(str(DATA), price_alert_notify)
+    threading.Thread(target=price_alert_loop, daemon=True).start()
     global QUICK
     QUICK = quick.Watcher(str(DATA), D.order, place, D.modify_order,
                           notify=lambda t, body: PUSH.send(t, body, tag="quick", url="/#quick") if PUSH else None,

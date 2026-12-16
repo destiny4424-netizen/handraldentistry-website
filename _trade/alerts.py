@@ -6,6 +6,7 @@
   rules     an order waiting for confirmation is sent, expires or is dropped
   routine   9:00 AM the day's plan, 3:45 PM the journal (if not written yet), on weekdays
   klb, retest, sector   from the 15-minute scan of every F&O stock (movers.py)
+  price     a price alert set on a chart is reached (pricealert.py)
 
 Everything sent is also kept in a list shown in the app (Account → Notifications).
 """
@@ -21,7 +22,8 @@ KINDS = {"orders": "Orders filled or rejected", "pnl": "Loss steps and the daily
          "retest": "Breakouts / golden crosses confirmed by a retest (15m), and stocks in the news after their retest holds",
          "sector": "Sector surges: a whole group (e.g. defence) moving together on heavy volume",
          "index": "NIFTY / BANK NIFTY setups confirmed with good or ok odds",
-         "opening": "2-day-high opening breakouts at 9:25 (the 9:15 and 9:20 candles past the previous 2 days' high or low)"}
+         "opening": "2-day-high opening breakouts at 9:25 (the 9:15 and 9:20 candles past the previous 2 days' high or low)",
+         "price": "Price alerts you set on a chart (🔔)"}
 DEFAULTS = {"kinds": list(KINDS), "loss_step": 5000}
 
 

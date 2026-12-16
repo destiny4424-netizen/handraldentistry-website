@@ -68,6 +68,23 @@ function check(ok, what) {
   await page.click('#klbBtn');
   await page.waitForSelector('.klb');
   check(!(await page.$('#shTV')) && !(await page.$('#depth')), 'instrument: no TradingView link or market depth');
+  // price alert on the chart (owner, 16 Dec 2026)
+  await page.click('#paAdd');
+  await page.waitForSelector('#paPrice');
+  const pa0 = +(await page.inputValue('#paPrice'));
+  const cb = await (await page.$('#chart')).boundingBox();
+  await page.mouse.click(cb.x + cb.width * 0.5, cb.y + 12);           // a tap near the top of the chart picks a higher price
+  const pa1 = +(await page.inputValue('#paPrice'));
+  check(pa0 > 0 && pa1 > pa0 && /rises to/.test(await page.textContent('#paDir')), `price alert: the box opens at the price now (${pa0}) and a tap on the chart picks ${pa1} (rises to)`);
+  await page.fill('#paNote', 'e2e level');
+  await page.click('#paSet');
+  await page.waitForSelector('#paList .pa-item');
+  check((await page.textContent('#paList')).includes('e2e level') && await page.evaluate(() => S.paLines.length === 1),
+    'price alert: set, listed under the chart and drawn as a line on it');
+  await page.click('#paList [data-pa-del]');
+  await page.waitForFunction(() => !document.querySelector('#paList .pa-item') && S.paLines.length === 0);
+  check(true, 'price alert: ✕ removes it and its line');
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));   // later checks read the toasts
   await page.waitForSelector('#miniChain .mini-chain tbody tr', {timeout: 15000});
   const miniRows = (await page.$$('#miniChain .mini-chain tbody tr')).length;
   check(miniRows === 5 && !!(await page.$('#miniChain tr.atm')), `instrument: option chain under the chart, ATM ±2 (${miniRows} strikes)`);
@@ -492,6 +509,21 @@ function check(ok, what) {
   for (let i = 0; i < 50 && pushed.length < 2; i++) await page.waitForTimeout(100);
   check(pushed.length >= 2 && pushed.every(x => x.headers['content-encoding'] === 'aes128gcm' && /^vapid t=/.test(x.headers.authorization)),
     `welcome and test alerts delivered encrypted (${pushed.length})`);
+  // a price alert reached sends a notification: one just above and one just below the price now, one is crossed soon
+  const paKey = await page.evaluate(() => S.wl[0].keys.find(k => k.startsWith('NSE_EQ:')) || S.wl[0].keys[0]);
+  const paLtp = await page.evaluate(k => fetch('/api/quotes?keys=' + encodeURIComponent(k), {headers: {'X-Requested-With': 'meridian-trade'}})
+    .then(r => r.json()).then(j => j.quotes[k] && j.quotes[k].ltp), paKey);
+  const nPush = pushed.length;
+  await apiPost('/api/price-alerts/add', {key: paKey, price: +(paLtp * 1.0003).toFixed(2), ltp: paLtp});
+  await apiPost('/api/price-alerts/add', {key: paKey, price: +(paLtp * 0.9997).toFixed(2), ltp: paLtp});
+  for (let i = 0; i < 300 && pushed.length <= nPush; i++) await page.waitForTimeout(100);
+  const hist = await page.evaluate(() => fetch('/api/push', {headers: {'X-Requested-With': 'meridian-trade'}}).then(r => r.json()).then(j => j.history));
+  check(pushed.length > nPush && hist.some(h => h.title.startsWith('🔔')), `price alert: the phone is notified when the price gets there (${hist.find(h => h.title.startsWith('🔔'))?.title || 'none'})`);
+  await page.click('#tabs button[data-tab="watch"]');
+  await page.click('#tabs button[data-tab="account"]');
+  await page.waitForSelector('#paAll .pa-item');
+  const paAll = await page.$$eval('#paAll .pa-item', els => els.map(e => e.className + ': ' + e.textContent.replace(/\s+/g, ' ')));
+  check(paAll.length === 2 && paAll.some(x => x.includes('sent')), `price alert: all alerts listed in Account → Notifications, the sent one marked (${paAll.join(' | ')})`);
   fakePush.close();
 
   // PIN lock
