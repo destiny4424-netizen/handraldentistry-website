@@ -443,6 +443,9 @@ async function openInstrument(key, tf0 = '5') {
     <div><span class="bigprice" id="shLtp">–</span> <span id="shChg" class="chg"></span></div>
     <div class="chips tf" id="tf">${['1', '5', '15', '60', 'D'].map(t => `<button data-tf="${t}" class="${t === tf0 ? 'on' : ''}">${t === 'D' ? 'Day' : t + 'm'}</button>`).join('')}</div>
     <div class="chart" id="chart"></div>
+    <div class="pa-bar"><button class="ghost sm" id="paAdd">🔔 Price alert</button><span class="muted small" id="paHint"></span></div>
+    <div id="paForm" class="pa-form hidden"></div>
+    <div id="paList"></div>
     <div id="klb"></div>
     <div id="miniChain"></div>
     ${it.kind === 'EQUITY' ? '<div class="section-title">News &amp; events</div><div id="shNews"></div>' : ''}
@@ -454,6 +457,8 @@ async function openInstrument(key, tf0 = '5') {
   $('#tf').onclick = e => { const b = e.target.closest('button[data-tf]'); if (!b) return; $$('#tf button[data-tf]').forEach(x => x.classList.toggle('on', x === b)); drawChart(key, b.dataset.tf); };
   $('#tf').insertAdjacentHTML('beforeend', `<button id="klbBtn" class="klb-btn ${S.klbOn ? 'on' : ''}" title="HTF Key Level Breakout">HTF-KLB</button>`);
   $('#klbBtn').onclick = () => { S.klbOn = !S.klbOn; setPref('klb', S.klbOn); $('#klbBtn').classList.toggle('on', S.klbOn); drawChart(key, S.chartTf || '5'); };
+  $('#paAdd').onclick = () => openAlertForm(key);
+  loadPriceAlerts(key);
   drawChart(key, tf0);
   if (it.kind === 'EQUITY' && $('#shNews')) {               // headlines, deals and upcoming events
     const sym = it.sym, paint = () => { if (S.sheetKey === key && $('#shNews')) $('#shNews').innerHTML = newsBlock(sym); };
@@ -543,6 +548,14 @@ async function drawChart(key, tf) {
   const candles = lwc.addCandlestickSeries({upColor: up, downColor: dn, borderVisible: false, wickUpColor: up, wickDownColor: dn});
   const vol = lwc.addHistogramSeries({priceFormat: {type: 'volume'}, priceScaleId: '', lastValueVisible: false, priceLineVisible: false});
   vol.priceScale().applyOptions({scaleMargins: {top: 0.82, bottom: 0}});
+  S.chartCandles = candles; S.paLines = [];
+  lwc.subscribeClick(p => {                                 // while the alert box is open, a tap on the chart picks the price
+    if (!p || !p.point || !$('#paPrice') || $('#paForm').classList.contains('hidden')) return;
+    const v = candles.coordinateToPrice(p.point.y);
+    if (v === null || !(v > 0)) return;
+    $('#paPrice').value = roundTick(v, key);
+    paDirNote(key);
+  });
   const t = x => tf === 'D' ? new Date((x[0] + IST_SHIFT) * 1000).toISOString().slice(0, 10) : x[0] + IST_SHIFT;
   const seen = new Set(), rows = r.rows.filter(x => { const k2 = t(x); if (seen.has(k2)) return false; seen.add(k2); return true; });
   candles.setData(rows.map(x => ({time: t(x), open: x[1], high: x[2], low: x[3], close: x[4]})));
@@ -553,6 +566,8 @@ async function drawChart(key, tf) {
   lwc.timeScale().setVisibleLogicalRange({from: Math.max(0, rows.length - (tf === 'D' ? 120 : 90)), to: rows.length + 3});
   new ResizeObserver(() => { if (lwc && $('#chart')) lwc.applyOptions({width: $('#chart').clientWidth}); }).observe(box);
   const last = rows[rows.length - 1];
+  S.chartLast = {key, px: last[4]};
+  drawAlertLines(key);
   if (!S.quotes[key] && $('#shLtp')) {                      // no live quote (e.g. after the close): show the last price
     $('#shLtp').textContent = px(last[4]);
     $('#shChg').textContent = 'last traded price';
@@ -560,6 +575,81 @@ async function drawChart(key, tf) {
   }
 }
 
+
+// ---- price alerts on the chart: a phone notification when the price gets there (pricealert.py) ----------------
+function roundTick(v, key) {
+  const tick = (S.info[key] && +S.info[key].tick) || 0.05;
+  return (Math.round(v / tick) * tick).toFixed(2);
+}
+function nowPx(key) {
+  const q = S.quotes[key];
+  return q && q.ltp ? +q.ltp : (S.chartLast && S.chartLast.key === key ? +S.chartLast.px : 0);
+}
+function paDirNote(key) {
+  const v = parseFloat($('#paPrice') && $('#paPrice').value), p = nowPx(key), el = $('#paDir'); if (!el) return;
+  el.textContent = !(v > 0) || !p ? '' : v > p ? `Alerts you when the price rises to ₹${px(v)} (now ₹${px(p)}).`
+    : v < p ? `Alerts you when the price falls to ₹${px(v)} (now ₹${px(p)}).` : 'That is the price now: pick a price above or below it.';
+}
+function openAlertForm(key) {
+  const f = $('#paForm'); if (!f) return;
+  if (!f.classList.contains('hidden')) { f.classList.add('hidden'); $('#paHint').textContent = ''; return; }
+  const p = nowPx(key);
+  f.innerHTML = `<div class="field"><label>Alert price (₹)</label><input id="paPrice" inputmode="decimal" value="${p ? roundTick(p, key) : ''}"></div>
+    <div class="field"><label>Note (optional)</label><input id="paNote" maxlength="120" placeholder="e.g. breakout above resistance"></div>
+    <div class="muted small" id="paDir"></div>
+    <div class="ord-actions"><button id="paSet" class="primary">Set alert</button><button class="ghost" id="paCancel">Cancel</button></div>`;
+  f.classList.remove('hidden');
+  $('#paHint').textContent = 'Tap the chart at a price to pick it';
+  paDirNote(key);
+  $('#paPrice').oninput = () => paDirNote(key);
+  $('#paCancel').onclick = () => { f.classList.add('hidden'); $('#paHint').textContent = ''; };
+  $('#paSet').onclick = async () => {
+    try {
+      const r = await api('/api/price-alerts/add', {key, price: parseFloat($('#paPrice').value), note: $('#paNote').value, ltp: nowPx(key)});
+      f.classList.add('hidden'); $('#paHint').textContent = '';
+      toast(`Alert set at ₹${px(r.alert.price)}`, 'ok');
+      if (!r.push_on) toast('Notifications are off on every phone: turn them on in Account → Notifications to get this alert.', 'bad', 7000);
+      else if (!r.kind_on) toast('Price alerts are switched off in Account → Notifications.', 'bad', 7000);
+      loadPriceAlerts(key);
+    } catch (e) { toast(e.message, 'bad', 6000); }
+  };
+}
+async function loadPriceAlerts(key) {
+  let r;
+  try { r = await api('/api/price-alerts?key=' + encodeURIComponent(key)); } catch (e) { return; }
+  if (S.sheetKey !== key) return;
+  S.paItems = {key, items: r.alerts || []};
+  drawAlertLines(key);
+  const box = $('#paList'); if (!box) return;
+  box.innerHTML = S.paItems.items.length ? `<div class="pa-list">${S.paItems.items.map(alertRow).join('')}</div>` : '';
+  bindAlertRows(box, () => loadPriceAlerts(key));
+}
+function alertRow(a) {
+  const sent = a.sent_at ? `sent ${new Date(a.sent_at * 1000).toLocaleString('en-IN', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})} at ₹${px(a.sent_px)}` : 'waiting';
+  return `<div class="pa-item ${a.sent_at ? 'sent' : ''}" data-pa="${esc(a.id)}"><span>🔔 ${a.dir === 'above' ? '≥' : '≤'} <b>₹${px(a.price)}</b>
+    <span class="muted small">${esc(sent)}${a.note ? ' · ' + esc(a.note) : ''}</span></span><button class="ghost sm" data-pa-del="${esc(a.id)}" aria-label="Remove alert">✕</button></div>`;
+}
+function bindAlertRows(box, after) {
+  box.querySelectorAll('[data-pa-del]').forEach(b => { b.onclick = async () => {
+    try { await api('/api/price-alerts/remove', {id: b.dataset.paDel}); toast('Alert removed', 'ok'); after(); } catch (e) { toast(e.message, 'bad'); }
+  }; });
+}
+function drawAlertLines(key) {
+  const c = S.chartCandles; if (!c || !lwc || !S.paItems || S.paItems.key !== key) return;
+  (S.paLines || []).forEach(l => { try { c.removePriceLine(l); } catch (e) { /* chart redrawn */ } });
+  S.paLines = S.paItems.items.filter(a => !a.sent_at).map(a => c.createPriceLine({price: a.price, color: '#f59e0b', lineWidth: 1, lineStyle: 2,
+    axisLabelVisible: true, title: '🔔 Alert'}));
+}
+async function renderAllAlerts() {
+  const box = $('#paAll'); if (!box) return;
+  let r;
+  try { r = await api('/api/price-alerts'); } catch (e) { return; }
+  if (!box.isConnected) return;
+  const items = r.alerts || [];
+  box.innerHTML = items.length ? items.map(a => alertRow(a).replace('<span>🔔', `<span><a href="#chart/${encodeURIComponent(a.key)}">${esc(a.name)}</a> 🔔`)).join('')
+    : '<div class="muted small">None yet. Open any chart and tap 🔔 Price alert.</div>';
+  bindAlertRows(box, renderAllAlerts);
+}
 
 // ---- HTF Key Level Breakout (the owner's Pine Script indicator, static/htfklb.js) ----------------------------
 S.klbOn = pref('klb', true);
@@ -1377,10 +1467,12 @@ async function renderPush() {
     ${Object.entries(info.kinds).map(([k, l]) => `<label class="toggle"><input type="checkbox" data-kind="${k}" ${kinds.includes(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}
     <div class="field"><label>Loss alert every (₹)</label><input id="lossStep" inputmode="numeric" value="${info.settings.loss_step}"></div>
     <button class="ghost" id="alSave" style="margin-top:8px">Save</button>
+    <div class="section-title" style="margin-top:12px">Price alerts</div><div id="paAll" class="pa-list"></div>
     ${info.history.length ? `<details style="margin-top:10px"><summary class="muted small">Last alerts</summary>${info.history.slice(0, 15).map(h =>
       `<div class="kv small"><span>${esc(h.at)}</span><span style="text-align:right;max-width:72%"><b>${esc(h.title)}</b><br>${esc(h.body)}</span></div>`).join('')}</details>` : ''}
     ${info.log.length ? `<details><summary class="muted small">Delivery log</summary>${info.log.map(l => `<div class="small ${l[1] ? '' : 'down'}">${esc(l[0])} · ${esc(l[2])}</div>`).join('')}</details>` : ''}`;
   const $b = q => box.querySelector(q);
+  renderAllAlerts();
   if ($b('#pushOn')) $b('#pushOn').onclick = () => enablePush().catch(e => toast(e.message, 'bad', 7000));
   if ($b('#pushOff')) $b('#pushOff').onclick = () => disablePush().catch(e => toast(e.message, 'bad'));
   if ($b('#pushTest')) $b('#pushTest').onclick = async () => { try { await api('/api/push/test', {}); toast('Test sent', 'ok'); setTimeout(renderPush, 3000); } catch (e) { toast(e.message, 'bad'); } };
@@ -2526,6 +2618,7 @@ function route(hash) {
     showTab(h);
   } else if (h === 'market' || h === 'chain') showTab('watch');
   else if (h === 'journal') setTimeout(() => openJournal(), 800);
+  else if (h === 'chart' && arg) openInstrument(arg);       // a price alert was tapped: its chart
 }
 function applyFocus(where) {                                // called once fresh data for `where` is on screen
   const f = S.focus; if (!f) return;

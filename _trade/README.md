@@ -894,3 +894,18 @@ the + button (super order stop-loss legs).
 
 The owner: "I don't need this option". The Positions tab no longer has the "Exit all positions" button, and the
 desk no longer answers `/api/exit-all`. Close positions one at a time from Positions.
+
+## Price alerts on the chart (16 Dec 2026)
+
+Owner: "whenever I place alert at particular price it should alert me by notification through app".
+
+- Open any chart and tap **🔔 Price alert**. The box opens at the price now; type a price or tap the chart at the
+  price you want, add a note if you like, and tap **Set alert**.
+- Above the price now, the alert waits for the price to rise to it; below, to fall to it. The first live price at or
+  past it sends one phone notification ("🔔 SBIN ≥ ₹810.00"); tapping it opens that chart.
+- Waiting alerts show as a dashed orange line on the chart and in a list under it (✕ removes one). Every alert, on
+  every instrument, is also listed in Account → Notifications. Sent alerts stay listed (greyed) for two days.
+- The server keeps the prices of instruments with a waiting alert coming in and checks them every 2 seconds, so
+  alerts work with the app closed. Turn notifications on in Account → Notifications; "Price alerts you set on a
+  chart" there switches them off. Up to 100 waiting alerts. Kept in `price_alerts.json` in the data folder
+  (`pricealert.py`).

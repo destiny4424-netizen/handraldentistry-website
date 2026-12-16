@@ -543,3 +543,10 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .odds-tg tr.og-best td:first-child::after { content: ' ★'; }
 .odds-tg button.sm { padding: 2px 8px; }
 .odds-rec { margin-top: 8px; }
+
+/* price alerts on the chart */
+.pa-bar { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; }
+.pa-form { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 4px 0; }
+.pa-list { margin: 4px 0; }
+.pa-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.pa-item.sent { opacity: .6; }
