@@ -109,6 +109,13 @@ After 8 wrong passwords from one place, sign-in waits 15 minutes.
 The droplet moves over by itself: the next update hands the existing password to the app and then
 takes away the browser's own password box (only once the app's sign-in is confirmed running).
 
+### Moving the books from the laptop copy
+If Handral Books was also run on the laptop (localhost:3020), open `/move` on the droplet's address
+(also linked from 🔒 Sign-in), close the laptop copy, pick its `books.db` and compare the two copies
+(accounts, entries, dates) side by side before tapping **Use the laptop's books**. The droplet's copy is
+saved first as `books-before-move-<date>.db` in `/var/lib/handral-books`; its sign-in (password, Face ID)
+stays. Up to 150 MB.
+
 ### Opening it on the Windows laptop
 Open the printed address in Chrome or Edge, log in, and let the browser save the
 password. To make it feel like an app: in Edge, menu, Apps, "Install this site as an
