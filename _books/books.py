@@ -3471,6 +3471,151 @@ def itr_guide(q):
                 notes=t["notes"])
 
 
+# ---------- moving the books from another copy (e.g. the laptop's books.db) ----------
+
+MOVE_MAX = 150 * 1024 * 1024
+KEEP_TABLES = ("passkeys", "login_sessions")       # sign-in on this server stays as it is
+KEEP_SETTINGS = ("login_", "reset_")
+
+
+def db_summary(path=None):
+    """What a books file holds, to compare two copies before moving."""
+    con = sqlite3.connect(path or DB, timeout=30)
+    try:
+        names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"accounts", "txns"} <= names:
+            raise ValueError("This is not a Handral Books file (books.db).")
+        one = lambda sql: con.execute(sql).fetchone()
+        n, first, last = one("SELECT COUNT(*), MIN(date), MAX(date) FROM txns")
+        out = dict(accounts=one("SELECT COUNT(*) FROM accounts")[0], entries=n, first=first or "", last=last or "",
+                   sorted=one("SELECT COUNT(*) FROM txns WHERE category!=''")[0],
+                   docs=one("SELECT COUNT(*) FROM docs")[0] if "docs" in names else 0,
+                   gmail=bool(one("SELECT value FROM settings WHERE key='mail_user'")) if "settings" in names else False,
+                   names=[r[0] for r in con.execute("SELECT name FROM accounts ORDER BY name LIMIT 30")])
+        return out
+    finally:
+        con.close()
+
+
+def move_file():
+    return os.path.join(os.path.dirname(DB) or ".", "books-upload.db")
+
+
+def check_upload(path):
+    con = sqlite3.connect(path, timeout=30)
+    try:
+        ok = con.execute("PRAGMA quick_check").fetchone()[0]
+    except sqlite3.DatabaseError:
+        ok = "not a database"
+    finally:
+        con.close()
+    if ok != "ok":
+        os.remove(path)
+        raise ValueError("This file is damaged or is not books.db (" + str(ok)[:80] + ").")
+    try:
+        return db_summary(path)
+    except ValueError:
+        os.remove(path)
+        raise
+
+
+def apply_move():
+    """Put the uploaded books in place of these. This server's copy is kept as a backup first,
+    and its sign-in (password, Face ID devices) and Gmail settings carry over if the file has none."""
+    src = move_file()
+    if not os.path.exists(src):
+        raise ValueError("Upload the file first.")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = os.path.join(os.path.dirname(DB) or ".", f"books-before-move-{stamp}.db")
+    with LOCK:
+        live = db()
+        b = sqlite3.connect(backup)
+        live.backup(b)
+        b.close()
+        keep = {t: [tuple(r) for r in live.execute(f"SELECT * FROM {t}")] for t in KEEP_TABLES}
+        sets = [tuple(r) for r in live.execute("SELECT key, value FROM settings")]
+        new = sqlite3.connect(src)
+        new.backup(live)
+        new.close()
+        live.executescript(auth.SCHEMA)
+        for t, rows in keep.items():
+            live.execute(f"DELETE FROM {t}")
+            for r in rows:
+                live.execute(f"INSERT INTO {t} VALUES({','.join('?' * len(r))})", r)
+        have = {r[0] for r in live.execute("SELECT key FROM settings")}
+        for k, v in sets:
+            if k.startswith(KEEP_SETTINGS) or (k.startswith("mail_") or k == "pdf_passwords") and k not in have:
+                live.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (k, v))
+        live.commit()
+        live.close()
+    os.remove(src)
+    init()                       # brings an older file up to date
+    return dict(ok=True, backup=os.path.basename(backup), now=db_summary())
+
+
+MOVE_PAGE = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Handral Books · Move your books here</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f1e6;font:16px/1.45 -apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#1d2622;padding:16px}
+.card{background:#fffdf6;border:1px solid #cfc8b2;border-radius:10px;max-width:640px;margin:0 auto;padding:22px}
+h1{font-size:20px;margin:0 0 6px;color:#1d4f5c}
+p,li{color:#3d4a45;font-size:15px}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:15px}
+th,td{padding:6px;border-bottom:1px solid #eee7d3;text-align:left}
+th{color:#61706a;font-weight:600;font-size:13px}
+td.n{text-align:right}
+button,label.btn{display:inline-block;font:inherit;border-radius:8px;padding:10px 16px;border:1px solid #1d4f5c;
+background:#1d4f5c;color:#fff;cursor:pointer;font-weight:600;margin:6px 6px 0 0}
+button.alt{background:#fff;color:#1d4f5c}
+.msg{margin-top:12px;white-space:pre-line}.bad{color:#a1261c}.ok{color:#226a3a}
+.warn{background:#fff7da;border:1px solid #e8d38c;padding:8px 10px;border-radius:6px}
+[hidden]{display:none!important}
+a{color:#1d4f5c}
+</style></head><body><div class="card">
+<h1>Move your books here</h1>
+<p>Bring the books from another copy of Handral Books (for example the one on your laptop at
+localhost:3020) to this one, so there is only one.</p>
+<ol><li>On the laptop, close the Handral Books window first (so everything is saved in the file).</li>
+<li>Tap <b>Choose books.db</b> and pick the <b>books.db</b> file from the folder where the laptop's books.py is.</li>
+<li>Compare the two copies below, then tap <b>Use the laptop's books</b>.</li></ol>
+<label class="btn" for="f">Choose books.db</label><input type="file" id="f" hidden>
+<table id="t"><tr><th></th><th class="n">This server now</th><th class="n" id="h2">The file</th></tr></table>
+<div id="act" hidden><p class="warn">The file's books will replace this server's. This server's copy is saved first as a backup
+on the droplet. Your password and Face ID devices here stay as they are; Gmail settings come from the file if it has them.</p>
+<button id="go">Use the laptop's books</button><button class="alt" id="no">Cancel</button></div>
+<div id="msg" class="msg"></div>
+<p><a href="/">Books app</a> · <a href="/tally">Tally view</a></p></div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function j(p,o){const r=await fetch(p,o);if(r.status===401){location.href='/login?next=/move';throw new Error('Signed out');}
+  const d=await r.json().catch(()=>({error:'The server sent something unexpected ('+r.status+')'}));if(!r.ok||d.error)throw new Error(d.error||r.statusText);return d;}
+const n=v=>Number(v).toLocaleString('en-IN');
+const d8=v=>v?v.split('-').reverse().join('-'):'—';
+let cur=null,up=null;
+function table(){const rows=[['Accounts','accounts',n],['Bank and card entries','entries',n],['Entries sorted','sorted',n],['First entry','first',d8],['Last entry','last',d8],
+  ['Files in the statements vault','docs',n],['Gmail connected','gmail',v=>v?'yes':'no']];
+  $('t').innerHTML='<tr><th></th><th class="n">This server now</th><th class="n">'+(up?'The file':'')+'</th></tr>'+rows.map(([l,k,f])=>'<tr><td>'+l+'</td><td class="n">'+esc(f(cur[k]))+
+    '</td><td class="n">'+(up?esc(f(up[k])):'')+'</td></tr>').join('')+
+    '<tr><td>Account names</td><td class="n" style="font-size:13px">'+esc(cur.names.join(', '))+'</td><td class="n" style="font-size:13px">'+(up?esc(up.names.join(', ')):'')+'</td></tr>';}
+function msg(t,ok){$('msg').textContent=t;$('msg').className='msg '+(ok?'ok':'bad');}
+(async()=>{try{cur=await j('/api/move/info');table();}catch(e){msg(e.message);}})();
+$('f').onchange=async()=>{const file=$('f').files[0];if(!file)return;msg('Reading '+file.name+'…',true);
+  try{up=await j('/api/move/upload',{method:'POST',body:file});table();$('act').hidden=false;
+    msg(up.entries<cur.entries?'Careful: the file has fewer entries than this server. Use it only if it is the one you have been working in.':'Looks good. Check the two columns, then tap Use the laptop\'s books.',up.entries>=cur.entries);}
+  catch(e){up=null;table();msg(e.message);}};
+$('no').onclick=()=>{up=null;$('act').hidden=true;$('f').value='';table();msg('');};
+$('go').onclick=async()=>{$('go').disabled=true;try{const d=await j('/api/move/apply',{method:'POST',body:'{}'});cur=d.now;up=null;table();$('act').hidden=true;
+    msg('Done. These are now your books. The old copy is kept on the droplet as '+d.backup+'.\nYou can stop the laptop copy and use this address from now on.',true);}
+  catch(e){msg(e.message);}finally{$('go').disabled=false;}};
+</script></body></html>
+"""
+
+
 def fy_months(fy):
     return [f"{fy + (m < 4)}-{m:02d}" for m in list(range(4, 13)) + [1, 2, 3]]
 
@@ -6683,6 +6828,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(itr_guide(q))
             elif u.path == "/api/filing":
                 self.send(api_filing(q))
+            elif u.path == "/move":
+                self.send(MOVE_PAGE.encode(), "text/html; charset=utf-8")
+            elif u.path == "/api/move/info":
+                self.send(db_summary())
             elif u.path == "/itr-filing.xlsx":
                 fy = int(qget(q, "fy") or fy_of(datetime.now().strftime("%Y-%m-%d")))
                 self.send(itr_filing_xlsx(q), "application/vnd.openxmlformats-officedocument"
@@ -6771,6 +6920,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(res)
             if u.path == "/api/mail/settings":
                 return self.send(save_mail_settings(json.loads(self.body() or b"{}")))
+            if u.path == "/api/move/upload":
+                size = int(self.headers.get("Content-Length") or 0)
+                if size > MOVE_MAX:
+                    raise ValueError("The file is larger than 150 MB; send it to the droplet with scp instead.")
+                with open(move_file(), "wb") as out:
+                    left = size
+                    while left > 0:
+                        chunk = self.rfile.read(min(left, 1 << 20))
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        left -= len(chunk)
+                return self.send(check_upload(move_file()))
+            if u.path == "/api/move/apply":
+                self.body()
+                return self.send(apply_move())
             if u.path == "/api/filing/settings":
                 return self.send(save_filing_settings(json.loads(self.body() or b"{}")))
             if u.path == "/api/tds/upload":

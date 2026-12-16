@@ -538,7 +538,7 @@ async function securityView(){
     '<label for="c1">New (at least 10 characters)</label><input id="c1" type="password" autocomplete="new-password">'+
     '<button type="submit" class="alt">Change password</button></form>'+
     '<button class="alt" id="out">Sign out of this device</button><button class="alt" id="all">Sign out everywhere</button>'+
-    '<div class="links"><a href="/">Books app</a><a href="/tally">Tally view</a></div><div id="msg" class="msg"></div>';
+    '<div class="links"><a href="/">Books app</a><a href="/move">Move books here from the laptop</a><a href="/tally">Tally view</a></div><div id="msg" class="msg"></div>';
   if(await hasPasskey()){$('add').hidden=false;$('add').onclick=()=>turnOn(ok=>{if(ok)securityView();});}
   document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{if(!confirm('Remove Face ID for this device?'))return;
     await post('/api/auth/passkeys/remove',{id:b.dataset.rm});localStorage.removeItem('hb_face');securityView();});

@@ -72,7 +72,7 @@ $domain {
 	encode gzip
 $auth_block
 	request_body {
-		max_size 20MB
+		max_size 160MB
 	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
