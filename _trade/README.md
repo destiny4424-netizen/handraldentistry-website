@@ -889,3 +889,8 @@ the + button (super order stop-loss legs).
   if the position is closed another way, both are cancelled (checked every 10 seconds). The Trailing jump box is gone.
 - The stop is a normal stop order, so Positions' − / + move it either way, as long as it stays on the right side of
   the price. Super orders placed before this still show and move as before.
+
+## Exit all positions removed (16 Dec 2026)
+
+The owner: "I don't need this option". The Positions tab no longer has the "Exit all positions" button, and the
+desk no longer answers `/api/exit-all`. Close positions one at a time from Positions.
