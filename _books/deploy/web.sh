@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Puts Handral Books on a secure web address with a password, using Caddy
-# (automatic HTTPS certificates). Run by install.sh; safe to run again.
+# Puts Handral Books on a secure web address, using Caddy (automatic HTTPS certificates).
+# Sign-in (Face ID / fingerprint, the password, forgot password) is done by the app itself;
+# this hands the password to it. Run by install.sh and the updater; safe to run again.
 # Installed as /usr/local/sbin/handral-books-web.
 #
 # Settings (all optional):
@@ -9,7 +10,8 @@
 #                                    <ip>.sslip.io address that works with no DNS changes.
 #   BOOKS_PASSWORD=...               choose the password (default: keep the current one,
 #                                    or generate a strong one the first time)
-#   BOOKS_NEW_PASSWORD=1             generate a new password
+#   BOOKS_NEW_PASSWORD=1             generate a new password (also the way back in if the
+#                                    password is forgotten and Gmail can't be used)
 #
 # The address and password are kept in /etc/handral-books/login.txt (root only).
 set -euo pipefail
@@ -47,15 +49,28 @@ main() {
   install_caddy
   check_ports || return 1
 
-  local hash
-  hash=$(caddy hash-password --plaintext "$password")
+  # Hand the password to the app: systemd (as root) reads this file and passes it in BOOKS_LOGIN_PASSWORD.
+  local envf="$conf/app-login.env" auth_block=""
+  umask 077
+  if [ "$(cat "$envf" 2>/dev/null)" != "BOOKS_LOGIN_PASSWORD=$password" ]; then
+    printf 'BOOKS_LOGIN_PASSWORD=%s\n' "$password" > "$envf"
+    chmod 600 "$envf"
+    systemctl daemon-reload
+    systemctl restart handral-books.service
+  fi
+  umask 022
+  if ! app_login_ready "$port"; then
+    # An older app without its own sign-in: keep the browser's password box in front of it.
+    local hash
+    hash=$(caddy hash-password --plaintext "$password")
+    auth_block=$(printf '\tbasicauth {\n\t\t%s %s\n\t}' "$user" "$hash")
+    echo "    The app's own sign-in is not running yet; keeping the browser password box."
+  fi
   cat > /etc/caddy/handral-books.caddy <<EOF
 # Managed by handral-books-web; changes here are overwritten.
 $domain {
 	encode gzip
-	basicauth {
-		$user $hash
-	}
+$auth_block
 	request_body {
 		max_size 20MB
 	}
@@ -92,7 +107,8 @@ EOF
   systemctl reload caddy 2>/dev/null || systemctl restart caddy
 
   umask 077
-  printf 'Address: https://%s\nUsername: %s\nPassword: %s\n' "$domain" "$user" "$password" > "$login"
+  printf 'Address: https://%s\nUsername: %s\nPassword: %s\n%s\n' "$domain" "$user" "$password" \
+    "(If the password was changed in the app, use that one. Face ID is set up in the app.)" > "$login"
   chmod 600 "$login"
 
   wait_for_https "$domain" "$user" "$password"
@@ -102,6 +118,16 @@ public_ip() {
   curl -fsS -m 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null \
     || curl -fsS -m 5 https://api.ipify.org 2>/dev/null \
     || hostname -I | awk '{print $1}'
+}
+
+# True once the running app answers that its own sign-in is set up.
+app_login_ready() {
+  local i
+  for i in $(seq 1 30); do
+    curl -fsS -m 3 "http://127.0.0.1:$1/healthz" 2>/dev/null | grep -q '"login": true' && return 0
+    sleep 1
+  done
+  return 1
 }
 
 new_password() {

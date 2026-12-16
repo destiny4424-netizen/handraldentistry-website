@@ -36,8 +36,24 @@ main() {
   ensure_packages
   ensure_node_patched
   update_code
+  move_login_to_app
   keep_imports
   watchdog
+}
+
+# Once the app has its own sign-in (Face ID, password, forgot password), hand the password to
+# it and take the browser's password box out of Caddy. web.sh only does that after the app
+# confirms its sign-in is on, so the books are never left open.
+move_login_to_app() {
+  local cf=/etc/caddy/handral-books.caddy
+  [ -f "$cf" ] && grep -q basicauth "$cf" || return 0
+  curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" 2>/dev/null | grep -q '"login"' || return 0
+  log "Moving sign-in into the app (Face ID and forgot password)."
+  if /usr/local/sbin/handral-books-web >/dev/null 2>&1 && ! grep -q basicauth "$cf"; then
+    log "Sign-in is now in the app."
+  else
+    log "Could not move sign-in yet; the browser password box stays. Will try again."
+  fi
 }
 
 # Node.js is not used by these apps, but if something on the droplet installed it,

@@ -96,6 +96,19 @@ To point it at a specific file: `... | sudo BOOKS_OLD_DB=/root/books.db bash`.
   renews the certificate by itself). The setup prints the address and password at the
   end; to see them again: `sudo cat /etc/handral-books/login.txt`.
 
+### Signing in: Face ID, password, forgot password
+The app has its own sign-in page. Sign in once with the password (the one in
+`/etc/handral-books/login.txt`); it then offers **Turn on Face ID**, and after that the phone or laptop
+signs in with Face ID, Touch ID, fingerprint or Windows Hello. Each device stays signed in for 30 days
+while it's used. **🔒 Sign-in** (top of the Books app; 🔒 in the Tally view) lists the devices with Face ID,
+adds or removes one, changes the password and signs out.
+**Forgot password?** puts a reset link (valid 30 minutes, works once) in the Gmail inbox connected for
+statements. Without Gmail, or as a last resort, run on the droplet
+`sudo BOOKS_NEW_PASSWORD=1 handral-books-web`: it prints a new password and signs every device out.
+After 8 wrong passwords from one place, sign-in waits 15 minutes.
+The droplet moves over by itself: the next update hands the existing password to the app and then
+takes away the browser's own password box (only once the app's sign-in is confirmed running).
+
 ### Opening it on the Windows laptop
 Open the printed address in Chrome or Edge, log in, and let the browser save the
 password. To make it feel like an app: in Edge, menu, Apps, "Install this site as an
@@ -167,6 +180,9 @@ certificates); unsorted entries; the form, regime and balance to pay; and each s
 audit), then a belated return u/s 139(4) until 31 December, new regime only (unless Form 10-IEA was filed
 in time), with the 234F late fee, 234A/234B interest estimates and no carry-forward of losses; after that
 only ITR-U. If the government extends the due date, enter the new date on the desk.
+
+Sign-in test: with `BOOKS_DB=/tmp/login.db BOOKS_PORT=3028 BOOKS_LOGIN_PASSWORD=demo-password-1 python3 books.py`
+running, `node tests/e2e_login.js http://localhost:3028` (a virtual authenticator stands in for Face ID).
 
 Tests: from `_books/`, `python3 -m unittest discover tests`; then with
 `BOOKS_DB=/tmp/demo.db python3 tests/demo_db.py` and `BOOKS_DB=/tmp/demo.db BOOKS_PORT=3029 python3 books.py`
