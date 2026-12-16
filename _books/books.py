@@ -31,7 +31,9 @@ from datetime import date as Date, timedelta
 from xml.sax.saxutils import escape as xesc
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
+
+import login as auth
 
 DIR = os.path.dirname(os.path.abspath(__file__))
 DB = os.environ.get("BOOKS_DB") or os.path.join(DIR, "books.db")
@@ -849,6 +851,7 @@ def init():
         con.execute("PRAGMA user_version=24")
     con.commit()
     con.close()
+    auth.setup(db)
 
 
 # ---------- statement parsing ----------
@@ -6115,7 +6118,7 @@ padding:8px 14px;border-radius:4px;display:none;max-width:90vw;z-index:9}
 </style></head>
 <body>
 <header><button id="back" title="Back (Esc)">◀</button><b>Handral Books</b><span class="hide-s">Tally view</span>
-<span class="sp"></span><a href="/" title="Open the full Books app">Books app ↗</a></header>
+<span class="sp"></span><a href="/security" title="Face ID, password, sign out">🔒</a><a href="/" title="Open the full Books app">Books app ↗</a></header>
 <div class="info"><span>Period: <b id="i_fy"></b></span><span>Person: <b id="i_owner"></b></span>
 <span id="i_mail" class="mute"></span></div>
 <div class="wrap"><main id="main"></main>
@@ -6145,6 +6148,7 @@ const dmy=d=>{if(!d)return '';const [y,m,dd]=d.split('-');return dd+'-'+['Jan','
 function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',3500);}
 async function api(p,body,raw){
   const r=await fetch(p,body===undefined?{}:{method:'POST',body:raw?body:JSON.stringify(body)});
+  if(r.status===401){location.href='/login?next='+encodeURIComponent(location.pathname);throw new Error('Signed out');}
   const d=await r.json().catch(()=>({error:'The server sent something unexpected ('+r.status+')'}));
   if(!r.ok||d.error)throw new Error(d.error||r.statusText);return d;}
 const S={fy:null,owner:'',years:[],owners:[],detail:false,stack:[],sel:0,cache:{}};
@@ -6496,9 +6500,112 @@ class Handler(BaseHTTPRequestHandler):
     def body(self):
         return self.rfile.read(int(self.headers.get("Content-Length") or 0))
 
+    # ---------- sign-in ----------
+    AUTH_PUBLIC = {"/login", "/reset", "/healthz", "/api/auth/password", "/api/auth/passkey/login-options",
+                   "/api/auth/passkey/login", "/api/auth/forgot", "/api/auth/reset"}
+
+    def proxied(self):
+        """Through Caddy (from the internet) rather than straight from the droplet itself."""
+        return bool(self.headers.get("X-Forwarded-For")) or self.client_address[0] not in ("127.0.0.1", "::1")
+
+    def client_ip(self):
+        xff = [x.strip() for x in (self.headers.get("X-Forwarded-For") or "").split(",") if x.strip()]
+        return xff[-1] if xff else self.client_address[0]
+
+    def site(self):
+        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "localhost").split(",")[0].strip()
+        proto = (self.headers.get("X-Forwarded-Proto") or "http").split(",")[0].strip()
+        rp = host[1:host.index("]")] if host.startswith("[") else host.split(":")[0]
+        return rp, f"{proto}://{host}", proto == "https"
+
+    def token(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == auth.COOKIE:
+                return v
+        return ""
+
+    def cookie(self, token):
+        secure = "; Secure" if self.site()[2] else ""
+        age = auth.SESSION_DAYS * 86400 if token else 0
+        return {"Set-Cookie": f"{auth.COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}"}
+
+    def gate(self, u):
+        """True if the request may go on; otherwise answers it (sign-in page or 401)."""
+        if u.path in self.AUTH_PUBLIC or not self.proxied():
+            return True
+        if not auth.ready():
+            self.send({"error": "Sign-in is not set up yet. On the droplet run: sudo handral-books-web"}, code=503)
+            return False
+        if auth.check_session(self.token()):
+            return True
+        if u.path.startswith("/api/") or self.command != "GET":
+            self.send({"error": "Signed out: sign in again.", "login": True}, code=401)
+        else:
+            nxt = u.path + ("?" + u.query if u.query else "")
+            self.send(b"", "text/plain", code=302, extra={"Location": "/login?next=" + quote(nxt, safe="")})
+        return False
+
+    def auth_route(self, u):
+        """Sign-in pages and APIs. Returns True if it answered the request."""
+        p = u.path
+        if self.command == "GET":
+            if p in ("/login", "/reset", "/security"):
+                self.send(auth.LOGIN_PAGE.encode(), "text/html; charset=utf-8",
+                          extra={"X-Robots-Tag": "noindex"})
+                return True
+            if p == "/api/auth/passkeys":
+                self.send({"passkeys": auth.passkeys()})
+                return True
+            return False
+        if not p.startswith("/api/auth/"):
+            return False
+        d = json.loads(self.body() or b"{}")
+        rp, origin, _ = self.site()
+        ip, device = self.client_ip(), str(d.get("device") or "")
+        try:
+            if p == "/api/auth/password":
+                self.send({"ok": True}, extra=self.cookie(auth.password_login(d.get("password"), ip, device)))
+            elif p == "/api/auth/passkey/login-options":
+                self.send(auth.login_options(rp))
+            elif p == "/api/auth/passkey/login":
+                self.send({"ok": True}, extra=self.cookie(auth.passkey_login(d, rp, origin, ip, device)))
+            elif p == "/api/auth/passkey/register-options":
+                self.send(auth.register_options(rp))
+            elif p == "/api/auth/passkey/register":
+                self.send(auth.register(d, rp, origin))
+            elif p == "/api/auth/passkeys/remove":
+                auth.remove_passkey(str(d.get("id") or ""))
+                self.send({"ok": True})
+            elif p == "/api/auth/forgot":
+                con = db()
+                cfg = mail_settings(con)
+                con.close()
+                self.send(auth.forgot(origin, cfg["user"], cfg["password"]))
+            elif p == "/api/auth/reset":
+                self.send({"ok": True}, extra=self.cookie(auth.reset(d.get("token"), d.get("password"), device)))
+            elif p == "/api/auth/change":
+                auth.password_login(d.get("current"), ip, device)  # checks the current password
+                auth.set_password(d.get("password"))
+                self.send({"ok": True}, extra=self.cookie(auth.new_session(device)))
+            elif p == "/api/auth/logout":
+                auth.end_session(self.token(), bool(d.get("everywhere")))
+                self.send({"ok": True}, extra=self.cookie(""))
+            else:
+                self.send({"error": "Not found"}, code=404)
+        except PermissionError as e:
+            self.send({"error": str(e)}, code=403)
+        except (ValueError, KeyError) as e:
+            self.send({"error": str(e) or "Something is missing in the request."}, code=400)
+        except Exception as e:
+            self.send({"error": f"{type(e).__name__}: {e}"}, code=500)
+        return True
+
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if not self.gate(u) or self.auth_route(u):
+            return
         try:
             if u.path == "/":
                 self.send(PAGE.encode(), "text/html; charset=utf-8")
@@ -6506,7 +6613,7 @@ class Handler(BaseHTTPRequestHandler):
                 con = db()
                 con.execute("SELECT COUNT(*) FROM accounts").fetchone()
                 con.close()
-                self.send({"ok": True})
+                self.send({"ok": True, "login": auth.ready()})
             elif u.path == "/api/state":
                 self.send(api_state())
             elif u.path == "/api/txns":
@@ -6655,6 +6762,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if not self.gate(u) or self.auth_route(u):
+            return
         try:
             if u.path == "/api/import":
                 res = import_statement(int(q["account"][0]), q["name"][0],
@@ -7131,7 +7240,7 @@ dialog{max-height:92vh;overflow-y:auto}
 color:var(--bg);padding:10px 16px;border-radius:8px;display:none;max-width:92vw;z-index:9}
 </style></head><body>
 <header><h1>Handral Books</h1><select id="who" aria-label="Person"></select><select id="fy" aria-label="Financial year"></select>
-<a href="/tally" style="color:#fff;font-size:13px;white-space:nowrap" title="Balance Sheet, P&amp;L, Day Book, tax computation and every statement, worked with the keyboard">Tally view ↗</a></header>
+<a href="/security" style="color:#fff;font-size:13px;white-space:nowrap;margin-right:10px" title="Face ID, password, sign out">🔒 Sign-in</a><a href="/tally" style="color:#fff;font-size:13px;white-space:nowrap" title="Balance Sheet, P&amp;L, Day Book, tax computation and every statement, worked with the keyboard">Tally view ↗</a></header>
 <main>
 <section id="cards">
   <h2>Credit and debit cards</h2>
@@ -7656,7 +7765,9 @@ function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';
   clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',4500);}
 async function api(path,body){
   const o=body===undefined?{}:{method:'POST',body:body instanceof Blob?body:JSON.stringify(body)};
-  const r=await fetch(path,o);const j=await r.json();
+  const r=await fetch(path,o);
+  if(r.status===401){location.href='/login?next='+encodeURIComponent(location.pathname);throw new Error('Signed out');}
+  const j=await r.json();
   if(j.error)throw new Error(j.error);return j;}
 const LED=c=>{const t=(S.tally||[]).find(x=>x[0]===c);return t?t[1]:(c||'Suspense A/c');};
 const VCH=t=>{const g=((S.tally||[]).find(x=>x[0]===t.category)||[])[2];

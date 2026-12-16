@@ -18,7 +18,8 @@ The Clinic Photos app (`photos/`) keeps photos only on the phone; Ortho Assess (
 - `photos/` — Clinic Photos, the iPhone photo organiser (single HTML file, no build step)
 - `ortho/` — redirect to Ortho Assess (destiny4424-netizen/ortho-assess); its cases sync through `_clinic/server.py`
 - `_books/` — bookkeeping app that runs on the droplet (not published; see README; its Tally view is `/tally`). Test with
-  `python3 -m unittest discover tests` and, with a demo server running (see README), `node tests/e2e_tally.js`.
+  `python3 -m unittest discover tests` and, with a demo server running (see README), `node tests/e2e_tally.js`
+  and (sign-in, Face ID) `node tests/e2e_login.js`. Never commit the sign-in password.
 - `_scanner/` — OrderBlock Scanner, F&O scanner on Dhan data that runs on the droplet (not published; see README)
 - `_options/` — Index Options Lab, NIFTY weekly / BANK NIFTY monthly options lab and backtest on Dhan data; runs on the droplet
   as `index-options` (port 3070, not published; see its README). Test with `python3 -m unittest discover tests` and,
