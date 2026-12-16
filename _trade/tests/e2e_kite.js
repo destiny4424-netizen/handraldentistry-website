@@ -120,13 +120,10 @@ function check(ok, what) {
     .then(() => true, () => false);
   check(pasted, 'paste: the address copied after Zerodha\'s login connects the desk');
 
-  // exit all
+  // no "Exit all positions" (owner, 16 Dec 2026: "I don't need this option")
   await page.click('#tabs button[data-tab="positions"]');
   const ex = await apiPost('/api/exit-all', {confirm: 'EXIT ALL'});
-  check(ex.ok && /closed at market/.test(ex.reply.message), 'exit all: positions closed, orders cancelled');
-  const flat = await page.waitForFunction(() => api('/api/positions').then(p => p.positions.every(x => !x.netQty)), null,
-    {timeout: 15000, polling: 1000}).then(() => true, () => false);
-  check(flat, 'exit all: nothing left open');
+  check(!(await page.$('#exitAll')) && !ex.ok, 'positions: no Exit all button, and the desk refuses an exit-all request');
 
   check(await page.$eval('#tabs button[data-tab="screener"]', b => b.classList.contains('hidden')),
     'stand-alone: no Screener tab (no link to the Meridian scanner)');

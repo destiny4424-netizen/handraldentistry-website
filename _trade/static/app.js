@@ -1218,7 +1218,6 @@ function renderPositions() {
     </div>${net ? liveBox(p, pl, avg, 'lb-side') : `<div class="right"><div class="ltp ${cls(pl)}">${inr(pl, 2)}</div></div>`}</div>`;
   };
   $('#positions').innerHTML = r.positions.length ? [...open, ...closed].map(row).join('') : '<div class="item muted">No positions today.</div>';
-  $('#exitAll').classList.toggle('hidden', !open.length);
 }
 // Typing the stop price: applied when the keyboard closes (Done / Enter / tapping away).
 function trailTyped(inp) {
@@ -1260,12 +1259,6 @@ $('#positions').onclick = async e => {
       toast('Converted', 'ok'); loadPositions();
     } catch (er) { toast(er.message, 'bad'); }
   }
-};
-$('#exitAll').onclick = async () => {
-  const v = prompt('This closes EVERY open position at market price and cancels open orders.\nType EXIT ALL to confirm.');
-  if (v !== 'EXIT ALL') return;
-  try { await api('/api/exit-all', {confirm: 'EXIT ALL'}); toast('Exit all sent', 'ok'); } catch (e) { toast(e.message, 'bad'); }
-  setTimeout(() => { loadPositions(); loadOrders(); }, 800);
 };
 
 // ---- option chain -------------------------------------------------------------------------------------------
