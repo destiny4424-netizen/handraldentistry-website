@@ -115,6 +115,8 @@ curl -fsSL https://raw.githubusercontent.com/destiny4424-netizen/handraldentistr
 - It serves the app at `https://video.handraldentistry.com` if that name points at the droplet. Otherwise it
   uses `https://video.<ip>.sslip.io`.
 - To see the address again: `cat /etc/video-notes/login.txt`.
+- Why a link failed, in full: `journalctl -u video-notes -n 30`. A link that fails because the site was slow
+  or briefly refused it is tried a second time, 20 seconds later, before the app gives up.
 
 ## Tests
 ```bash

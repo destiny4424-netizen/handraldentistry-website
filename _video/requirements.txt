@@ -1,4 +1,5 @@
 # Python packages for Video Notes (installed by deploy/update.sh in /opt/video-notes/venv)
-yt-dlp[default]
+# curl-cffi lets yt-dlp look like a normal browser; Instagram and others refuse many requests without it
+yt-dlp[default,curl-cffi]
 anthropic>=2.19
 faster-whisper>=1.2

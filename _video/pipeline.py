@@ -16,10 +16,12 @@ import re
 import shutil
 import socket
 import subprocess
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 MAX_FRAMES = 36
+RETRY_WAIT = 20             # seconds before trying a link a second time
 SCENE = 0.3                 # ffmpeg scene-change score that counts as a new picture
 SAME = 6.0                  # mean difference (0-255) of two 16x16 grey thumbnails under which they're one picture
 
@@ -79,24 +81,62 @@ def _ydl_opts(folder, cookies=None):
     return o
 
 
-def _friendly(e):
+def _site(url):
+    h = (urlparse(url).hostname or "").lower()
+    for name in ("instagram", "facebook", "youtube", "tiktok", "twitter", "x.com", "vimeo"):
+        if name in h or (name == "youtube" and "youtu.be" in h):
+            return {"x.com": "X", "twitter": "X"}.get(name, name.capitalize())
+    return h.removeprefix("www.") or "that website"
+
+
+def _friendly(e, url=""):
+    """What went wrong, in words the person can act on, with yt-dlp's own short reason where it helps."""
     t = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
-    low = t.lower()
+    t = t.split("; please report this issue")[0].split(" Use --cookies")[0].strip()
+    reason = re.sub(r"^\[[^\]]+\] [\w-]+: ", "", t)[:160]
+    low, site = t.lower(), _site(url)
     if "sign in to confirm" in low or "not a bot" in low:
         return ("YouTube asked this server to sign in (it does this to servers now and then). Add YouTube cookies in "
                 "Settings, or try again later.")
-    if "login" in low or "log in" in low or "private" in low or "cookies" in low:
-        return "This video needs a sign-in to watch. Add that site's cookies in Settings and try again. (" + t[:200] + ")"
+    if site == "Instagram" and ("rate-limit" in low or "empty media response" in low or "login" in low
+                                or "http error 401" in low or "http error 403" in low or "http error 429" in low
+                                or "not granting access" in low):
+        return ("Instagram refused to show this reel to the server without a sign-in (it limits servers after a few "
+                "videos). Add Instagram cookies in Settings, or try again in an hour. (" + reason + ")")
+    if "http error 429" in low or "too many requests" in low or "rate-limit" in low:
+        return f"{site} is limiting this server for now. Try again in an hour, or add its cookies in Settings."
+    if "login" in low or "log in" in low or "private" in low or "cookies" in low or "registered users" in low:
+        return f"This video needs a sign-in to watch. Add {site} cookies in Settings and try again. ({reason})"
     if "unsupported url" in low or "no video" in low:
         return "No video found at that link."
     if "http error 404" in low or "not found" in low:
         return "That page or video doesn't exist (any more)."
-    if "unable to download" in low or "urlopen error" in low or "timed out" in low:
-        return "Couldn't open that website just now. Try again later."
-    t = t.split("; please report this issue")[0]
     if "is live" in low or "live event" in low:
         return "This is a live stream. Try again once it has ended."
+    if "unable to download" in low or "urlopen error" in low or "timed out" in low:
+        return f"Couldn't open {site} just now. Try again later. ({reason})"
     return t[:400]
+
+
+def _retryable(msg):
+    low = msg.lower()
+    return any(k in low for k in ("couldn't open", "timed out", "limiting this server", "try again in an hour"))
+
+
+def _extract(url, opts, download):
+    """yt-dlp's extract_info, tried twice (20 seconds apart) when the site was slow or briefly refused.
+    The full error goes to the server log (journalctl -u video-notes)."""
+    import yt_dlp
+    for attempt in (1, 2):
+        try:
+            with yt_dlp.YoutubeDL(opts) as y:
+                return y.extract_info(url, download=download)
+        except Exception as e:  # noqa: BLE001 (yt-dlp raises many kinds)
+            print(f"yt-dlp ({'download' if download else 'read'}, try {attempt}) {url}: {e}", flush=True)
+            msg = _friendly(e, url)
+            if attempt == 2 or not _retryable(msg):
+                raise VideoError(msg) from None
+            time.sleep(RETRY_WAIT)
 
 
 def pick_subtitles(info):
@@ -127,11 +167,7 @@ def fetch(url, folder, cookies=None, max_minutes=90, progress=lambda s: None):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     progress("Reading the link")
-    try:
-        with yt_dlp.YoutubeDL(_ydl_opts(folder, cookies)) as y:
-            info = y.extract_info(url, download=False)
-    except Exception as e:  # noqa: BLE001 (yt-dlp raises many kinds)
-        raise VideoError(_friendly(e)) from None
+    info = _extract(url, _ydl_opts(folder, cookies), False)
     if info.get("_type") == "playlist":
         entries = [e for e in (info.get("entries") or []) if e]
         if not entries:
@@ -149,11 +185,7 @@ def fetch(url, folder, cookies=None, max_minutes=90, progress=lambda s: None):
         opts.update(writesubtitles=True, writeautomaticsub=True, subtitleslangs=[sub_key],
                     subtitlesformat="vtt/best")
     progress(f"Downloading the video{' (' + fmt_time(dur) + ')' if dur else ''}")
-    try:
-        with yt_dlp.YoutubeDL(opts) as y:
-            info = y.extract_info(info.get("webpage_url") or url, download=True)
-    except Exception as e:  # noqa: BLE001
-        raise VideoError(_friendly(e)) from None
+    info = _extract(info.get("webpage_url") or url, opts, True)
     if info.get("_type") == "playlist":
         info = next(e for e in info.get("entries") or [] if e)
     videos = [p for p in folder.glob("video.*") if p.suffix not in (".vtt", ".srt", ".part", ".json", ".ytdl")]
