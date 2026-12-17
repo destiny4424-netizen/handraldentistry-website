@@ -31,6 +31,10 @@ Variants (backtest only, to see if they add anything):
           and closes back inside; trade back the other way, stop just past the wick, target 2R
   ob      order-block pullback: after a core break, wait for price to come back into the last opposite candle before
           the break and close back in the trend direction; stop just past that candle; same exits as the core
+  t2r     the core with a fixed target: out when the index touches entry + 2 × the risk (the owner's open target, tested)
+  be      the core, with the stop moved to the entry price once the index has been 1 × the risk in profit
+Every backtest trade also records best_r: the most it was in profit on the way (from the candles' highs / lows),
+in units of its risk, to show how many losers were up first and gave it back.
 Results are per futures lot, after costs (videotest.costs); the live trade buys the at-the-money option.
 """
 import json
@@ -54,8 +58,9 @@ OB_BACK = 6
 SETUP_KEY = "nab"
 NAMES = {"nab": "Noise-area breakout (the setup)", "every5": "Same, trend exit on every 5-min close",
          "first30": "Same, only with the first half hour", "sweep": "Liquidity sweep (failed break)",
-         "ob": "Order-block pullback after the break"}
-VARIANTS = ("nab", "every5", "first30", "sweep", "ob")
+         "ob": "Order-block pullback after the break", "t2r": "Same, fixed target at 2× the risk",
+         "be": "Same, stop to entry once 1× the risk in profit"}
+VARIANTS = ("nab", "every5", "first30", "sweep", "ob", "t2r", "be")
 WHY = {"stop": "stopped out", "trend": "trend over", "15:15": "closed at 15:15", "target": "target hit"}
 
 
@@ -93,14 +98,17 @@ def area(bars, prev_close, sig):
 # ── Replaying a day ───────────────────────────────────────────────────────────────────────────
 def _trade(setup, side, b, entry, stop, target=None, level=None):
     return {"setup": setup, "side": side, "m_in": b[0], "in": hhmm(b[0] + 5), "entry": round(entry, 2),
-            "stop": round(stop, 2), "target": round(target, 2) if target else None, "level": round(level, 2) if level else None}
+            "stop": round(stop, 2), "target": round(target, 2) if target else None, "level": round(level, 2) if level else None,
+            "risk0": round(abs(entry - stop), 2), "best": round(entry, 2)}
 
 
 def _close(t, b, px, why):
     t.update(m_out=b[0], out=hhmm(b[0] + 5), exit=round(px, 2), why=why)
     t["pts"] = round((t["exit"] - t["entry"]) * t["side"], 2)
-    risk = abs(t["entry"] - t["stop"])
+    risk = t.get("risk0") or abs(t["entry"] - t["stop"])
     t["r"] = round(t["pts"] / risk, 2) if risk else 0.0
+    best = max(t.get("best", t["entry"]) * t["side"], t["exit"] * t["side"]) * t["side"]
+    t["best_r"] = round((best - t["entry"]) * t["side"] / risk, 2) if risk else 0.0
     return t
 
 
@@ -122,8 +130,13 @@ def replay_day(bars, history, prev_close, setup="nab"):
         m, o, h, l, c = b
         _, up, lo, avg = ar[i]
         if pos:
+            fav = h if pos["side"] > 0 else l                   # the best price this candle
             if (c - pos["stop"]) * pos["side"] <= 0:
                 trades.append(_close(pos, b, c, "stop"))
+                pos = None
+            elif pos["target"] and (fav - pos["target"]) * pos["side"] >= 0:
+                pos["best"] = fav
+                trades.append(_close(pos, b, pos["target"], "target"))
                 pos = None
             elif m >= SQUARE_OFF:
                 trades.append(_close(pos, b, c, "15:15"))
@@ -133,6 +146,12 @@ def replay_day(bars, history, prev_close, setup="nab"):
                 if (c - line) * pos["side"] < 0:
                     trades.append(_close(pos, b, c, "trend"))
                     pos = None
+            if pos:
+                if (fav - pos["best"]) * pos["side"] > 0:
+                    pos["best"] = round(fav, 2)
+                if setup == "be" and (pos["best"] - pos["entry"]) * pos["side"] >= pos["risk0"] \
+                        and (pos["entry"] - pos["stop"]) * pos["side"] > 0:
+                    pos["stop"] = pos["entry"]                  # from the next candle: a close back at the entry is out
             continue
         if len(trades) >= MAX_TRADES or m > LAST_ENTRY or up is None:
             continue
@@ -158,7 +177,8 @@ def replay_day(bars, history, prev_close, setup="nab"):
             ob = (bars[j][3], bars[j][2], side) if j is not None else None
             continue
         bound = up if side > 0 else lo
-        pos = _trade(setup, side, b, c, bound - side * width, level=bound)
+        stop = bound - side * width
+        pos = _trade(setup, side, b, c, stop, target=c + side * 2 * abs(c - stop) if setup == "t2r" else None, level=bound)
     if pos:
         pos.update(m_out=None, out=None, exit=None, why="open", pts=None, r=None)
         trades.append(pos)
@@ -261,7 +281,13 @@ def verdict(rep):
                      "Paper only; don't trade it for real on this evidence.")
     else:
         lines.append("It lost money after costs on this data. Don't trade it for real; the paper account will show more.")
-    for k in ("every5", "first30", "sweep", "ob"):
+    tr = rep.get("trades") or []
+    losers = [t for t in tr if t.get("net", 0) < 0 and t.get("best_r") is not None]
+    if losers:
+        up1 = sum(t["best_r"] >= 1 for t in losers)
+        lines.append(f"Of the setup's {len(losers)} losing trades shown, {up1} ({round(100 * up1 / len(losers))}%) were at least "
+                     f"1× their risk in profit first and gave it back. Compare the two lines below (fixed 2× target, stop to entry).")
+    for k in ("every5", "first30", "sweep", "ob", "t2r", "be"):
         r = rows[k]
         better = r["net"] > a["net"] and (r["pf"] or 0) > (a["pf"] or 0)
         lines.append(f"{NAMES[k]}: {r['trades']} trades, net {rs(r['net'])}, profit factor {r['pf']}"

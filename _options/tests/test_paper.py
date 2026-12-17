@@ -93,6 +93,16 @@ class Account(unittest.TestCase):
         self.assertEqual((r["trades"], r["wins"], r["open"]), (1, 1, []))
         self.assertLess(cost, 40 * 1.18 * 2 + q * 1.0 + 200)                    # brokerage once per order, not per lot
 
+    def test_best_price_on_the_way(self):
+        entry(self.p, risk_lot=1000)
+        q = self.p.report()["open"][0]["qty"]
+        for px in (230.0, 255.0, 240.0):
+            self.p.mark("BANKNIFTY", [trade(risk_lot=1000, px_out=px, open=True)])
+        self.p.on_alert("BANKNIFTY", {"kind": "exit", "trade": trade(risk_lot=1000, px_out=190.0, why="stop", m_out=660)}, 35)
+        c = self.p.report()["closed"][0]
+        self.assertEqual((c["best"], c["best_pnl"]), (255.0, round(55 * q)))   # was up ₹55 a unit, closed at a loss
+        self.assertLess(c["pnl"], 0)
+
     def test_survives_restart_and_ignores_repeats(self):
         a = {"kind": "entry", "trade": trade(risk_lot=1000)}
         self.p.on_alert("BANKNIFTY", a, 35)

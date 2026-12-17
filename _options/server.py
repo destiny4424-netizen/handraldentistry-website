@@ -915,7 +915,7 @@ def day_book(books, engine_view, today):
             closed.append({"book": key, "book_label": label[key], "name": c["index"], "leg": c["leg"], "side": c.get("side", 1),
                            "qty": f"{c['qty']:,} shares" if key == "shares" else f"{c['lots']} lot{'s' if c['lots'] > 1 else ''} ({c['qty']:,})",
                            "px_in": c["px_in"], "px_out": c["px_out"], "pnl": c["pnl"], "why": c["why"],
-                           "in": c.get("in"), "out": c.get("out")})
+                           "in": c.get("in"), "out": c.get("out"), "best_pnl": c.get("best_pnl"), "best": c.get("best")})
         if key in ("index", "selling"):
             skipped += [{"what": f"{optionlab.display(x['index'])} {x['leg'].replace('BUY ', '')}", "at": x.get("at"),
                          "why": x["why"], "book_label": label[key]} for x in rep["skipped"] if x.get("date") == today]

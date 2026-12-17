@@ -245,6 +245,7 @@ class Paper:
         if t.get("cap_lot"):
             self.s["open"][k]["cap_unit"] = t["cap_lot"] / lot
         self.s["marks"][k] = t["px_in"]
+        self.s["open"][k]["best"] = t["px_in"]                  # the best price seen while open (each 5-minute mark)
         self._save()
         self.last = {"did": "buy" if side > 0 else "short", "lots": lots, "qty": qty, "px": t["px_in"], "leg": t["leg"]}
         if self.unit == "share":
@@ -260,6 +261,9 @@ class Paper:
             return None
         side = p.get("side", 1)
         gross = side * (t["px_out"] - p["px_in"]) * p["qty"]
+        if "best" in p:                                       # the most it was up on the way (before costs)
+            p["best"] = max(p["best"], t["px_out"]) if side > 0 else min(p["best"], t["px_out"])
+            p["best_pnl"] = round(side * (p["best"] - p["px_in"]) * p["qty"])
         buy, sell = (p["px_in"], t["px_out"]) if side > 0 else (t["px_out"], p["px_in"])
         cost = self.fee_fn(buy, sell, p["qty"])
         if self.margin:
@@ -289,6 +293,9 @@ class Paper:
                 k = self.key(name, t)
                 if t.get("open") and k in self.s["open"]:
                     self.s["marks"][k] = t["px_out"]
+                    p = self.s["open"][k]
+                    if "best" in p:
+                        p["best"] = max(p["best"], t["px_out"]) if p.get("side", 1) > 0 else min(p["best"], t["px_out"])
                     changed = True
             if changed:
                 self._save()
