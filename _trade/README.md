@@ -909,3 +909,22 @@ Owner: "whenever I place alert at particular price it should alert me by notific
   alerts work with the app closed. Turn notifications on in Account → Notifications; "Price alerts you set on a
   chart" there switches them off. Up to 100 waiting alerts. Kept in `price_alerts.json` in the data folder
   (`pricealert.py`).
+
+## Trade updates every 5 minutes (17 Dec 2026)
+
+Owner: "Whenever I take trade … send me price updates of the stock or index option taken through notifications every
+5 min of different sound … the buy price current price and current pnl".
+
+- The desk reads your open positions from the broker (Dhan or Zerodha) every 30 seconds, so any trade you take is known,
+  whether placed from the desk, the broker's app or the auto-trader.
+- While a trade is open, every 5 minutes on the clock (9:20, 9:25 …) the phone gets one notification, e.g.
+  "NIFTY 23 DEC 24500 CALL: ₹937.50" with "Bought 75 @ ₹82.50 · now ₹95.00 · P&L ₹937.50 (+15.2%)". With several
+  open trades, one line each and the total; the day's P&L with closed trades is added when it differs.
+- Market hours only (9:15–3:30; MCX until 11:30 PM), weekdays. The first update comes at the next 5-minute mark after
+  the trade opens (the fill alert covers the moment itself).
+- Each update replaces the last one on the phone instead of piling up, and still sounds. On Android it buzzes in its
+  own pattern (short-short-long). A web app can't choose its own notification sound: the sound is the one the phone
+  uses for this app's notifications (Android lets you change it in the notification settings for the site; iPhone uses
+  its standard sound and doesn't take a buzz pattern).
+- Account → Notifications: "Trade updates" switch, "Trade updates every (minutes)" (1–60, default 5) and
+  "Send one now". Updates aren't kept in the Last alerts list (they'd fill it).

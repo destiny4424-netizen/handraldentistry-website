@@ -1466,6 +1466,9 @@ async function renderPush() {
     <div class="section-title" style="margin-top:12px">Tell me about</div>
     ${Object.entries(info.kinds).map(([k, l]) => `<label class="toggle"><input type="checkbox" data-kind="${k}" ${kinds.includes(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}
     <div class="field"><label>Loss alert every (₹)</label><input id="lossStep" inputmode="numeric" value="${info.settings.loss_step}"></div>
+    <div class="field"><label>Trade updates every (minutes)</label><input id="updEvery" inputmode="numeric" value="${info.settings.update_every}"></div>
+    <div class="muted small">While a trade is open (market hours): buy price, price now and P&amp;L, with its own buzz; each update replaces the last.
+      ${info.phones.length ? '<button class="ghost sm" id="updNow">Send one now</button>' : ''}</div>
     <button class="ghost" id="alSave" style="margin-top:8px">Save</button>
     <div class="section-title" style="margin-top:12px">Price alerts</div><div id="paAll" class="pa-list"></div>
     ${info.history.length ? `<details style="margin-top:10px"><summary class="muted small">Last alerts</summary>${info.history.slice(0, 15).map(h =>
@@ -1476,8 +1479,9 @@ async function renderPush() {
   if ($b('#pushOn')) $b('#pushOn').onclick = () => enablePush().catch(e => toast(e.message, 'bad', 7000));
   if ($b('#pushOff')) $b('#pushOff').onclick = () => disablePush().catch(e => toast(e.message, 'bad'));
   if ($b('#pushTest')) $b('#pushTest').onclick = async () => { try { await api('/api/push/test', {}); toast('Test sent', 'ok'); setTimeout(renderPush, 3000); } catch (e) { toast(e.message, 'bad'); } };
+  if ($b('#updNow')) $b('#updNow').onclick = async () => { try { const r = await api('/api/alerts/trade-update', {}); toast(r.title, 'ok'); } catch (e) { toast(e.message, 'bad'); } };
   $b('#alSave').onclick = async () => {
-    try { await api('/api/alerts/settings', {kinds: [...box.querySelectorAll('[data-kind]')].filter(x => x.checked).map(x => x.dataset.kind), loss_step: +$b('#lossStep').value});
+    try { await api('/api/alerts/settings', {kinds: [...box.querySelectorAll('[data-kind]')].filter(x => x.checked).map(x => x.dataset.kind), loss_step: +$b('#lossStep').value, update_every: +$b('#updEvery').value});
       toast('Saved', 'ok'); } catch (e) { toast(e.message, 'bad'); }
   };
 }

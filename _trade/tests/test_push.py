@@ -131,7 +131,7 @@ class FakePush:
     def __init__(self):
         self.sent = []
 
-    def send(self, title, body, tag="", url="/"):
+    def send(self, title, body, tag="", url="/", extra=None):
         self.sent.append((title, body))
 
 

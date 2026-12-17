@@ -509,6 +509,17 @@ function check(ok, what) {
   for (let i = 0; i < 50 && pushed.length < 2; i++) await page.waitForTimeout(100);
   check(pushed.length >= 2 && pushed.every(x => x.headers['content-encoding'] === 'aes128gcm' && /^vapid t=/.test(x.headers.authorization)),
     `welcome and test alerts delivered encrypted (${pushed.length})`);
+  // trade updates (owner, 17 Dec 2026): buy price, price now and P&L of each open trade, with its own buzz
+  check(!!(await page.$('#updEvery')) && (await page.inputValue('#updEvery')) === '5', 'trade updates: every 5 minutes by default, changeable in Notifications');
+  const nUpd = pushed.length;
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+  await page.click('#updNow');
+  await page.waitForSelector('.toast');
+  const upd = await page.textContent('.toast');
+  for (let i = 0; i < 50 && pushed.length <= nUpd; i++) await page.waitForTimeout(100);
+  check(pushed.length > nUpd && /₹/.test(upd), `trade updates: "Send one now" sends the open trades' update (${upd})`);
+  const updBody = await apiPost('/api/alerts/trade-update', {});
+  check(/@ ₹[\d,.]+ · now ₹[\d,.]+ · P&L/.test(updBody.body || ''), `trade updates: buy price, price now and P&L in the text (${(updBody.body || updBody.error || '').split('\n')[0]})`);
   // a price alert reached sends a notification: one just above and one just below the price now, one is crossed soon
   const paKey = await page.evaluate(() => S.wl[0].keys.find(k => k.startsWith('NSE_EQ:')) || S.wl[0].keys[0]);
   const paLtp = await page.evaluate(k => fetch('/api/quotes?keys=' + encodeURIComponent(k), {headers: {'X-Requested-With': 'meridian-trade'}})
@@ -516,12 +527,14 @@ function check(ok, what) {
   const nPush = pushed.length;
   await apiPost('/api/price-alerts/add', {key: paKey, price: +(paLtp * 1.0003).toFixed(2), ltp: paLtp});
   await apiPost('/api/price-alerts/add', {key: paKey, price: +(paLtp * 0.9997).toFixed(2), ltp: paLtp});
-  for (let i = 0; i < 300 && pushed.length <= nPush; i++) await page.waitForTimeout(100);
+  const paSent = () => page.evaluate(() => fetch('/api/price-alerts', {headers: {'X-Requested-With': 'meridian-trade'}}).then(r => r.json()).then(j => j.alerts.some(a => a.sent_at)));
+  for (let i = 0; i < 90 && !(await paSent()); i++) await page.waitForTimeout(1000);
+  for (let i = 0; i < 50 && pushed.length <= nPush; i++) await page.waitForTimeout(100);
   const hist = await page.evaluate(() => fetch('/api/push', {headers: {'X-Requested-With': 'meridian-trade'}}).then(r => r.json()).then(j => j.history));
   check(pushed.length > nPush && hist.some(h => h.title.startsWith('🔔')), `price alert: the phone is notified when the price gets there (${hist.find(h => h.title.startsWith('🔔'))?.title || 'none'})`);
   await page.click('#tabs button[data-tab="watch"]');
   await page.click('#tabs button[data-tab="account"]');
-  await page.waitForSelector('#paAll .pa-item');
+  await page.waitForFunction(() => document.querySelectorAll('#paAll .pa-item').length === 2, null, {timeout: 10000}).catch(() => {});
   const paAll = await page.$$eval('#paAll .pa-item', els => els.map(e => e.className + ': ' + e.textContent.replace(/\s+/g, ' ')));
   check(paAll.length === 2 && paAll.some(x => x.includes('sent')), `price alert: all alerts listed in Account → Notifications, the sent one marked (${paAll.join(' | ')})`);
   fakePush.close();

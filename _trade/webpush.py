@@ -138,10 +138,10 @@ class Push:
             self.subs = [x for x in self.subs if x["endpoint"] != endpoint]
             self._save()
 
-    def send(self, title, body, tag="", url="/"):
-        """Queue one notification to every subscribed phone."""
+    def send(self, title, body, tag="", url="/", extra=None):
+        """Queue one notification to every subscribed phone. extra: e.g. {"vibrate": [...], "renotify": True}."""
         if self.subs and self.available():
-            self.q.put({"title": title, "body": body, "tag": tag or title, "url": url, "ts": int(time.time())})
+            self.q.put(dict(extra or {}, title=title, body=body, tag=tag or title, url=url, ts=int(time.time())))
 
     def _worker(self):
         while True:
