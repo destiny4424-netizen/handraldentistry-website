@@ -7,6 +7,7 @@
   routine   9:00 AM the day's plan, 3:45 PM the journal (if not written yet), on weekdays
   klb, retest, sector   from the 15-minute scan of every F&O stock (movers.py)
   price     a price alert set on a chart is reached (pricealert.py)
+  updates   every 5 minutes (setting) while a trade is open: buy price, price now, P&L; buzzes differently
 
 Everything sent is also kept in a list shown in the app (Account → Notifications).
 """
@@ -23,8 +24,10 @@ KINDS = {"orders": "Orders filled or rejected", "pnl": "Loss steps and the daily
          "sector": "Sector surges: a whole group (e.g. defence) moving together on heavy volume",
          "index": "NIFTY / BANK NIFTY setups confirmed with good or ok odds",
          "opening": "2-day-high opening breakouts at 9:25 (the 9:15 and 9:20 candles past the previous 2 days' high or low)",
-         "price": "Price alerts you set on a chart (🔔)"}
-DEFAULTS = {"kinds": list(KINDS), "loss_step": 5000}
+         "price": "Price alerts you set on a chart (🔔)",
+         "updates": "Trade updates: buy price, price now and P&L of each open trade, every few minutes"}
+DEFAULTS = {"kinds": list(KINDS), "loss_step": 5000, "update_every": 5}
+UPDATE_BUZZ = [120, 80, 120, 80, 400]                    # trade updates buzz differently from the other alerts
 
 
 def rs(v):
@@ -62,6 +65,11 @@ class Alerts:
         if "kinds" in b:
             c["kinds"] = [k for k in b["kinds"] if k in KINDS]
             c["known"] = list(KINDS)                     # every kind there is now was shown and chosen
+        if b.get("update_every") not in (None, ""):
+            v = int(float(b["update_every"]))
+            if not 1 <= v <= 60:
+                return "Trade updates: every 1 to 60 minutes."
+            c["update_every"] = v
         if b.get("loss_step") not in (None, ""):
             v = float(b["loss_step"])
             if not 500 <= v <= 1e7:
@@ -78,12 +86,63 @@ class Alerts:
                 json.dump(self.s, f)
             os.replace(tmp, self.path)
 
-    def notify(self, kind, title, body, url="/"):
+    def notify(self, kind, title, body, url="/", tag=None, extra=None, keep=True):
         if kind not in self.cfg()["kinds"] and kind != "test":
             return
-        self.s["history"].insert(0, {"at": self.now().strftime("%d %b %H:%M"), "kind": kind, "title": title, "body": body})
-        del self.s["history"][100:]
-        self.push.send(title, body, tag=f"{kind}-{title}", url=url)
+        if keep:
+            self.s["history"].insert(0, {"at": self.now().strftime("%d %b %H:%M"), "kind": kind, "title": title, "body": body})
+            del self.s["history"][100:]
+        self.push.send(title, body, tag=tag or f"{kind}-{title}", url=url, extra=extra)
+
+    # -- trade updates (owner, 17 Dec 2026: "send me price updates of the stock or index option taken through
+    # notifications every 5 min of different sound ... the buy price current price and current pnl") ------------
+    @staticmethod
+    def in_hours(row, t):
+        m = t.hour * 60 + t.minute
+        if row.get("seg") == "MCX_COMM":
+            return 9 * 60 <= m < 23 * 60 + 30
+        return 9 * 60 + 15 <= m < 15 * 60 + 30
+
+    @staticmethod
+    def update_text(rows, day_pnl=None):
+        """rows: open trades {name, qty, avg, ltp, pnl}. Returns (title, body)."""
+        def one(r):
+            side = "Bought" if r["qty"] > 0 else "Sold"
+            pct = (r["ltp"] - r["avg"]) / r["avg"] * 100 * (1 if r["qty"] > 0 else -1) if r["avg"] else 0
+            return f"{side} {abs(r['qty'])} @ {rs(r['avg'])} · now {rs(r['ltp'])} · P&L {rs(r['pnl'])} ({pct:+.1f}%)"
+        tot = sum(r["pnl"] for r in rows)
+        if len(rows) == 1:
+            title = f"{rows[0]['name']}: {rs(rows[0]['pnl'])}"
+        else:
+            title = f"{len(rows)} open trades: {rs(tot)}"
+        lines = [one(r) if len(rows) == 1 else f"{r['name']}: {one(r)}" for r in rows]
+        if day_pnl is not None and abs(day_pnl - tot) >= 1:
+            lines.append(f"Day P&L (with closed trades): {rs(day_pnl)}")
+        return title, "\n".join(lines)
+
+    def send_update(self, rows, day_pnl=None):
+        title, body = self.update_text(rows, day_pnl)
+        self.notify("updates", title, body, "/#positions", tag="trade-update",
+                    extra={"vibrate": UPDATE_BUZZ, "renotify": True}, keep=False)
+        return title, body
+
+    def check_updates(self, rows, day_pnl=None):
+        """Every `update_every` minutes (on the clock: 9:20, 9:25 ...) while a trade is open in market hours."""
+        t = self.now()
+        rows = [r for r in rows if self.in_hours(r, t)] if t.weekday() < 5 else []
+        d = self.s["day"]
+        if not rows:
+            d.pop("upd", None)
+            return None
+        every = int(self.cfg()["update_every"])
+        slot = f"{t.strftime('%Y-%m-%d')}|{(t.hour * 60 + t.minute) // every}"
+        if "upd" not in d:                                 # a trade just opened: the fill alert covers now; next slot
+            d["upd"] = slot
+            return None
+        if d["upd"] == slot:
+            return None
+        d["upd"] = slot
+        return self.send_update(rows, day_pnl)
 
     # -- checks -----------------------------------------------------------------------------------
     def check_orders(self, orders, names):
@@ -163,7 +222,8 @@ class Alerts:
             d["journal"] = day
             self.notify("routine", "Journal time", "Two minutes: did you follow your rules today?", "/#journal")
 
-    def tick(self, orders=None, names=None, pnl=None, loss_limit=0, bot_log=None, rules_log=None, journal_done=True):
+    def tick(self, orders=None, names=None, pnl=None, loss_limit=0, bot_log=None, rules_log=None, journal_done=True,
+             trades=None):
         try:
             if orders is not None:
                 self.check_orders(orders, names or {})
@@ -175,6 +235,8 @@ class Alerts:
                 self.check_log("rules", rules_log, "seen_rules", ("Order sent", "not taken", "failed", "Not taken"))
             if self.primed:
                 self.check_routine(journal_done)
+            if trades is not None and self.primed:
+                self.check_updates(trades, pnl)
             self.primed = True
         except Exception:
             traceback.print_exc()

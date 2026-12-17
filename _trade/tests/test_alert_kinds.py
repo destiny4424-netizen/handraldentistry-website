@@ -17,7 +17,7 @@ class Push:
     def __init__(self):
         self.sent, self.urls = [], []
 
-    def send(self, title, body, tag="", url="/"):
+    def send(self, title, body, tag="", url="/", extra=None):
         self.sent.append(title)
         self.urls.append(url)
 

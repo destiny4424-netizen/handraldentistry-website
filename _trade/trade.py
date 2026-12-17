@@ -53,7 +53,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "16 Dec 2026 · Price alerts on the chart"
+VERSION = "17 Dec 2026 · Trade updates every 5 minutes"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -2433,6 +2433,26 @@ def price_alert_loop():
         time.sleep(2)
 
 
+def trade_rows(pos):
+    """Open trades for the phone's trade updates: name, quantity, buy (or sell) price, price now and P&L.
+    The P&L uses the live price when there is one (Dhan's own figure otherwise), plus what was already booked."""
+    pos, keys = positions_view(pos)
+    want(keys)                                           # keep their prices coming in, app open or not
+    rows = []
+    for p in pos:
+        net = int(p.get("netQty") or 0)
+        if not net:
+            continue
+        avg = float(p.get("buyAvg") or 0) if net > 0 else float(p.get("sellAvg") or 0)
+        q = QUOTES.get(p["_key"]) or {}
+        live = q.get("ltp") and time.time() - q.get("t", 0) < 120
+        ltp = float(q["ltp"]) if live else float(p.get("_ltp") or 0)
+        unreal = (ltp - avg) * net * float(p.get("_mult") or 1) if live and avg else float(p.get("unrealizedProfit") or 0)
+        rows.append({"key": p["_key"], "name": p["_name"], "seg": p.get("exchangeSegment"), "qty": net, "avg": avg,
+                     "ltp": ltp, "pnl": round(float(p.get("realizedProfit") or 0) + unreal, 2)})
+    return rows
+
+
 def alerts_loop():
     time.sleep(15)
     while True:
@@ -2446,14 +2466,17 @@ def alerts_loop():
                         names[str(o.get("orderId"))] = it["name"] if it else o.get("tradingSymbol")
                 except dhanlib.DhanError:
                     orders = None
+                trades = None
                 try:
-                    pnl = today_pnl(get_positions())
+                    pos = get_positions()
+                    pnl = today_pnl(pos)
+                    trades = trade_rows(pos)
                 except dhanlib.DhanError:
                     pnl = None
                 ALERTS.tick(orders=orders, names=names, pnl=pnl,
                             loss_limit=float(limits().get("daily_loss_limit") or 0),
                             bot_log=BOT.s["log"] if BOT else None, rules_log=RULES.s["log"] if RULES else None,
-                            journal_done=bool(RULES and RULES.today() in RULES.s["journal"]))
+                            journal_done=bool(RULES and RULES.today() in RULES.s["journal"]), trades=trades)
         except Exception:
             traceback.print_exc()
         time.sleep(30)
@@ -3109,6 +3132,18 @@ class Handler(BaseHTTPRequestHandler):
             if not PRICE_ALERTS.remove(str(b.get("id") or "")):
                 return self.send(404, {"error": "That alert is gone already."})
             return self.send(200, {"ok": True})
+        if path == "/api/alerts/trade-update":           # "Send one now": the same update, straight away
+            if not PUSH.subs:
+                return self.send(400, {"error": "No phone has turned notifications on yet."})
+            try:
+                pos = get_positions()
+                rows = trade_rows(pos)
+            except dhanlib.DhanError as e:
+                return self.send(502, {"error": str(e)})
+            if not rows:
+                return self.send(400, {"error": "No open trades right now."})
+            title, body = ALERTS.send_update(rows, today_pnl(pos))
+            return self.send(200, {"ok": True, "title": title, "body": body})
         if path == "/api/alerts/settings":
             err = ALERTS.update_settings(b)
             if err:

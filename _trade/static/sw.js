@@ -9,6 +9,7 @@ self.addEventListener('push', e => {
   e.waitUntil(self.registration.showNotification(m.title || 'Handral Trading Desk', {
     body: m.body || '', tag: m.tag || undefined, icon: '/icon.png', badge: '/icon.png',
     data: {url: m.url || '/'}, timestamp: (m.ts || Date.now() / 1000) * 1000,
+    vibrate: m.vibrate || undefined, renotify: !!(m.renotify && m.tag),   // trade updates: own buzz, replace the last one
   }));
 });
 
