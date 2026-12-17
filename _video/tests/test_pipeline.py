@@ -64,6 +64,57 @@ last line
         self.assertEqual(pipeline.pick_subtitles({}), (None, None))
 
 
+class Errors(unittest.TestCase):
+    IG = "https://www.instagram.com/reel/DgSRbR7tcq-/?evlk=MXB4Njd2Z285dnN2Mw=="
+
+    def test_instagram(self):
+        for raw in ("ERROR: [Instagram] DgSRbR7tcq-: Instagram sent an empty media response. Check if this post is "
+                    "accessible in your browser without being logged-in. If it is not, then use --cookies-from-browser "
+                    "or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ ; please "
+                    "report this issue on https://github.com/yt-dlp/yt-dlp/issues",
+                    "ERROR: [Instagram] DgSRbR7tcq-: Unable to download JSON metadata: HTTP Error 401: Unauthorized",
+                    "ERROR: [Instagram] DgSRbR7tcq-: The webpage request was redirected to the login page. You have "
+                    "exceeded the rate-limit for accessing posts anonymously"):
+            msg = pipeline._friendly(Exception(raw), self.IG)
+            self.assertIn("Instagram cookies", msg, raw)
+            self.assertNotIn("please report", msg)
+            self.assertNotIn("ERROR", msg)
+            self.assertTrue(pipeline._retryable(msg))
+
+    def test_others(self):
+        msg = pipeline._friendly(Exception("ERROR: [generic] x: Unable to download webpage: <urlopen error [Errno -3] "
+                                           "Temporary failure in name resolution>"), "https://www.example.com/v")
+        self.assertTrue(msg.startswith("Couldn't open example.com just now."), msg)
+        self.assertIn("name resolution", msg)                  # the real reason is shown
+        self.assertTrue(pipeline._retryable(msg))
+        self.assertIn("YouTube cookies", pipeline._friendly(Exception("Sign in to confirm you're not a bot"),
+                                                            "https://youtu.be/abc"))
+        nf = pipeline._friendly(Exception("ERROR: [generic] HTTP Error 404: Not Found"), "https://a.com/v")
+        self.assertEqual(nf, "That page or video doesn't exist (any more).")
+        self.assertFalse(pipeline._retryable(nf))
+        self.assertEqual(pipeline._site("https://m.facebook.com/x"), "Facebook")
+
+    @unittest.skipUnless(HAVE_YTDLP, "needs yt-dlp")
+    def test_retry_once(self):
+        import contextlib
+        import io
+        import socket
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()                                               # nothing listens there: "connection refused"
+        pipeline.RETRY_WAIT, wait = 0, pipeline.RETRY_WAIT
+        log = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(log), self.assertRaises(pipeline.VideoError) as e:
+                pipeline.fetch(f"http://127.0.0.1:{port}/v.mp4", tempfile.mkdtemp())
+        finally:
+            pipeline.RETRY_WAIT = wait
+        self.assertIn("Couldn't open 127.0.0.1", str(e.exception))
+        self.assertIn("try 1", log.getvalue())
+        self.assertIn("try 2", log.getvalue())                  # tried twice, both logged
+
+
 class FrameTimes(unittest.TestCase):
     def test_scenes_and_fill(self):
         t = pipeline.choose_times([4.0, 4.5, 8.0], 12.0)
