@@ -59,6 +59,12 @@ half hour; liquidity sweep; order-block pullback), per futures lot after costs. 
 trades, profit factor 1.3+, no losing year; then four weeks on the paper account before any real money. Demo data is a
 random walk and correctly shows no edge.
 
+**Target or no target?** The Backtest tab runs the setup two more ways on the same data: with a fixed target at 2 × the
+risk (`t2r`), and with the stop moved to the entry price once the trade has been 1 × the risk in profit (`be`). Every
+backtest trade shows how far it was in profit on the way ("best on the way", in units of its risk), and the verdict says how
+many losers were 1 × the risk up first and gave it back. The paper accounts record the same for live trades: the best
+option price seen at the 5-minute marks while the trade was open, shown on closed trades in Positions and the Paper tab.
+
 ## Option selling (`optionsell.py`): short strangle on range days
 A second index paper account, **Option selling** (Paper account tab → Option selling; ₹10 lakh to start), sells options
 with the rules below. Positions shows its legs as SELL; the phone says `SOLD SHORT 1 lot NIFTY 26300 CE @ ₹40.00` and

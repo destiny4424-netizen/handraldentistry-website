@@ -69,6 +69,30 @@ class NoiseArea(unittest.TestCase):
         self.assertLess(t["stop"], t["level"])                    # fixed stop one noise width under the boundary
         self.assertAlmostEqual(t["level"] - t["stop"], 25.0, delta=0.1)
 
+    def test_fixed_target_variant(self):
+        nab = ds.replay_day(make_day(trend_up), history(), 25000.0)[0]
+        t = ds.replay_day(make_day(trend_up), history(), 25000.0, "t2r")[0]
+        self.assertEqual((t["why"], t["r"]), ("target", 2.0))                   # out at 2R, before the trend ended
+        self.assertEqual(t["exit"], t["target"])
+        self.assertLess(t["m_out"], nab["m_out"])
+        self.assertGreaterEqual(nab["best_r"], 3)                                 # the open target was 3.7R up at best
+        self.assertLess(nab["r"], 1)                                              # ... and kept 0.56R of it
+
+    def test_stop_to_entry_variant(self):
+        def pop(i):                                                               # up 1.5R by 10:15, then back under the entry
+            m = OPEN + 5 * i
+            if m < m_of(9, 50):
+                return 0.0003 * (i % 2)
+            if m <= m_of(10, 15):
+                return 0.0017 + (0.0025 * (m - m_of(9, 55)) / 20 if m > m_of(9, 55) else 0)
+            return 0.0013
+        nab = ds.replay_day(make_day(pop), history(), 25000.0)[0]
+        be = ds.replay_day(make_day(pop), history(), 25000.0, "be")[0]
+        self.assertGreaterEqual(be["best_r"], 1)
+        self.assertEqual((be["why"], be["stop"]), ("stop", be["entry"]))         # stop moved to the entry, hit on a close
+        self.assertLess(be["m_out"], nab["m_out"])
+        self.assertAlmostEqual(be["r"], (be["exit"] - be["entry"]) / (be["entry"] - nab["stop"]), places=2)  # R on the first risk
+
     def test_quiet_day_takes_nothing(self):
         self.assertEqual(ds.replay_day(make_day(quiet), history(), 25000.0), [])
 

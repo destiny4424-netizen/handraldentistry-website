@@ -638,6 +638,8 @@ function renderEvents(E) {
   box.hidden = false;
 }
 
+// the most a closed trade was up while open (from the 5-minute marks), before costs: did it give a profit back?
+const bestTxt = c => c.best_pnl == null ? "–" : `${c.best_pnl > 0 ? "+" : c.best_pnl < 0 ? "−" : ""}₹${fmt(Math.abs(c.best_pnl))} @ ₹${fmt(c.best, 1)}`;
 // ── Positions tab (like Dhan's): today's P&L, then Open / Closed today / Not taken ──────────────
 let POS = null, posView = "open";
 async function loadPositions() {
@@ -674,7 +676,7 @@ function renderPositions() {
         <div><div class="nm">${esc(IDXB(c.book) ? `${c.name} ${c.leg.replace(/^(BUY|SELL) /, "")}` : c.leg.replace(/^(BUY|SELL) /, ""))}</div>
           <div class="mt">${tag(c.side)}${esc(c.qty)} · ${esc(c.book_label)} · ${esc(c.in || "")} → ${esc(c.out || "")}</div></div>
         <div class="r"><div class="pl ${cls(c.pnl)}">${pr(c.pnl)}</div></div>
-        <div class="ft">Bought <b>${fmt(c.side < 0 ? c.px_out : c.px_in, 2)}</b> · Sold <b>${fmt(c.side < 0 ? c.px_in : c.px_out, 2)}</b>${c.why ? `<div style="margin-top:2px">${esc(c.why)}</div>` : ""}</div></div>`).join("")
+        <div class="ft">Bought <b>${fmt(c.side < 0 ? c.px_out : c.px_in, 2)}</b> · Sold <b>${fmt(c.side < 0 ? c.px_in : c.px_out, 2)}</b>${c.best_pnl != null ? ` · Best on the way <b class="${cls(c.best_pnl)}">${bestTxt(c)}</b>` : ""}${c.why ? `<div style="margin-top:2px">${esc(c.why)}</div>` : ""}</div></div>`).join("")
       : '<div class="empty">Nothing closed today.</div>';
   } else {
     h = day.skipped.length ? day.skipped.map(x => `<div class="prow" style="cursor:default">
@@ -769,10 +771,10 @@ function renderPaper() {
       <td>${fmt(o.now, 1)}</td><td>${fmt(o.sl)} · ${o.target == null ? "open" : fmt(o.target)}</td><td class="${cls(o.upnl)}">${rs(o.upnl)}</td></tr>`).join("") + `</table></div>`
     : `<p class="sub" style="margin:0">No open positions.</p>`;
   $("ppClosed").innerHTML = P.closed.length ? `<div class="tbl" style="max-height:480px"><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Index</th>
-      <th style="text-align:left">Trade</th><th>Lots</th><th>In → out</th><th>Price in → out</th><th style="text-align:left">Exit</th><th>Costs</th><th>P&L</th></tr>` +
+      <th style="text-align:left">Trade</th><th>Lots</th><th>In → out</th><th>Price in → out</th><th>Best on the way</th><th style="text-align:left">Exit</th><th>Costs</th><th>P&L</th></tr>` +
       P.closed.map(c => `<tr><td style="text-align:left">${c.date}</td><td style="text-align:left">${IXN[c.index]}</td><td style="text-align:left"><b>${esc(c.leg)}</b>
       <span class="mut">${esc(SETUP[c.setup])}</span></td><td>${c.lots}</td><td>${hm(c.m_in + 5)} → ${hm(c.m_out + 5)}</td><td>${fmt(c.px_in, 1)} → ${fmt(c.px_out, 1)}</td>
-      <td style="text-align:left">${esc(c.why)}</td><td>${rs(c.costs)}</td><td class="${cls(c.pnl)}">${rs(c.pnl)}</td></tr>`).join("") + `</table></div>`
+      <td>${bestTxt(c)}</td><td style="text-align:left">${esc(c.why)}</td><td>${rs(c.costs)}</td><td class="${cls(c.pnl)}">${rs(c.pnl)}</td></tr>`).join("") + `</table></div>`
     : `<p class="sub" style="margin:0">No closed trades yet. The first alert in market hours starts it.</p>`;
   $("ppSkipped").innerHTML = P.skipped.length ? `<details style="margin-top:10px"><summary class="sub" style="display:list-item">Skipped alerts (${P.skipped.length})</summary>` +
     P.skipped.map(x => `<div class="sub" style="margin:4px 0">${x.date} ${x.at} · ${IXN[x.index]} ${esc(x.leg)}: ${esc(x.why)}</div>`).join("") + `</details>` : "";
@@ -1321,10 +1323,10 @@ function dsRender() {
       R.years.map(y => `<tr><td style="text-align:left">${y.year}</td><td>${y.trades}</td><td>${y.win_rate}</td><td class="${cls(y.net)}">${rs(y.net)}</td></tr>`).join("") + `</table></div>
     <h2 style="margin-top:16px">Trades (the setup, newest first)</h2>
     <div class="tbl" style="max-height:460px"><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Side</th>
-      <th>Boundary</th><th>In → out</th><th>Index in → out</th><th>Stop</th><th style="text-align:left">Exit</th><th>Points</th><th>Net / lot</th></tr>` +
+      <th>Boundary</th><th>In → out</th><th>Index in → out</th><th>Stop</th><th style="text-align:left">Exit</th><th>Best on the way</th><th>Points</th><th>Net / lot</th></tr>` +
       R.trades.slice().reverse().map(t => `<tr><td style="text-align:left">${t.date}</td><td style="text-align:left">${t.side}</td>
       <td>${fmt(t.level, 0)}</td><td>${t.in} → ${t.out}</td><td>${fmt(t.entry, 1)} → ${fmt(t.exit, 1)}</td><td>${fmt(t.stop, 0)}</td><td style="text-align:left">${esc(t.why)}</td>
-      <td class="${cls(t.pts)}">${fmt(t.pts, 1)}</td><td class="${cls(t.net)}">${rs(t.net)}</td></tr>`).join("") + `</table></div>`;
+      <td>${t.best_r != null ? `${t.best_r}× risk` : "–"}</td><td class="${cls(t.pts)}">${fmt(t.pts, 1)}</td><td class="${cls(t.net)}">${rs(t.net)}</td></tr>`).join("") + `</table></div>`;
   btCurve($("dsEq"), R.rows);
 }
 $("dsRun").onclick = dsRun;
