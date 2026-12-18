@@ -223,6 +223,24 @@ def trade_alerts(row, kind):
     return out
 
 
+def retest_alert(row, kind, next_open=False):
+    """The trade's entry level broke, price came back to it and held: the one alert to act on."""
+    name, f = _name(row, kind)
+    rt = row.get("rt") or {}
+    bull = row["side"] == "bull"
+    lvl = "Bank Nifty" if kind == "bnf" else "price"
+    what = f"BUY {row.get('option')}" if kind == "bnf" and row.get("option") else name
+    act = (f"Buy at the next open only if it opens {'above' if bull else 'below'} {f(row['entry'])}"
+           if next_open else f"{'Buy' if bull else 'Sell'} now near {f(rt.get('price'))}")
+    o = row.get("option") if isinstance(row.get("option"), dict) else row.get("opt_plan") or {}
+    txt = (f"✅ Retest done · {what}\n{lvl} broke {f(row['entry'])}, came back to {f(rt.get('low'))} and held "
+           f"(closed {f(rt.get('price'))}).\n{act} · SL {f(row['sl'])} · T1 {f(row['t1'])} · T2 {f(row['t2'])}")
+    if o.get("label"):
+        txt += f"\nOption: {o['label']}"
+    lad = row_ladder(row)
+    return txt + ("\n" + lad + "  ● now" if lad else "")
+
+
 def bnf_alerts(row):
     return [t for _, t in trade_alerts(row, "bnf")]
 
