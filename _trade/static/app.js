@@ -1853,7 +1853,7 @@ async function loadScreener() {
   let v;
   try { v = await api('/api/screener'); } catch (e) { v = {ok: false, error: e.message}; }
   S.sc = v;
-  if (S.tab === 'screener') renderScreener();
+  if (S.tab === 'screener') { renderScreener(); if (S.scSeg === 'intraday' && v.ok) applyFocus('intraday'); }
 }
 function scLevels(x) {
   const t = x.t2 && x.t2 !== x.t1 ? `${px(x.t1)} / ${px(x.t2)}` : px(x.t1);
@@ -1876,7 +1876,7 @@ function scoreBadge(sc) {
 }
 function scRows(rows, empty) {
   if (!rows.length) return `<div class="muted small sc-empty">${empty}</div>`;
-  return `<div class="list sc-list">${rows.map((x, i) => `<div class="item sc-row ${scFinished(x) ? 'sc-done' : ''}" data-sci="${i}">
+  return `<div class="list sc-list">${rows.map((x, i) => `<div class="item sc-row ${scFinished(x) ? 'sc-done' : ''}" data-sci="${i}" data-sym="${esc(x.sym)}">
       <div class="sc-top">${scoreBadge(x.score)}<b>${esc(x.sym)}</b> <span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side}</span>${x.nifty === 'against' ? '<span class="pill warn">against NIFTY</span>' : ''}${scStatus(x)}</div>
       ${scLevels(x)}
       ${x.opt ? `<div class="sc-opt">Option <b>${esc(x.opt.label)}</b> · entry ${px(x.opt.entry)} · SL <span class="down">${px(x.opt.sl)}</span> · T1 <span class="up">${px(x.opt.t1)}</span>${x.opt.lot ? ` · lot ${x.opt.lot}` : ''}</div>` : ''}
@@ -2612,11 +2612,11 @@ $('#qkUl').onkeydown = e => { if (e.key === 'Enter') quickPlan((S.qk && S.qk.dir
 // ---- a tapped phone alert: open its screen and the card of that trade (/#retest/SBIN, /#orders/<id>) --------
 function route(hash) {
   const [h, arg] = String(hash || '').replace(/^#/, '').split('/').map(x => { try { return decodeURIComponent(x || ''); } catch (e) { return x || ''; } });
-  const seg = {klb: 'klb', retest: 'retest', sector: 'retest', news: 'news', best: 'best', index: 'index', open: 'open'}[h];
+  const seg = {klb: 'klb', retest: 'retest', sector: 'retest', news: 'news', best: 'best', index: 'index', open: 'open', intraday: 'intraday'}[h];
   S.focus = arg ? {kind: h, id: arg, until: Date.now() + 90000} : null;
   if (seg) {
     S.scSeg = seg; showTab('screener'); renderScreener();
-    ({klb: loadKlbScan, retest: loadRetest, news: loadRadar, best: loadBest, index: loadIndex, open: loadOpenb})[seg]();   // fresh: the alert is newer than the list
+    ({klb: loadKlbScan, retest: loadRetest, news: loadRadar, best: loadBest, index: loadIndex, open: loadOpenb, intraday: loadScreener})[seg]();   // fresh: the alert is newer than the list
   } else if (['watch', 'quick', 'screener', 'orders', 'positions', 'auto', 'insights', 'account'].includes(h)) {
     if (h === 'orders' && arg) { S.orderFilter = 'all'; $$('#orderFilter button').forEach(b => b.classList.toggle('on', b.dataset.f === 'all')); }
     showTab(h);

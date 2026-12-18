@@ -615,8 +615,10 @@ def alert_extra(kind, row, stage):
 
 
 def retest_only():
-    """Alerts only after the entry level breaks, is retested and holds (Settings; on unless turned off)."""
-    return SETTINGS.get("retest_only", True) is not False
+    """Alerts only after the entry level breaks, is retested and holds (Settings). Off unless turned on: the owner,
+    19 Dec 2026, wants the pick and its trigger alerted too (a trade like INDIGO triggered with no retest and sent
+    nothing). A new setting name, so the box saved on by default before then doesn't count."""
+    return SETTINGS.get("retest_only_v2") is True
 
 
 def alert(kind, text, row=None, stage=None):
@@ -760,7 +762,7 @@ def book_notify(book, kind):
     msgs, gate = [], retest_only()
     for r in book.rows:
         rt = r.get("rt") or {}
-        if gate and rt.get("state") == retest.CONFIRMED and not rt.get("sent") and not rt.get("skip") \
+        if rt.get("state") == retest.CONFIRMED and not rt.get("sent") and not rt.get("skip") \
                 and not r.get("mine") and r.get("exit_at") is None:
             if not retest.fresh(rt, kind, time.time()):
                 rt["skip"] = "late"                    # found long after it happened (scanner was down): too late to act
@@ -3526,7 +3528,7 @@ class Handler(BaseHTTPRequestHandler):
             via = body.get("via") if body.get("via") in ("ntfy", "whatsapp") else "ntfy"
             kinds = [k for k in (body.get("kinds") if isinstance(body.get("kinds"), list) else ALERT_KINDS) if k in ALERT_KINDS]
             ch = {"alerts_on": bool(body.get("on")), "alert_via": via, "alert_kinds": kinds, "alert_kinds_v2": True,
-                  "retest_only": body.get("retest_only") is not False}
+                  "retest_only_v2": body.get("retest_only") is True}
             if via == "ntfy":
                 topic = notify.clean_topic(body.get("topic")) if body.get("topic") else ntfy_topic()
                 if not topic:

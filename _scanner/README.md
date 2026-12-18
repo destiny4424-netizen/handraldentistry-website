@@ -581,15 +581,17 @@ switched on or off in Settings. For Bank Nifty, it sends alerts at these points:
 
 Each stage is sent once.
 
-**Only after a proper retest (Settings → Phone alerts, on by default).** For intraday, swing, Bank Nifty and
+**Retest alert.** For intraday, swing, Bank Nifty and
 results trades, `retest.py` watches the entry level L (R = entry to stop). For a buy (a sell is the mirror image):
 1. **Break:** a candle closes above L. A wick through it doesn't count.
 2. **Retest:** a later candle comes back to L (its low within 0.2 R, at least 0.1% of the price, above L).
 3. **Hold:** a green candle closes back above L and within 0.6 R of it.
 
 Then one **✅ Retest done · Buy now near X** alert goes out, with the Took buttons. After that you get that trade's
-T1, stop and exit alerts. With this on, no alert is sent when a pick is first given or when its entry is crossed.
-A trade gets no alerts at all if any of these happen first:
+T1, stop and exit alerts. This alert is sent on top of the pick and trigger alerts (since 19 Dec 2026; the owner
+missed INDIGO, which triggered without a retest). **Only after a proper retest** (Settings → Phone alerts, off by
+default) turns the pick and trigger alerts off, so only the retest alert is sent; with that switch on, a trade gets
+no alerts at all if any of these happen first:
 - it runs to T1 without a retest
 - a candle closes back below L by more than the band
 - it touches the stop
