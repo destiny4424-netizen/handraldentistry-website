@@ -3,12 +3,15 @@ stop and targets frozen, and then followed candle by candle until it ends."""
 import json
 from datetime import datetime, timedelta, timezone
 
+import retest
 from breakout import resample
 from market import supertrend
 
 IST = timezone(timedelta(hours=5, minutes=30))
 NO_NEW_ENTRY = (15, 0)                                 # an untriggered trade expires at 15:00
 SQUARE_OFF = (15, 15)                                  # open trades are closed at 15:15
+RETEST_UNTIL = (14, 45)                                # an intraday retest must hold before 14:45
+DAILY_CLOSE = (15, 20)                                 # a daily candle counts as closed from 15:20
 
 
 def _hm(t):
@@ -71,7 +74,7 @@ class TradeBook:
             "entry": round(p["entry"], 2), "sl": round(p["sl"], 2),
             "t1": round(p["t1"], 2), "t2": round(p["t2"], 2),
             "held_at": p.get("held_at"), "start_at": p.get("start_at"), "exit_rule": p.get("exit_rule"),
-            "status": "Waiting for trigger",
+            "status": "Waiting for trigger", "rt": {"state": "waiting"},
             "triggered_at": None, "t1_at": None, "exit_at": None, "exit": None,
             "result_r": None, "last": pick.get("price"),
             "option": pick.get("option"),
@@ -197,6 +200,9 @@ class TradeBook:
             state["result_r"] = round(state["result_r"] - slip, 2)
         state["slip_r"] = round(slip, 2) if slip else None
         r.update(state)
+        # Retest of the entry level on the same 5-minute candles (alerts go out only after it holds).
+        closed = [c for c in candles if start <= c["t"] and c["t"] + 300 <= now_ts + 1 and _hm(c["t"]) < RETEST_UNTIL]
+        retest.check(r, closed, expired=_hm(now_ts) >= RETEST_UNTIL or r["exit_at"] is not None)
         if last:
             r["last"] = last["c"]
             if state["triggered_at"] and state["exit_at"] is None:      # open: show the running result
@@ -224,6 +230,7 @@ class SwingBook:
     T2, the stop, or a time stop after HOLD_DAYS sessions."""
     TRIGGER_DAYS, HOLD_DAYS = 3, 10
     FILE, KIND = "swing.json", "swing"
+    RETEST_DAYS = 5                                    # sessions allowed for the break, retest and hold
     GAP_SKIP = None                                    # skip the trade if a day opens this many R past the entry
 
     def __init__(self, folder=None):
@@ -256,7 +263,7 @@ class SwingBook:
         p = pick["plan"]
         self.rows.append({"symbol": pick["symbol"], "side": pick["side"], "day": day, "picked_at": now_ts, "kind": self.KIND,
                           "basis": p.get("basis"), "entry": round(p["entry"], 2), "sl": round(p["sl"], 2),
-                          "t1": round(p["t1"], 2), "t2": round(p["t2"], 2), "status": "Waiting for trigger",
+                          "t1": round(p["t1"], 2), "t2": round(p["t2"], 2), "status": "Waiting for trigger", "rt": {"state": "waiting"},
                           "triggered_at": None, "t1_at": None, "exit_at": None, "exit": None, "result_r": None,
                           "last": pick.get("price"), "zone_text": pick.get("zone_text"), "f": features(pick),
                           "opt_plan": pick.get("option") if isinstance(pick.get("option"), dict) else None})
@@ -322,6 +329,12 @@ class SwingBook:
             st["result_r"] = round(st["result_r"] - slip, 2)
         r.update(st)
         r["held"] = held
+        # Retest of the entry level on daily closes (today's candle counts from 15:20).
+        now_d = datetime.fromtimestamp(now_ts, IST)
+        closed = [c for c in after if datetime.fromtimestamp(c["t"], IST).date() < now_d.date()
+                  or (now_d.hour, now_d.minute) >= DAILY_CLOSE]
+        retest.check(r, closed[:self.RETEST_DAYS],
+                     expired=len(closed) >= self.RETEST_DAYS or st["exit_at"] is not None)
         if last:
             r["last"] = last["c"]
             if st["triggered_at"] and st["exit_at"] is None:
@@ -342,14 +355,14 @@ class SwingBook:
 
 class BnfBook(SwingBook):
     """Bank Nifty option swing trades (levels on Bank Nifty): trigger within 2 sessions, out after 6."""
-    TRIGGER_DAYS, HOLD_DAYS = 2, 6
+    TRIGGER_DAYS, HOLD_DAYS, RETEST_DAYS = 2, 6, 4
     FILE, KIND = "bnf.json", "bnf"
     GAP_SKIP = 0.5
 
 
 class ResultsBook(SwingBook):
     """Results breakouts (mid caps, delivery): trigger within 5 sessions, out after 25."""
-    TRIGGER_DAYS, HOLD_DAYS = 5, 25
+    TRIGGER_DAYS, HOLD_DAYS, RETEST_DAYS = 5, 25, 8
     FILE, KIND = "results.json", "results"
 
 

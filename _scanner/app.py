@@ -44,6 +44,7 @@ import notify
 import dhanpace
 import outlook
 import pulse
+import retest
 import swing
 import events
 import gex
@@ -522,6 +523,7 @@ def ntfy_topic():
 
 
 ALERT_KINDS = ("bnf", "swing", "intra", "results", "cas")
+RETEST_KINDS = ("bnf", "swing", "intra", "results")     # the trade books (CAS is a separate expiry alert)
 
 
 def alert_on(kind):
@@ -572,7 +574,7 @@ def alert_extra(kind, row, stage):
     """Buttons on the notification: ✓ Took it (marks the trade as yours at the planned price),
     TradingView, and open Meridian."""
     acts = []
-    if row is not None and stage in ("new", "trig") and PUBLIC_URL and not row.get("mine"):
+    if row is not None and stage in ("new", "trig", "retest") and PUBLIC_URL and not row.get("mine"):
         o = trades.option_of(row, kind)
         for inst in (["option", "stock"] if o and kind != "bnf" else ["option"] if o else ["stock"]):
             body = {"kind": kind, "picked_at": row["picked_at"], "symbol": row["symbol"], "inst": inst,
@@ -592,13 +594,20 @@ def alert_extra(kind, row, stage):
     return {"actions": acts[:3]} if acts else None
 
 
+def retest_only():
+    """Alerts only after the entry level breaks, is retested and holds (Settings; on unless turned off)."""
+    return SETTINGS.get("retest_only", True) is not False
+
+
 def alert(kind, text, row=None, stage=None):
     if DEMO or not alert_on(kind):
         return
+    if retest_only() and stage in ("new", "trig") and kind in RETEST_KINDS and not (row and row.get("mine")):
+        return                                         # wait for the retest alert instead
     g = GUARD.get("state") or {}
-    if g.get("lock") and stage in ("new", "trig") and not (row and row.get("mine")):
+    if g.get("lock") and stage in ("new", "trig", "retest") and not (row and row.get("mine")):
         return                                         # done for the day: no new trades (your open ones still alert)
-    if g.get("paper") and stage in ("new", "trig"):
+    if g.get("paper") and stage in ("new", "trig", "retest"):
         text = "PAPER ONLY · " + text
     notify.send(text, notify.priority_of(text), alert_extra(kind, row, stage))
 
@@ -727,9 +736,21 @@ def book_notify(book, kind):
     """Phone alert for every new stage of the trades in a book (live data only)."""
     if DEMO:
         return
-    msgs = []
+    msgs, gate = [], retest_only()
     for r in book.rows:
-        msgs += [(r, st, m) for st, m in notify.trade_alerts(r, kind)]
+        rt = r.get("rt") or {}
+        if gate and rt.get("state") == retest.CONFIRMED and not rt.get("sent") and not rt.get("skip") \
+                and not r.get("mine") and r.get("exit_at") is None:
+            if not retest.fresh(rt, kind, time.time()):
+                rt["skip"] = "late"                    # found long after it happened (scanner was down): too late to act
+            elif not (GUARD.get("state") or {}).get("lock") and alert_on(kind):
+                rt["sent"] = time.time()               # the alert to act on: the level broke, was retested and held
+                late = kind != "intra" and datetime.now(IST).strftime("%H:%M") >= "15:30"
+                msgs.append((r, "retest", notify.retest_alert(r, kind, next_open=late)))
+        for st, m in notify.trade_alerts(r, kind):
+            if gate and (st == "trig" or not retest.allowed(r)):
+                continue                               # not alerted: no retest yet (or it never came)
+            msgs.append((r, st, m))
     if msgs:
         book.save()
         for r, st, m in msgs:
@@ -3135,6 +3156,7 @@ class Handler(BaseHTTPRequestHandler):
                             "min_turnover_cr": liq_limits()[0], "min_volume_lakh": liq_limits()[1],
                             "token": token_info(), "advanced": bool(SETTINGS.get("advanced")),
                             "alerts": {"on": bool(SETTINGS.get("alerts_on")), "via": SETTINGS.get("alert_via") or "ntfy",
+                                   "retest_only": retest_only(),
                                    "kinds": list(SETTINGS.get("alert_kinds", ALERT_KINDS)) + ([] if SETTINGS.get("alert_kinds_v2")
                                             or "cas" in SETTINGS.get("alert_kinds", ALERT_KINDS) else ["cas"]),
                                    "topic": ntfy_topic(), "server": SETTINGS.get("ntfy_server") or notify.NTFY,
@@ -3354,7 +3376,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/alerts":
             via = body.get("via") if body.get("via") in ("ntfy", "whatsapp") else "ntfy"
             kinds = [k for k in (body.get("kinds") if isinstance(body.get("kinds"), list) else ALERT_KINDS) if k in ALERT_KINDS]
-            ch = {"alerts_on": bool(body.get("on")), "alert_via": via, "alert_kinds": kinds, "alert_kinds_v2": True}
+            ch = {"alerts_on": bool(body.get("on")), "alert_via": via, "alert_kinds": kinds, "alert_kinds_v2": True,
+                  "retest_only": body.get("retest_only") is not False}
             if via == "ntfy":
                 topic = notify.clean_topic(body.get("topic")) if body.get("topic") else ntfy_topic()
                 if not topic:
@@ -3438,7 +3461,9 @@ class Handler(BaseHTTPRequestHandler):
             entry = (row.get("opt_fill") if kind == "bnf" else None) or o.get("entry")
             qty = o.get("lot")
         else:
-            entry, qty = row["entry"], ((row.get("card") or {}).get("size") or {}).get("qty")
+            rt = row.get("rt") or {}
+            entry = rt.get("price") if rt.get("state") == retest.CONFIRMED and rt.get("price") else row["entry"]
+            qty = ((row.get("card") or {}).get("size") or {}).get("qty")
         if not entry:
             return self.send(400, {"error": "no price"})
         if not row.get("mine"):

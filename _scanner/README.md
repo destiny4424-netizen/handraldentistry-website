@@ -581,6 +581,31 @@ switched on or off in Settings. For Bank Nifty, it sends alerts at these points:
 
 Each stage is sent once.
 
+**Only after a proper retest (Settings → Phone alerts, on by default).** For intraday, swing, Bank Nifty and
+results trades, `retest.py` watches the entry level L (R = entry to stop). For a buy (a sell is the mirror image):
+1. **Break:** a candle closes above L. A wick through it doesn't count.
+2. **Retest:** a later candle comes back to L (its low within 0.2 R, at least 0.1% of the price, above L).
+3. **Hold:** a green candle closes back above L and within 0.6 R of it.
+
+Then one **✅ Retest done · Buy now near X** alert goes out, with the Took buttons. After that you get that trade's
+T1, stop and exit alerts. With this on, no alert is sent when a pick is first given or when its entry is crossed.
+A trade gets no alerts at all if any of these happen first:
+- it runs to T1 without a retest
+- a candle closes back below L by more than the band
+- it touches the stop
+- time runs out: 14:45 for intraday; 5 sessions for swing, 4 for Bank Nifty, 8 for results
+- the hold was found more than 15 minutes late (intraday) or on an earlier day (daily)
+
+Which candles it uses:
+- Intraday: the 5-minute candles.
+- Swing, Bank Nifty and results: daily closes. Today's candle counts from 15:20, so a swing or Bank Nifty retest alert can come
+  at 15:20–15:30. Results trades are checked after 16:05, so their alert says to buy at the next open, only if it
+  opens above L.
+
+Trades you marked as taken, and trades given before this rule existed, keep all their alerts. A tag on each trade row shows
+where its retest stands. **✓ Took it** on a retest alert marks the stock at the retest price. The books' own results
+(R, win rate) still use the original entry.
+
 **Intraday:**
 - the new pick, with its size
 - entry, T1, target, stop

@@ -529,6 +529,8 @@
     .ws-side .panel { border-color: #20252e; border-radius: 12px; }
   }
   @media (min-width: 1001px) and (max-width: 1500px) { header .lname { display: none; } }
+.rtag{font-size:10px;padding:0 5px;border-radius:4px;border:1px solid var(--line,#333);color:var(--muted);white-space:nowrap}
+.rtag.ok{color:var(--bull);border-color:var(--bull)}.rtag.no{opacity:.6}
 </style>
 </head>
 <body>
@@ -658,7 +660,7 @@
     </div>
     <div class="sect">
       <b style="font-size:14px">Phone alerts</b>
-      <div class="hint">A notification for every new pick, when its entry triggers, and at T1, T2, the stop or the exit.
+      <div class="hint">A notification for every new pick (or, with the retest rule below, once its retest holds), and at T1, T2, the stop or the exit.
       Entries and exits are sent as urgent.</div>
       <label class="switch"><input type="checkbox" id="alOn"> Send me alerts</label>
       <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin:4px 0 2px">
@@ -667,6 +669,10 @@
         <label class="switch adv-only"><input type="checkbox" class="alKind" value="bnf"> Bank Nifty options</label>
         <label class="switch"><input type="checkbox" class="alKind" value="results"> Results breakouts</label>
         <label class="switch adv-only"><input type="checkbox" class="alKind" value="cas"> Expiry CAS (3:15–3:40)</label></div>
+      <label class="switch"><input type="checkbox" id="alRetest"> Only after a proper retest</label>
+      <div class="hint">On: no alert when a pick is given or its entry is crossed. You get one <b>✅ Retest done</b> alert when price
+      closes past the entry, comes back to it and closes back above it in a green candle (below it in a red one for a sell), then the
+      T1 / stop / exit alerts for that trade. Trades that run away without a retest, or close back through the level, are never sent.</div>
       <label for="alVia">Send them by</label>
       <select id="alVia"><option value="ntfy">ntfy app (free, instant push notifications)</option><option value="whatsapp">WhatsApp via CallMeBot</option></select>
       <div id="alNtfy">
@@ -1626,7 +1632,7 @@ function renderBtst() {
         <span><span class="badge" style="font-size:10px;padding:1px 6px;background:${r.side === "bull" ? css("--bull") : css("--bear")};color:#fff">${r.side === "bull" ? "BUY" : "SELL"}</span> <span class="sym">${r.symbol}</span></span>
         <span class="num hide-s">${fmt(r.entry)}</span><span class="num hide-s" style="color:#e8898a">${fmt(r.sl)}</span>
         <span class="num hide-s" style="color:${css("--bull")}">${fmt(r.t1)}</span><span class="num hide-s" style="color:${css("--bull")}">${fmt(r.t2)}</span>
-        <span class="st"><span class="tst ${cls}">${r.status}</span>${r.gap_pct != null ? ` <span class="tm">gap ${r.gap_pct >= 0 ? "+" : ""}${r.gap_pct}%</span>` : ""}${tookBtn("swing", r)}</span>
+        <span class="st"><span class="tst ${cls}">${r.status}</span>${r.gap_pct != null ? ` <span class="tm">gap ${r.gap_pct >= 0 ? "+" : ""}${r.gap_pct}%</span>` : ""}${rtTag(r)}${tookBtn("swing", r)}</span>
         <span class="r" style="color:${res == null ? css("--muted") : res >= 0 ? css("--bull") : css("--bear")}">${res == null ? "—" : (res >= 0 ? "+" : "") + res + "R"}${r.result_r == null && res != null ? "*" : ""}</span></div>`;
     }).join("") : `<div class="empty">The 3:00 PM swing list is locked in here and followed for up to 10 sessions.</div>`;
 }
@@ -1682,7 +1688,7 @@ function renderBnf(x) {
   const bookHtml = bk.rows.length ? `<details class="more"><summary>Bank Nifty trades · ${sm.count} · won ${sm.wins} / lost ${sm.losses} · ${sm.total_r >= 0 ? "+" : ""}${sm.total_r}R</summary>
     ${bk.rows.slice(0, 12).map(r => { const res = r.result_r != null ? r.result_r : r.running_r;
       return `<div class="trow"><span class="tm">${istDay(r.picked_at)}</span><span><b>${esc(r.option || (r.side === "bull" ? "CE" : "PE"))}</b></span>
-        <span class="num hide-s">${n0(r.entry)}</span><span class="st"><span class="tst">${esc(r.status)}</span>${tookBtn("bnf", r)}${optLive(r)}</span>
+        <span class="num hide-s">${n0(r.entry)}</span><span class="st"><span class="tst">${esc(r.status)}</span>${rtTag(r)}${tookBtn("bnf", r)}${optLive(r)}</span>
         <span class="r" style="color:${res == null ? css("--muted") : res >= 0 ? css("--bull") : css("--bear")}">${res == null ? "—" : (res >= 0 ? "+" : "") + res + "R"}</span></div>`; }).join("")}</details>` : "";
   const wasOpen = [...el.querySelectorAll("details")].map(d => d.open);
   el.innerHTML = `<div class="pick ${bull ? "bull" : "bear"}${selected && selected[0] === "BANKNIFTY" ? " sel" : ""}" id="bnfCard" data-sym="BANKNIFTY" data-side="${bull ? "bull" : "bear"}" style="margin-bottom:14px">
@@ -1741,7 +1747,7 @@ function renderResults(x) {
     ${bk.rows.length ? `<details class="more"><summary>Results trades · ${sm.count} · won ${sm.wins} / lost ${sm.losses} · ${sm.total_r >= 0 ? "+" : ""}${sm.total_r}R</summary>
       ${bk.rows.slice(0, 15).map(r => { const res = r.result_r != null ? r.result_r : r.running_r;
         return `<div class="trow"><span class="tm">${istDay(r.picked_at)}</span><span><b>${esc(r.symbol)}</b></span><span class="num hide-s">${fmt(r.entry)}</span>
-          <span class="st"><span class="tst">${esc(r.status)}</span>${tookBtn("results", r)}</span>
+          <span class="st"><span class="tst">${esc(r.status)}</span>${rtTag(r)}${tookBtn("results", r)}</span>
           <span class="r" style="color:${res == null ? css("--muted") : res >= 0 ? css("--bull") : css("--bear")}">${res == null ? "—" : (res >= 0 ? "+" : "") + res + "R"}</span></div>`; }).join("")}</details>` : ""}</div>`;
   el.querySelectorAll("details").forEach((d, i) => { if (wasOpen[i] != null) d.open = wasOpen[i]; });
   el.querySelectorAll("canvas[data-rspark]").forEach(cv => { const k = cv.dataset.rspark; drawSpark(cv, (k[0] === "w" ? x.watch : x.picks)[+k.slice(1)]); });
@@ -1928,6 +1934,13 @@ function optOf(kind, r) {                             // the option this trade s
   if (kind === "bnf" && r.opt_strike) return { label: r.option, kind: r.opt_kind, strike: r.opt_strike, expiry: r.opt_expiry, lot: r.opt_lot, entry: r.opt_entry, sl: r.opt_sl };
   const o = (r.option && typeof r.option === "object") ? r.option : r.opt_plan;
   return o && o.strike ? o : null;
+}
+// Where the trade is in the retest check (the alert goes out only once it holds).
+const RT = { waiting: ["wait for break", ""], broke: ["broke · wait retest", ""], touched: ["retesting", ""], confirmed: ["✓ retest", "ok"],
+             ran: ["ran · no retest", "no"], failed: ["retest failed", "no"], expired: ["no retest", "no"] };
+function rtTag(r) {
+  const x = r && r.rt && RT[r.rt.state];
+  return x ? ` <span class="rtag ${x[1]}" title="Retest of the entry level: you get the alert once it holds">${x[0]}</span>` : "";
 }
 function tookBtn(kind, r) {
   const key = `${kind}|${r.picked_at}|${r.symbol}`; TOOK[key] = [kind, r];
@@ -2349,7 +2362,7 @@ function renderTrades(tv) {
         <span><span class="badge" style="font-size:10px;padding:1px 6px;background:${r.side === "bull" ? css("--bull") : css("--bear")};color:${r.side === "bull" ? "#04140c" : "#fff"}">${r.side === "bull" ? "BUY" : "SELL"}</span> <span class="sym">${r.symbol}</span></span>
         <span class="num hide-s">${fmt(r.entry)}</span><span class="num hide-s" style="color:#e8898a">${fmt(r.sl)}</span>
         <span class="num hide-s" style="color:${css("--bull")}">${fmt(r.t1)}</span><span class="num hide-s" style="color:${css("--bull")}">${fmt(r.t2)}</span>
-        <span class="st"><span class="tst ${cls(r)}">${r.status}${when ? " " + when : ""}</span>${r.last != null ? ` <span class="tm">now ${fmt(r.last)}</span>` : ""}${tookBtn("intra", r)}${r.revised ? `<span class="revised">↻ ${r.revised}</span>` : ""}</span>
+        <span class="st"><span class="tst ${cls(r)}">${r.status}${when ? " " + when : ""}</span>${r.last != null ? ` <span class="tm">now ${fmt(r.last)}</span>` : ""}${rtTag(r)}${tookBtn("intra", r)}${r.revised ? `<span class="revised">↻ ${r.revised}</span>` : ""}</span>
         <span class="r" style="color:${res == null ? css("--muted") : res >= 0 ? css("--bull") : css("--bear")}">${res == null ? "—" : (res >= 0 ? "+" : "") + res + "R"}${live ? "*" : ""}</span>
       </div>`;
     }).join("") + `<div class="hint" style="margin-top:8px;font-size:11px;color:var(--muted)">R = multiples of the risk (entry to stop). Half is booked at T1 and the stop moves to cost; the rest rides to T2. * = still open. Untriggered picks expire at 3:00 PM; open trades close at 3:15 PM.</div>`;
@@ -2905,7 +2918,7 @@ $("prefSave").onclick = async () => {
 };
 function showAlerts(a) {
   if (!a) return;
-  $("alOn").checked = a.on; $("alVia").value = a.via || "ntfy"; $("alTopic").value = a.topic || "";
+  $("alOn").checked = a.on; $("alRetest").checked = a.retest_only !== false; $("alVia").value = a.via || "ntfy"; $("alTopic").value = a.topic || "";
   document.querySelectorAll(".alKind").forEach(k => k.checked = (a.kinds || ["bnf", "swing", "intra", "results", "cas"]).includes(k.value));
   $("waPhone").value = a.phone || "";
   $("waKey").value = ""; $("waKey").placeholder = a.has_key ? "Saved (leave empty to keep it)" : "The number CallMeBot sent you";
@@ -2919,7 +2932,7 @@ $("alCopy").onclick = async () => { try { await navigator.clipboard.writeText($(
 $("alSave").onclick = async () => {
   $("alErr").style.color = ""; $("alErr").textContent = "";
   try {
-    await post("/api/alerts", { on: $("alOn").checked, kinds: [...document.querySelectorAll(".alKind:checked")].map(k => k.value), via: $("alVia").value, topic: $("alTopic").value, phone: $("waPhone").value, key: $("waKey").value });
+    await post("/api/alerts", { on: $("alOn").checked, kinds: [...document.querySelectorAll(".alKind:checked")].map(k => k.value), retest_only: $("alRetest").checked, via: $("alVia").value, topic: $("alTopic").value, phone: $("waPhone").value, key: $("waKey").value });
     await loadSettings();
     $("alErr").style.color = "var(--bull)"; $("alErr").textContent = $("alOn").checked ? "Saved. Alerts are on: tap Send test message to check." : "Saved. Alerts are off.";
   } catch (err) { $("alErr").textContent = err.message; }
