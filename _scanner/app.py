@@ -12,6 +12,7 @@ import hmac
 import io
 import json
 import secrets
+import signal
 import socket
 import struct
 import zlib
@@ -1289,6 +1290,88 @@ def bullion_loop():
 RESULTS = trades.ResultsBook(SETTINGS_DIR)             # followed for up to 25 sessions
 RESULT_PICKS = {}                                      # symbol -> (pick, daily candles) for the chart
 RES_DAILY = {}                                         # symbol -> (IST date, ~400 days of daily candles)
+RUNS_FILE = SETTINGS_DIR / "runs.json"
+
+
+def runs_read():
+    try:
+        r = json.loads(RUNS_FILE.read_text(encoding="utf-8"))
+        return r if isinstance(r, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def runs_write(runs):
+    try:
+        tmp = RUNS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(runs[-30:]), encoding="utf-8")
+        os.replace(tmp, RUNS_FILE)
+    except OSError:
+        pass
+
+
+def run_started():
+    """Note this start; returns how the previous run ended ("stopped", "watchdog" or None = crashed / killed)."""
+    runs = runs_read()
+    prev = runs[-1].get("end") if runs else "stopped"
+    runs.append({"start": HEALTH["started"], "end": None, "prev_end": prev})
+    runs_write(runs)
+    return prev
+
+
+def run_ended(how):
+    runs = runs_read()
+    if runs and runs[-1].get("start") == HEALTH["started"]:
+        runs[-1]["end"] = how
+        runs_write(runs)
+
+
+def restarts_today():
+    """[(HH:MM, how the run before it ended)] for today's starts after the first."""
+    today = datetime.now(IST).date()
+    out = []
+    for r in runs_read():
+        t = datetime.fromtimestamp(r["start"], IST)
+        if t.date() == today:
+            out.append((t.strftime("%H:%M"), r.get("prev_end")))
+    return out
+
+
+CACHE_FILE = SETTINGS_DIR / "daily-cache.pkl"
+CACHE_LOCK = threading.Lock()
+
+
+def save_daily_cache():
+    """Keep today's daily candles on disk, so a restart (every update restarts the scanner) doesn't fetch them
+    all again: with futures that was 400+ Dhan calls and a first scan of about 15 minutes (18 Dec 2026)."""
+    if DEMO:
+        return
+    today = datetime.now(IST).date()
+    with CACHE_LOCK:
+        try:
+            data = {name: {k: v for k, v in list(book.items()) if isinstance(v, tuple) and v and v[0] == today}
+                    for name, book in (("daily", DAILY), ("res", RES_DAILY))}
+            tmp = CACHE_FILE.with_suffix(".tmp")
+            with open(tmp, "wb") as f:
+                pickle.dump({"day": today, **data}, f)
+            os.replace(tmp, CACHE_FILE)
+        except (OSError, pickle.PicklingError, TypeError) as e:
+            print(f"Couldn't save the daily candles: {e}", file=sys.stderr)
+
+
+def load_daily_cache():
+    """Today's daily candles saved by the last run (nothing from an earlier day). Returns how many."""
+    try:
+        with open(CACHE_FILE, "rb") as f:
+            saved = pickle.load(f)                     # our own file, written above
+    except (OSError, ValueError, EOFError, pickle.UnpicklingError, AttributeError, KeyError, ImportError):
+        return 0
+    if not isinstance(saved, dict) or saved.get("day") != datetime.now(IST).date():
+        return 0
+    for book, name in ((DAILY, "daily"), (RES_DAILY, "res")):
+        for k, v in (saved.get(name) or {}).items():
+            book.setdefault(k, v)
+    return len(saved.get("daily") or {}) + len(saved.get("res") or {})
 RES_WAKE = threading.Event()
 RES_BT = {}                                            # "day", "cmp": the rule variants on ~2 years of history
 MIDCAP_URLS = ("https://niftyindices.com/IndexConstituent/ind_niftymidcap150list.csv",
@@ -1443,6 +1526,8 @@ def results_once():
     with LOCK:
         RESULT_PICKS.clear()
         RESULT_PICKS.update({c["symbol"]: (c, daily_of[c["symbol"]]) for c in buys + watch if c["symbol"] in daily_of})
+    if not demo:
+        save_daily_cache()
     set_state(results={"status": "done", "source": source, "universe": len(uni), "failed": failed,
                        "results_known": len(rec), "at": datetime.now(IST).strftime("%d %b %H:%M"),
                        "picks": buys[:10], "watch": watch[:10], "book": RESULTS.view(), "demo": demo,
@@ -2101,6 +2186,13 @@ def health_report():
     add = lambda name, level, text: checks.append({"name": name, "level": level, "text": text})
     up = int(now - HEALTH["started"])
     add("Server", "ok", f"Running for {up // 3600}h {up % 3600 // 60}m · version {VERSION}")
+    rs = restarts_today()
+    if rs:
+        why = {"stopped": "update or restart", "watchdog": "watchdog: scans had stopped", None: "crashed or was killed"}
+        crashed = any(e is None for _, e in rs)
+        add("Restarts today", "warn" if crashed else "ok",
+            " · ".join(f"{t} ({why.get(e, e)})" for t, e in rs[-6:]) +
+            (" · a crash or kill is often the droplet running out of memory: journalctl -u orderblock-scanner" if crashed else ""))
     if DEMO:
         add("Dhan connection", "bad", "No Dhan keys: showing DEMO data. Open Settings → Connect Dhan.")
     else:
@@ -2684,6 +2776,8 @@ def scan_once():
                       "failed": len(failed), "failed_list": failed[:10], "picks": len(top.get("picks") or []),
                       "btst": len(btst_picks), "setup": (live_rules().get("intraday") or {}).get("setup", "breakout"),
                       "options": sum(1 for c in top.get("picks") or [] if c.get("option")), "demo": demo}
+    if not demo:
+        save_daily_cache()
 
 
 INTRADAY_FROM, INTRADAY_UNTIL = "09:30", intraday.LAST_ENTRY
@@ -2828,7 +2922,7 @@ def start_scanner():
     return t
 
 
-def watchdog():
+def scan_watchdog():
     """In market hours, make sure scans keep coming (the owner saw the list stop for an hour):
       - the scanning thread died: start a new one
       - no scan finished for 25 minutes and it isn't scanning: ask for a scan now
@@ -2856,6 +2950,8 @@ def watchdog_once(now=None, exit_fn=os._exit):
         return "restarted thread"
     if now - last > 45 * 60 and now - HEALTH["started"] > 45 * 60:
         warn("watchdog", f"no scan for {int((now - last) // 60)} min; restarting the scanner")
+        if exit_fn is os._exit:
+            run_ended("watchdog")
         exit_fn(3)                                     # systemd: Restart=always
         return "restart"
     if now - last > 25 * 60 and STATE.get("status") != "scanning":
@@ -3012,15 +3108,19 @@ def problems_now(now=None):
         out["scan"] = "The scan is failing: " + str(STATE.get("message") or "see Scanner health")[:200]
     last = (HEALTH.get("scan") or {}).get("ts")
     if market_open(now) and now.strftime("%H:%M") >= "09:50" and now.strftime("%H:%M") <= "15:30":
-        mins = (time.time() - last) / 60 if last else None
-        if mins is None or mins > 30:
-            out["stale"] = (f"No scan for {int(mins)} minutes during market hours." if mins else
-                            "No scan has finished today during market hours.") + " Open Scanner health."
+        # Measured from the last scan, or from the start for a scanner that just restarted (an update restarts it,
+        # and its first scan takes a few minutes): no alarm until 30 minutes without a scan.
+        mins = (time.time() - (last or HEALTH["started"])) / 60
+        if mins > 30:
+            out["stale"] = (f"No scan for {int(mins)} minutes during market hours." if last else
+                            f"No scan has finished in the {int(mins)} minutes since the scanner started at "
+                            f"{datetime.fromtimestamp(HEALTH['started'], IST).strftime('%H:%M')}.") + " Open Scanner health."
     return out
 
 
 def watchdog():
-    """Every 5 minutes: alert once when something goes wrong, and once when it is fixed."""
+    """Every 5 minutes: alert once when something goes wrong, and once when it is fixed.
+    (Until 18 Dec 2026 this had the same name as scan_watchdog, so that one never ran and this one ran twice.)"""
     while True:
         time.sleep(5 * 60)                             # first check 5 minutes after start (the first scan runs)
         try:
@@ -3699,8 +3799,26 @@ def main():
             apply_best(json.loads((SETTINGS_DIR / "compare.json").read_text(encoding="utf-8")))
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"Couldn't apply the saved comparison: {e}", file=sys.stderr)
+    prev_end = run_started()
+
+    def on_term(*_):
+        run_ended("stopped")
+        os._exit(0)
+    try:
+        signal.signal(signal.SIGTERM, on_term)
+    except (ValueError, OSError, AttributeError):
+        pass
+    if prev_end is None and not DEMO and market_open():
+        threading.Thread(target=lambda: (time.sleep(20), alert_config() and notify.send(
+            "🚨 Scanner restarted after a crash\nIt stopped without being asked to (a crash, or the droplet ran out of "
+            "memory) and came back by itself. Scans carry on; see Scanner health.", 3, alert_extra(None, None, None))),
+            daemon=True).start()
+    if not DEMO:
+        n = load_daily_cache()
+        if n:
+            print(f"Reused {n} sets of today's daily candles from {CACHE_FILE}")
     start_scanner()
-    threading.Thread(target=watchdog, daemon=True).start()
+    threading.Thread(target=scan_watchdog, daemon=True).start()
     threading.Thread(target=token_keeper, daemon=True).start()
     threading.Thread(target=bullion_loop, daemon=True).start()
     threading.Thread(target=results_loop, daemon=True).start()
@@ -3716,6 +3834,7 @@ def main():
         print(f"  Open http://localhost:{PORT} in your browser, or close the other black window first.\n")
         if "--no-browser" not in sys.argv:
             webbrowser.open(f"http://localhost:{PORT}")
+        run_ended("stopped")
         sys.exit(1)
     url = f"http://{'localhost' if HOST in ('127.0.0.1', '0.0.0.0') else HOST}:{PORT}"
     print(f"Meridian (scanner) running at {url}" + ("   (DEMO data - click Connect Dhan on the dashboard)" if DEMO else ""))
@@ -3730,7 +3849,7 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        run_ended("stopped")
 
 
 if __name__ == "__main__":
