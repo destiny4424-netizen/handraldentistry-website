@@ -104,3 +104,34 @@ class Snapshot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OnFutures(unittest.TestCase):
+    """18 Dec 2026, owner: "use index futures and stock futures instead of equity and index itself"."""
+
+    def test_scans_read_the_futures(self):
+        m = movers.Movers(trade.D, trade.INST, lambda: datetime.now(IST), lambda: {})
+        k, f = m.universe()["SBIN"]
+        key, seg, kind = m.src("SBIN", k, f)
+        self.assertEqual((key, seg, kind), (f, "NSE_FNO", "FUTSTK"))
+        self.assertEqual(m.src("X", k, None), (k, "NSE_EQ", "EQUITY"))          # no futures: the stock
+        self.assertEqual(m.nifty_src()[2], "FUTIDX")
+        self.assertEqual(trade.scan_key("SBIN"), f)
+        self.assertEqual(trade.INST.get(trade.fut_key("NIFTY"))["kind"], "FUTIDX")
+
+    def test_breakouts_keyed_by_futures(self):
+        calls = []
+        real = trade.D.intraday
+
+        def spy(sid, seg, kind, *a):
+            calls.append((seg, kind))
+            return real(sid, seg, kind, *a)
+        m = movers.Movers(trade.D, trade.INST, lambda: datetime.now(IST), lambda: {})
+        m.universe = lambda: {"SBIN": (trade.INST.under["SBIN"], trade.fut_key("SBIN"))}
+        trade.D.intraday = spy
+        try:
+            m.scan_breakouts()
+        finally:
+            trade.D.intraday = real
+        self.assertEqual(calls, [("NSE_FNO", "FUTIDX"), ("NSE_FNO", "FUTSTK")])   # NIFTY futures, SBIN futures
+        self.assertEqual(m.c15["SBIN"][0], trade.fut_key("SBIN"))

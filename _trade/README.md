@@ -928,3 +928,21 @@ Owner: "Whenever I take trade … send me price updates of the stock or index op
   its standard sound and doesn't take a buzz pattern).
 - Account → Notifications: "Trade updates" switch, "Trade updates every (minutes)" (1–60, default 5) and
   "Send one now". Updates aren't kept in the Last alerts list (they'd fill it).
+
+## Scans on stock and index futures (18 Dec 2026)
+
+Owner: "use index futures and stock futures instead of equity and index itself".
+
+- **Stock scans** (HTF-KLB, Retest, sector surges, Scan now, News levels, the 2-day-high opening breakout, ★ Best) read
+  each F&O stock's nearest futures contract (expiry today or later): 15- and 1-minute candles, previous-day high/low
+  from the futures' own sessions. A stock without futures falls back to the stock. The "with NIFTY" check reads NIFTY
+  futures. Rows carry the futures' key, so a row's chart, live price, odds, follow-up and **Trade** button are the
+  futures (a futures ticket: one lot is a big position).
+- **Index setups** (NIFTY / BANK NIFTY) and their backtest read the index futures; the cards say "NIFTY 50 futures".
+  Index option levels use distances (risk and moves × delta), so they're unchanged.
+- **Stock options from futures levels:** `best_option(..., key)` measures from the futures' price and picks strikes at
+  the entry less the futures' premium over the stock.
+- **Meridian rows:** intraday rows get the futures key (`scan_key`); swing rows keep the stock (`swing_key_of=stock_key`),
+  as Meridian's swing list stays on the stock (see `_scanner/README.md`).
+- Still on the stock / index: the Market tab snapshot (gainers, losers, 52-week highs; the OI build-up now uses the
+  futures' own price change), the auto-trader and the ticket you open from the watchlist.

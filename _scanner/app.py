@@ -305,6 +305,10 @@ def fno_stocks():
             expiry = (row.get("SEM_EXPIRY_DATE") or "")[:10]
             if expiry >= today and (not BNF_FUT or expiry < BNF_FUT[0]):
                 BNF_FUT[:] = [expiry, row["SEM_SMST_SECURITY_ID"]]
+        elif inst == "FUTIDX" and sym.split("-")[0] == "NIFTY":
+            expiry = (row.get("SEM_EXPIRY_DATE") or "")[:10]
+            if expiry >= today and (not NIFTY_FUT or expiry < NIFTY_FUT[0]):
+                NIFTY_FUT[:] = [expiry, row["SEM_SMST_SECURITY_ID"]]
         elif row.get("SEM_INSTRUMENT_NAME") == "OPTIDX" and sym.split("-")[0] == "NIFTY":
             expiry = (row.get("SEM_EXPIRY_DATE") or "")[:10]
             if expiry >= today and (exp_n is None or expiry < exp_n):
@@ -339,6 +343,14 @@ FUTURES = {}                                           # symbol -> current-month
 ALL_EQUITY = {}                                        # every NSE EQ symbol -> security id (for the mid caps)
 INDEX_IDS = {}                                         # Market Pulse index name -> Dhan security id (IDX_I)
 BNF_FUT = []                                           # [expiry, security id] of the current Bank Nifty future
+NIFTY_FUT = []                                         # [expiry, security id] of the current NIFTY future
+# 18 Dec 2026, owner: "use index futures and stock futures instead of equity and index itself". The intraday scan
+# reads each stock's current-month futures (candles, daily levels, prices of trades) and NIFTY / BANK NIFTY futures.
+# What needs months of daily history stays on the stock / index (one futures contract only trades ~3 months): the
+# liquidity filter, the swing (BTST) list - today's candle from the futures, moved by the futures' premium - and the
+# Bank Nifty daily strategy.
+CASH_DAILY = {}                                        # symbol -> the stock's daily candles (when it has futures)
+FUT_DAILY = {}                                         # symbol -> its futures' daily candles
 # Dhan security ids of the indices (IDX_I); read from the scrip master, these are fallbacks.
 INDEXES = {"NIFTY": "13", "BANKNIFTY": "25", "INDIAVIX": "21", "SENSEX": "51"}
 BSE_IDS = {}                                           # BSE equity ids of the CAS feed stocks (for SENSEX)
@@ -664,7 +676,8 @@ def instrument_price(row, kind, m, opt, chains):
     sid = STOCK_IDS.get(row["symbol"]) or ALL_EQUITY.get(row["symbol"])
     if not sid:
         return None
-    cs = dhan_candles(sid, "5")
+    fid = FUTURES.get(row["symbol"]) if kind == "intra" else None     # intraday trades are on the futures' levels
+    cs = dhan_candles(fid, "5", "NSE_FNO", "FUTSTK") if fid else dhan_candles(sid, "5")
     time.sleep(0.25)
     return cs[-1]["c"] if cs else None
 
@@ -844,15 +857,50 @@ def fetch_stock(sym, sid, demo, keep=False):
         time.sleep(0.25)
     if not keep and not liquid_enough(liquidity(DAILY[sid][1])):
         return None, None, DAILY[sid][1]             # thin stock: skip the intraday calls
-    candles = dhan_candles(sid)
+    fid = FUTURES.get(sym)
+    rid, seg, inst = (fid, "NSE_FNO", "FUTSTK") if fid else (sid, "NSE_EQ", "EQUITY")
+    daily = DAILY[sid][1]
+    if fid:                                          # the futures: their own daily levels
+        hit = DAILY.get("FUT" + fid)
+        if not hit or hit[0] != today:
+            DAILY["FUT" + fid] = (today, dhan_daily(fid, "NSE_FNO", "FUTSTK"))
+            time.sleep(0.25)
+        CASH_DAILY[sym], FUT_DAILY[sym] = DAILY[sid][1], DAILY["FUT" + fid][1]
+        daily = FUT_DAILY[sym] or daily
+    else:
+        CASH_DAILY.pop(sym, None)
+        FUT_DAILY.pop(sym, None)
+    candles = dhan_candles(rid, TIMEFRAME, seg, inst)
     time.sleep(0.25)                                 # Dhan data API: 5 requests a second
     tf = int(TIMEFRAME)
     if tf <= BREAKOUT_TF and BREAKOUT_TF % tf == 0:
         c15 = breakout.resample(candles, BREAKOUT_TF)  # build 15m from the same data, no extra call
     else:
-        c15 = breakout.resample(dhan_candles(sid, BREAKOUT_TF), BREAKOUT_TF)
+        c15 = breakout.resample(dhan_candles(rid, BREAKOUT_TF, seg, inst), BREAKOUT_TF)
         time.sleep(0.25)
-    return candles, c15, DAILY[sid][1]
+    return candles, c15, daily
+
+
+def fut_basis(sym):
+    """The futures' premium over the stock at the last close both have (0 without futures)."""
+    cash, fut = CASH_DAILY.get(sym) or [], FUT_DAILY.get(sym) or []
+    today = analysis._day(time.time())
+    closes = {analysis._day(d["t"]): d["c"] for d in cash if analysis._day(d["t"]) < today}
+    for d in reversed(fut):
+        day = analysis._day(d["t"])
+        if day < today and day in closes:
+            return d["c"] - closes[day]
+    return 0.0
+
+
+def swing_day(sym, c5, daily=None):
+    """The swing list's daily candles: the stock's own, with today's candle from the futures moved down by the
+    futures' premium (the stock's 5-minute candles aren't fetched any more). Without futures, as before."""
+    if sym not in CASH_DAILY:
+        return with_today(daily or [], c5)
+    b = fut_basis(sym)
+    c5 = [dict(c, o=c["o"] - b, h=c["h"] - b, l=c["l"] - b, c=c["c"] - b) for c in c5] if b else c5
+    return with_today(CASH_DAILY[sym], c5)
 
 
 def fetch_market(demo):
@@ -868,7 +916,8 @@ def fetch_market(demo):
                 out[key] = (c, demo_daily(key, c) if key == "INDIAVIX" else None)
                 continue
             sid = INDEXES[key]
-            c = dhan_candles(sid, "5", "IDX_I", "INDEX")
+            fut = {"NIFTY": NIFTY_FUT, "BANKNIFTY": BNF_FUT}.get(key)
+            c = dhan_candles(fut[1], "5", "NSE_FNO", "FUTIDX") if fut else dhan_candles(sid, "5", "IDX_I", "INDEX")
             time.sleep(0.25)
             daily = None
             if key == "INDIAVIX":
@@ -977,8 +1026,9 @@ def nifty_gex(demo, spot):
     return g
 
 
-def option_plan(sym, sid, side, plan, spot, demo):
-    """Call (buy) or put (sell) to trade instead of the stock, with entry/SL/targets."""
+def option_plan(sym, sid, side, plan, spot, demo, on_fut=False):
+    """Call (buy) or put (sell) to trade instead of the stock, with entry/SL/targets.
+    on_fut: the plan's levels are the futures' (spot is then the futures' price)."""
     kind = "CE" if side == "bull" else "PE"
     today = datetime.now(IST).date()
     try:
@@ -1005,11 +1055,13 @@ def option_plan(sym, sid, side, plan, spot, demo):
         if not expiry:
             return None
         strikes = sorted({k for (k, t) in chains[expiry] if t == kind})
-        near = options.strikes_near(strikes, plan["entry"], kind)
         data = option_chain(sid, expiry)
         if not data:
             return None
-        spot = float(data.get("last_price") or spot)
+        stock = float(data.get("last_price") or 0)
+        basis = (spot - stock) if on_fut and spot and stock else 0   # futures levels: strikes at entry less the premium
+        near = options.strikes_near(strikes, plan["entry"] - basis, kind)
+        spot = spot if basis else (stock or spot)
         got = [(k, options.from_chain(data, kind, k)) for k in near]
         got = [(k, o) for k, o in got if o]
         best = next(((k, o) for k, o in got if options.usable(o)), got[0] if got else None)
@@ -1889,7 +1941,10 @@ def opening_volumes(sym, sid, setup, demo):
         if demo:
             c5 = demo_candles(sym)
         else:
-            c5 = dhan_range(sid, datetime.now(IST).date() - timedelta(days=30), datetime.now(IST).date() - timedelta(days=1))
+            fid = FUTURES.get(sym)
+            c5 = (dhan_range(fid, datetime.now(IST).date() - timedelta(days=30), datetime.now(IST).date() - timedelta(days=1),
+                             "5", "NSE_FNO", "FUTSTK") if fid else
+                  dhan_range(sid, datetime.now(IST).date() - timedelta(days=30), datetime.now(IST).date() - timedelta(days=1)))
             time.sleep(0.25)
         hit = (today, {s: orb.opening_volumes(c5, kk) for s, kk in orb.ORB_MINUTES.items()})
         OPEN_VOL[sid] = hit
@@ -2237,7 +2292,7 @@ def scan_once():
             warn(sym, e)
             failed.append(sym)
             continue
-        liq_of[sym] = liquidity(daily)
+        liq_of[sym] = liquidity(CASH_DAILY.get(sym) or daily)    # the stock's own volume
         if candles is None:
             thin.append(sym)
             set_state(scanned=n)
@@ -2366,7 +2421,7 @@ def scan_once():
     btst_from = "11:00"
     btst_open = demo or session_time >= btst_from
     btst_picks, skipped, btst_caution = [], [], ""
-    swing_daily = {s: with_today(daily_by[s], candles_by[s]) for s in results if s in daily_by}
+    swing_daily = {s: swing_day(s, candles_by[s], daily_by[s]) for s in results if s in daily_by}
     if btst_open:
         nifty_d = nifty_daily(demo, idx)
         srules = live_rules().get("btst")
@@ -2453,7 +2508,8 @@ def scan_once():
         add_event_info(c, ev, demo)
         key = (day_s, c["symbol"], c["side"])
         if key not in OPTION_PLANS:                    # worked out once, when first picked
-            OPTION_PLANS[key] = option_plan(c["symbol"], STOCK_IDS.get(c["symbol"]), c["side"], c["plan"], c["price"], demo)
+            OPTION_PLANS[key] = option_plan(c["symbol"], STOCK_IDS.get(c["symbol"]), c["side"], c["plan"], c["price"], demo,
+                                            on_fut=c["symbol"] in FUTURES)
         c["option"] = OPTION_PLANS[key]
         c["size"] = risk.size_stock(c["plan"], rcfg)
         c["opt_size"] = risk.size_option(c["option"], rcfg)
@@ -2556,8 +2612,9 @@ def track_once():
         sid = STOCK_IDS.get(sym)
         if not sid:
             continue
+        fid = FUTURES.get(sym)
         try:
-            candles_by[sym] = dhan_candles(sid)
+            candles_by[sym] = dhan_candles(fid, TIMEFRAME, "NSE_FNO", "FUTSTK") if fid else dhan_candles(sid)
         except DhanError as e:
             if e.fatal:
                 raise
@@ -2575,7 +2632,7 @@ def track_once():
         except DhanError as e:
             if e.fatal:
                 raise
-    SWINGS.update({s_: with_today((DAILY.get(STOCK_IDS.get(s_)) or (None, []))[1], cs) for s_, cs in candles_by.items()
+    SWINGS.update({s_: swing_day(s_, cs, (DAILY.get(STOCK_IDS.get(s_)) or (None, []))[1]) for s_, cs in candles_by.items()
                    if s_ in open_btst}, now)
     book_notify(SWINGS, "swing")
     with LOCK:
