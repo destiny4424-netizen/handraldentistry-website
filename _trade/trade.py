@@ -53,7 +53,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "19 Dec 2026 · Swing list on futures"
+VERSION = "19 Dec 2026 · Meridian pick alerts"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1672,6 +1672,14 @@ def best_once():
     return BEST
 
 
+def meridian_alerts():
+    """Meridian's intraday picks as app alerts: new pick, then entry triggered (owner, 19 Dec 2026)."""
+    if not (ALERTS and SCANNER):
+        return
+    for title, _ in ALERTS.check_meridian(SCANNER.view(), given.noisy(now())):
+        audit("meridian_alert", title=title)
+
+
 # ---- NIFTY / BANK NIFTY: every setup on the owner's rules, with its odds (indexsetup.py) ---------------------
 INDEX = {"rows": [], "at": None}
 INDEX_SEEN = {}                                          # alerts sent: {"day": {"sym|setup|side|time": "HH:MM"}, "_from": {day: HH:MM}}
@@ -2170,6 +2178,7 @@ def best_loop():
                 if GIVEN:                                  # the given trades' 5-minute candles, then the fresh list
                     GIVEN.update(given_mins, ltp_of)
                 best_once()
+                meridian_alerts()
                 news_retest_alerts()
                 noise_release()
         except Exception:

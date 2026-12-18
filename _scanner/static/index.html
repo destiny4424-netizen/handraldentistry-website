@@ -2918,7 +2918,7 @@ $("prefSave").onclick = async () => {
 };
 function showAlerts(a) {
   if (!a) return;
-  $("alOn").checked = a.on; $("alRetest").checked = a.retest_only !== false; $("alVia").value = a.via || "ntfy"; $("alTopic").value = a.topic || "";
+  $("alOn").checked = a.on; $("alRetest").checked = a.retest_only === true; $("alVia").value = a.via || "ntfy"; $("alTopic").value = a.topic || "";
   document.querySelectorAll(".alKind").forEach(k => k.checked = (a.kinds || ["bnf", "swing", "intra", "results", "cas"]).includes(k.value));
   $("waPhone").value = a.phone || "";
   $("waKey").value = ""; $("waKey").placeholder = a.has_key ? "Saved (leave empty to keep it)" : "The number CallMeBot sent you";

@@ -8,10 +8,12 @@
   klb, retest, sector   from the 15-minute scan of every F&O stock (movers.py)
   price     a price alert set on a chart is reached (pricealert.py)
   updates   every 5 minutes (setting) while a trade is open: buy price, price now, P&L; buzzes differently
+  meridian  a new Meridian intraday pick, and when its entry triggers (Dhan desk with the scanner only)
 
 Everything sent is also kept in a list shown in the app (Account → Notifications).
 """
 import json
+from urllib.parse import quote
 from datetime import timedelta
 import os
 import threading
@@ -25,7 +27,8 @@ KINDS = {"orders": "Orders filled or rejected", "pnl": "Loss steps and the daily
          "index": "NIFTY / BANK NIFTY setups confirmed with good or ok odds",
          "opening": "2-day-high opening breakouts at 9:25 (the 9:15 and 9:20 candles past the previous 2 days' high or low)",
          "price": "Price alerts you set on a chart (🔔)",
-         "updates": "Trade updates: buy price, price now and P&L of each open trade, every few minutes"}
+         "updates": "Trade updates: buy price, price now and P&L of each open trade, every few minutes",
+         "meridian": "Meridian intraday picks: each new pick, and when its entry triggers (entry, SL, targets, option)"}
 DEFAULTS = {"kinds": list(KINDS), "loss_step": 5000, "update_every": 5}
 UPDATE_BUZZ = [120, 80, 120, 80, 400]                    # trade updates buzz differently from the other alerts
 
@@ -143,6 +146,74 @@ class Alerts:
             return None
         d["upd"] = slot
         return self.send_update(rows, day_pnl)
+
+    # -- Meridian intraday picks (owner, 19 Dec 2026: INDIGO triggered on the scanner's Intraday list and no alert came;
+    # "Trading Desk app" + "Alert on trigger too") --------------------------------------------------------------
+    @staticmethod
+    def pick_stage(status):
+        st = str(status or "")
+        if st == "Triggered":
+            return "trig"
+        if st.startswith("Waiting") or st == "Setup":
+            return "new"
+        return "done"                                      # stopped, target hit, cancelled, closed: too late to alert
+
+    @staticmethod
+    def pick_text(r, stage):
+        """(title, body) of one Meridian pick's alert."""
+        def p(v):
+            return f"{v:,.2f}" if isinstance(v, (int, float)) else "—"
+        arrow = "▲ BUY" if r.get("side") == "BUY" else "▼ SELL"
+        t = f"T1 {p(r.get('t1'))}" + (f" · T2 {p(r.get('t2'))}" if r.get("t2") and r.get("t2") != r.get("t1") else "")
+        if stage == "trig":
+            title = f"Meridian triggered: {r['sym']} {arrow}"
+            lines = [f"Entry {p(r.get('entry'))} crossed · SL {p(r.get('sl'))} · {t}"]
+        else:
+            title = f"Meridian pick: {r['sym']} {arrow}"
+            lines = [f"Entry {p(r.get('entry'))} · SL {p(r.get('sl'))} · {t}",
+                     f"Take it only when the price {'crosses above' if r.get('side') == 'BUY' else 'breaks below'} the entry."]
+        o = r.get("opt") or {}
+        if o.get("label") and o.get("entry"):
+            lines.append(f"Option: BUY {o['label']} · Entry ~{p(o.get('entry'))} · SL {p(o.get('sl'))} · T1 {p(o.get('t1'))}"
+                         + (f" · lot {o['lot']}" if o.get("lot") else ""))
+        extra = [f"Score {int(r['score'])}" if isinstance(r.get("score"), (int, float)) else "",
+                 "against NIFTY" if r.get("nifty") == "against" else ""]
+        if any(extra):
+            lines.append(" · ".join(x for x in extra if x))
+        return title, "\n".join(lines)
+
+    def check_meridian(self, view, noisy=False):
+        """One alert when Meridian gives an intraday pick and one when its entry triggers; each once a day.
+        Market hours on weekdays only, and nothing before 10:00 (the morning noise): a pick still open at 10:00 is
+        sent then. Returns the alerts sent [(title, body)]."""
+        t = self.now()
+        rows = ((view or {}).get("intraday") or {}).get("rows") or []
+        if (not (view or {}).get("ok") or view.get("rows_old") or t.weekday() >= 5 or noisy
+                or not (9 * 60 + 15 <= t.hour * 60 + t.minute < 15 * 60 + 30)):
+            return []
+        day = t.strftime("%Y-%m-%d")
+        m = self.s.setdefault("meridian", {})
+        if m.get("day") != day:
+            m.clear()
+            m.update(day=day, seen={})
+        seen, out = m["seen"], []
+        for r in rows:
+            if not r.get("sym"):
+                continue
+            k = f"{r['sym']}|{r.get('side')}"
+            stage, prev = self.pick_stage(r.get("status")), seen.get(k)
+            if stage == "done":
+                seen.setdefault(k, "done")
+                continue
+            if prev == stage or prev in ("trig", "done"):
+                continue
+            seen[k] = stage
+            title, body = self.pick_text(r, stage)
+            self.notify("meridian", title, body, "/#intraday/" + quote(r["sym"], safe=""), tag=f"meridian-{k}")
+            out.append((title, body))
+        if out:
+            self.save()
+        return out
 
     # -- checks -----------------------------------------------------------------------------------
     def check_orders(self, orders, names):

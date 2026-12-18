@@ -849,6 +849,14 @@ function check(ok, what) {
     const rtCard = await page.waitForSelector(`#scBody .sc-row[data-sym="${rt.sym}"].focus`, {timeout: 30000}).then(() => true, () => false);
     check(rtCard, `alert tap: a retest alert opens the Retest list on that stock (${rt.sym}), highlighted`);
   }
+  const mp = await page.evaluate(() => api('/api/screener').then(v => ((v.intraday || {}).rows || [])[0]));
+  if (mp) {
+    await page.evaluate(sym => route('#intraday/' + sym), mp.sym);
+    const mCard = await page.waitForSelector(`#scBody .sc-row[data-sym="${mp.sym}"].focus`, {timeout: 30000}).then(() => true, () => false);
+    check(mCard, `alert tap: a Meridian pick alert opens the Intraday list on that stock (${mp.sym}), highlighted`);
+  }
+  const pk = await page.evaluate(() => api('/api/push'));
+  check(pk.kinds && pk.kinds.meridian && pk.settings.kinds.includes('meridian'), 'alerts: Meridian intraday picks have their own switch, on by default');
   const ord = await page.evaluate(() => api('/api/orders').then(v => (v.orders || [])[0]));
   if (ord) {
     await page.evaluate(id => route('#orders/' + id), ord.orderId);

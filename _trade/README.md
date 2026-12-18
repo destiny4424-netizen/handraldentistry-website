@@ -929,6 +929,24 @@ Owner: "Whenever I take trade … send me price updates of the stock or index op
 - Account → Notifications: "Trade updates" switch, "Trade updates every (minutes)" (1–60, default 5) and
   "Send one now". Updates aren't kept in the Last alerts list (they'd fill it).
 
+## Meridian intraday picks as app alerts (19 Dec 2026)
+
+Owner: INDIGO showed "Triggered" on the Intraday list and no alert came. They chose: alerts in this app, and an
+alert when the entry triggers too.
+
+- Every minute in market hours the desk reads Meridian's Intraday list (Screener → Intraday) and sends:
+  - **Meridian pick: INDIGO ▲ BUY** when a pick is given: entry, SL, T1/T2, "take it only when the price crosses the
+    entry", the option to buy (entry, SL, T1, lot), the scanner's score and "against NIFTY" if so;
+  - **Meridian triggered: INDIGO ▲ BUY** when its entry is crossed, with the same levels and option.
+- Each once a day per stock and side, remembered across restarts. A pick that has already finished (stop, target,
+  cancelled, closed) is not sent. Weekdays 9:15–3:30 only, and nothing before 10:00 (morning noise): a pick still
+  open at 10:00 is sent then.
+- Tapping it opens Screener → Intraday on that stock, highlighted.
+- Account → Notifications: "Meridian intraday picks" switch (on).
+- Meridian's own phone alerts (ntfy) now also go out at the pick and the trigger again, plus "✅ Retest done" when the
+  entry is retested and holds. Its "Only after a proper retest" setting is now off unless turned on (see `_scanner`).
+- Only on the Dhan desk with the scanner linked; the Zerodha desk has no scanner.
+
 ## Scans on stock and index futures (18 Dec 2026)
 
 Owner: "use index futures and stock futures instead of equity and index itself".
