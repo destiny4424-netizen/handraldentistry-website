@@ -53,7 +53,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "17 Dec 2026 · Trade updates every 5 minutes"
+VERSION = "18 Dec 2026 · Scans on stock and index futures"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -256,6 +256,18 @@ def stock_key(sym):
     """The NSE (or BSE) stock a scanner symbol is, for the ticket."""
     k = INST.under.get(sym) or ""
     return k if k.startswith(("NSE_EQ:", "BSE_EQ:")) else None
+
+
+def fut_key(ul):
+    """The nearest futures contract (expiry today or later) of a stock or index symbol, or None."""
+    today = now().strftime("%Y-%m-%d")
+    return next((k for exp, k in sorted(INST.futs.get(ul) or []) if exp >= today and INST.get(k)), None)
+
+
+def scan_key(sym):
+    """What the scans read and trade for a symbol: its futures (owner, 18 Dec 2026: "use index futures and stock
+    futures instead of equity and index itself"), else the stock."""
+    return fut_key(sym) or stock_key(sym)
 
 
 def start_demo_scanner():
@@ -1152,7 +1164,7 @@ def opt_lines(rows, n=3):
     out = []
     for r in rows[:n]:
         try:
-            o = best_option(r["sym"], r["side"], {"entry": r["entry"], "sl": r["sl"], "t1": r.get("tgt") or r.get("t1")})
+            o = best_option(r["sym"], r["side"], {"entry": r["entry"], "sl": r["sl"], "t1": r.get("tgt") or r.get("t1")}, r.get("key"))
         except Exception:
             o = None
         if o and o.get("entry") and o.get("label"):
@@ -1541,7 +1553,7 @@ def build_id():
     return _BUILD["id"]
 
 
-def best_option(sym, side, c):
+def best_option(sym, side, c, key=None):
     """A call (buy) or put (sell) near the money for a setup with no option plan yet, priced from the live chain,
     plus the option wall (biggest call OI above a buy, put OI below a sell). Cached 10 minutes."""
     ck = (sym, side, c["entry"])
@@ -1558,7 +1570,12 @@ def best_option(sym, side, c):
             ch = chain(sym, expiry)
             rows = ch.get("rows") or []
             spot = ch.get("spot") or c["entry"]
-            near = sopt.strikes_near([r["strike"] for r in rows if r.get(kind)], c["entry"], kind)
+            # levels on the futures: the option moves with the stock, so measure from the futures' price and pick
+            # strikes at the entry less the futures' premium over the stock
+            fpx = ltp_of(key) if key and (INST.get(key) or {}).get("kind") in ("FUTSTK", "FUTIDX") else None
+            basis = (fpx - spot) if fpx and ch.get("spot") else 0
+            spot = spot + basis
+            near = sopt.strikes_near([r["strike"] for r in rows if r.get(kind)], c["entry"] - basis, kind)
             by = {r["strike"]: r[kind] for r in rows if r.get(kind)}
             for k in near:
                 o = by.get(k) or {}
@@ -1575,7 +1592,7 @@ def best_option(sym, side, c):
                     break
             sgn = 1 if side == "BUY" else -1
             walls = [(r[kind].get("oi") or 0, r["strike"]) for r in rows      # calls above a buy, puts below a sell
-                     if r.get(kind) and (r["strike"] - c["entry"]) * sgn > 0]
+                     if r.get(kind) and (r["strike"] - (c["entry"] - basis)) * sgn > 0]
             if plan and walls:
                 plan["wall"] = max(walls)[1]
     except Exception:
@@ -1636,7 +1653,7 @@ def best_once():
     BEST = best.build(view, m.klb if m else {}, (m.retest or {}).get("rows") if m else [], m.c15 if m else {},
                       (m.sectors or {}).get("table") if m else [], ban_list(),
                       ltp_of, now(),
-                      option_for=best_option, sector_of=sector_of, news_of=RADAR.score if RADAR else None,
+                      option_for=lambda sym, side, c: best_option(sym, side, c, c.get("key")), sector_of=sector_of, news_of=RADAR.score if RADAR else None,
                       news_trades=list(news_plans().values()) if RADAR else [])
     BEST["noise"] = bool(BEST.get("market")) and given.noisy(now())
     if GIVEN and BEST.get("market") and not BEST["noise"]:   # what's on screen now is given (from 10:00): remembered and logged
@@ -1718,10 +1735,12 @@ def index_once(alert=False):
     global INDEX
     out = []
     for ul, name in indexsetup.INDICES:
-        k = INST.under.get(ul)
+        k = fut_key(ul) or INST.under.get(ul)              # the index futures (the index itself if none)
         it = INST.get(k or "")
         if not it:
             continue
+        if it["kind"] == "FUTIDX":
+            name = f"{name} futures"
         try:
             d = candles(k, "5", back=30)
             if d.get("error"):
@@ -1830,11 +1849,13 @@ def ob_bars(k, back):
 
 def ob_universe():
     if MOVERS:
-        return {sym: k for sym, (k, _f) in MOVERS.universe().items()}
+        return {sym: (f if f and INST.get(f) else k) for sym, (k, f) in MOVERS.universe().items()}   # futures
     return {}
 
 
 def ob_daily(sym, bars):
+    if fut_key(sym):                                   # futures: their own sessions (the stock's differ by the premium)
+        return openbreak.daily_from(bars)
     hist = ((MOVERS.daily_fn() or {}) if MOVERS else {}).get(sym)
     return hist if hist and len(hist) >= 3 else openbreak.daily_from(bars)
 
@@ -1962,7 +1983,7 @@ def openbreak_once(alert=False):
                             else "held" if nstate == "hold" else "noise" if not w else "done" if done
                             else "trade" if not r["t1_at"] and OPENB_DAY.get("live") else "running")
             if r["verdict"] in ("trade", "running", "held") and OPENB_DAY.get("live"):
-                r["opt"] = best_option(sym, sg["side"], {"entry": r["entry"], "sl": r["sl"], "t1": r["t1"]})
+                r["opt"] = best_option(sym, sg["side"], {"entry": r["entry"], "sl": r["sl"], "t1": r["t1"]}, sg["key"])
             rows.append(r)
         order = {"trade": 0, "running": 1, "held": 2, "done": 3, "weak": 4, "noise": 5, "skip": 6}
         rows.sort(key=lambda r: (order.get(r.get("verdict"), 6), -(1 if r.get("sector_ok") else 0), r["sym"]))
@@ -2087,7 +2108,7 @@ def bt_run(name):
         elif name == "index":
             bars = {}
             for ul, nm in indexsetup.INDICES:
-                k = INST.under.get(ul)
+                k = fut_key(ul) or INST.under.get(ul)
                 if k:
                     job(f"{nm}: 5-minute candles")
                     bars[(ul, nm)] = ob_bars(k, 85)
@@ -2233,7 +2254,7 @@ def news_plans():
         return NEWS_PLANS["rows"]
     out, t = {}, now()
     bars_of = {sym: cl for sym, (_k, cl) in (MOVERS.c15 if MOVERS else {}).items()}
-    for row in RADAR.table(key_of=stock_key)[:20] if RADAR else []:
+    for row in RADAR.table(key_of=scan_key)[:20] if RADAR else []:       # levels from the futures' candles
         if abs(row["score"]) < 5:
             continue
         sym, top, side = row["sym"], row["top"], "BUY" if row["score"] > 0 else "SELL"
@@ -2266,7 +2287,7 @@ def news_plans():
                     "levels": lv, "watch": w, "opt": None}
     for x in [x for x in out.values() if x["verdict"] == "trade" and x["levels"]][:6]:
         try:                                           # an option for the ones worth trading (the chain is slow)
-            o = best_option(x["sym"], x["side"], x["levels"])
+            o = best_option(x["sym"], x["side"], x["levels"], x.get("key"))
             if o:
                 o.pop("wall", None)
                 x["opt"] = {k: o.get(k) for k in ("label", "key", "entry", "sl", "t1", "t2", "lot")}
@@ -3295,7 +3316,7 @@ def main():
     scan_url, scan_pw = SCANNER_URL, os.environ.get("OBS_PASSWORD") or os.environ.get("MT_SCANNER_PASSWORD", "")
     if DEMO and SCANNER_ON and not os.environ.get("MT_SCANNER_URL"):
         scan_url, scan_pw = start_demo_scanner()
-    SCANNER = screener.Scanner(scan_url, scan_pw, key_of=stock_key, opt_key_of=option_key) if SCANNER_ON else None
+    SCANNER = screener.Scanner(scan_url, scan_pw, key_of=scan_key, opt_key_of=option_key, swing_key_of=stock_key) if SCANNER_ON else None
     if DEMO and KITE:
         import mockkite
         mockkite.serve(3095)

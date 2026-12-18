@@ -41,8 +41,11 @@ def _summary(sm, backtest=False):
 class Scanner:
     STATE_EVERY, SLOW_EVERY = 20, 300                  # seconds: picks; performance and backtest
 
-    def __init__(self, url, password, key_of=lambda sym: None, opt_key_of=lambda sym, opt: None):
+    def __init__(self, url, password, key_of=lambda sym: None, opt_key_of=lambda sym, opt: None, swing_key_of=None):
+        """key_of: intraday rows (the stock's futures, 18 Dec 2026); swing_key_of: swing rows (the stock: Meridian's
+        swing list stays on the stock's daily chart)."""
         self.url, self.password, self.key_of, self.opt_key_of = url.rstrip("/"), password, key_of, opt_key_of
+        self.swing_key_of = swing_key_of or key_of
         self.cookie = ""
         self.lock = threading.Lock()
         self.state = self.perf = self.bt = self.health = None
@@ -145,8 +148,8 @@ class Scanner:
         trades = s.get("trades") or {}
         btst = s.get("btst") or {}
         intraday = [self.row(r, r, card=r.get("card")) for r in trades.get("rows") or []]
-        swing_new = [self.row(p, p.get("plan") or {}, new=True) for p in btst.get("picks") or []]
-        running = [self.row(dict(r, option=r.get("opt_plan")), r) for r in (btst.get("book") or {}).get("rows") or []
+        swing_new = [self.row(p, p.get("plan") or {}, new=True, swing=True) for p in btst.get("picks") or []]
+        running = [self.row(dict(r, option=r.get("opt_plan")), r, swing=True) for r in (btst.get("book") or {}).get("rows") or []
                    if r.get("exit_at") is None]
         perf, rep = self.perf or {}, (self.bt or {}).get("report") or {}
         today = datetime.now(IST).strftime("%Y-%m-%d")
@@ -172,7 +175,7 @@ class Scanner:
                          "job": ((self.bt or {}).get("job") or {}).get("status")},
         }
 
-    def row(self, r, plan, new=False, card=None):
+    def row(self, r, plan, new=False, card=None, swing=False):
         sym = r.get("symbol") or ""
         card = card or r
         o = r.get("option") if isinstance(r.get("option"), dict) else None
@@ -182,7 +185,7 @@ class Scanner:
                    "strike": o.get("strike"), "expiry": o.get("expiry"), "lot": o.get("lot"),
                    "entry": _num(o.get("entry")), "sl": _num(o.get("sl")), "t1": _num(o.get("t1")), "t2": _num(o.get("t2")),
                    "key": self.opt_key_of(sym, o)}
-        return {"sym": sym, "key": self.key_of(sym), "side": "BUY" if r.get("side") == "bull" else "SELL",
+        return {"sym": sym, "key": (self.swing_key_of if swing else self.key_of)(sym), "side": "BUY" if r.get("side") == "bull" else "SELL",
                 "entry": _num(plan.get("entry")), "sl": _num(plan.get("sl")), "t1": _num(plan.get("t1")), "t2": _num(plan.get("t2")),
                 "status": "Setup" if new else (r.get("status") or ""), "r": r.get("result_r"),
                 "basis": plan.get("basis") or r.get("basis") or "", "action": plan.get("action") or "", "opt": opt,

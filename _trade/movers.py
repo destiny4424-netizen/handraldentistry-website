@@ -315,6 +315,21 @@ class Movers:
             out[ul] = (k, fut)
         return out
 
+    def src(self, sym, k, fk):
+        """The contract the scans read for a stock (owner, 18 Dec 2026: "use index futures and stock futures instead of
+        equity and index itself"): its nearest futures, else the stock when it has none. -> (key, seg, kind)."""
+        for key in (fk, k):
+            it = self.INST.get(key) if key else None
+            if it:
+                return key, it["seg"], it["kind"]
+        return k, "NSE_EQ", "EQUITY"
+
+    def nifty_src(self):
+        """NIFTY's nearest futures for the "with NIFTY" check, else the index."""
+        today = self.now().strftime("%Y-%m-%d")
+        fk = next((k for exp, k in self.INST.futs.get("NIFTY", []) if exp >= today), None)
+        return self.src("NIFTY", self.INST.under.get("NIFTY"), fk)
+
     def liq_cfg(self):
         return dict(LIQ_DEFAULTS, **(self.liq_fn() or {}))
 
@@ -396,12 +411,16 @@ class Movers:
             day_hi = max(float(o.get("high") or ltp), ltp)
             day_lo = min(float(o.get("low") or ltp), ltp)
             oi = oi_pct = None
+            fpct = pct
             if fk:
                 f = fq.get(tuple(fk.split(":"))) or {}
                 oi = float(f.get("oi") or 0) or None
                 p = self.prev_oi.get(fk)
                 if oi and p:
                     oi_pct = round(100 * (oi - p) / p, 2)
+                fl, fprev = float(f.get("last_price") or 0), float((f.get("ohlc") or {}).get("close") or 0)
+                if fl and fprev:                           # build-up: the futures' own price change with its OI
+                    fpct = 100 * (fl - fprev) / fprev
             rows.append({"sym": sym, "key": k, "fut": fk, "sector": sector_of(sym), "ltp": round(ltp, 2),
                          "pct": round(pct, 2), "chg": round(chg, 2), "vol": vol,
                          "rvol": round(rvol, 2) if rvol else None,
@@ -409,7 +428,7 @@ class Movers:
                          "new_high": bool(hi52 and day_hi >= hi52), "new_low": bool(lo52 and day_lo <= lo52),
                          "from_high_pct": round(100 * (ltp - hi52) / hi52, 2) if hi52 else None,
                          "from_low_pct": round(100 * (ltp - lo52) / lo52, 2) if lo52 else None,
-                         "oi": oi, "oi_pct": oi_pct, "buildup": buildup(pct, oi_pct),
+                         "oi": oi, "oi_pct": oi_pct, "buildup": buildup(fpct, oi_pct),
                          "turnover_cr": lq["turnover_cr"], "good": lq["good"]})
         by_pct = sorted(rows, key=lambda r: -r["pct"])
         good = [r for r in rows if r["good"] is not False]           # unknown (no history yet) stays in
@@ -489,18 +508,19 @@ class Movers:
         daily = self.daily_fn() or {}
         found = []
         uni = self.universe()
-        nk = self.INST.under.get("NIFTY") if self.INST else None
-        if nk:                                          # one more request: NIFTY's direction for the checks
+        nk, nseg, nkind = self.nifty_src() if self.INST and self.INST.under.get("NIFTY") else (None, None, None)
+        if nk:                                          # one more request: NIFTY's direction for the checks (futures)
             try:
-                self.nifty15 = [c for c in _rows(self.D.intraday(nk.split(":")[1], "IDX_I", "INDEX", "15",
+                self.nifty15 = [c for c in _rows(self.D.intraday(nk.split(":")[1], nseg, nkind, "15",
                                                                  (t - timedelta(days=12)).strftime("%Y-%m-%d 09:15:00"),
                                                                  t.strftime("%Y-%m-%d %H:%M:%S"))) if c["t"] + 900 <= t.timestamp() - 15]
             except Exception:
                 self.nifty15 = []
-        for i, (sym, (k, _)) in enumerate(uni.items()):
+        for i, (sym, (k0, fk)) in enumerate(uni.items()):
             self.job = f"15-minute candles {i + 1}/{len(uni)}"
+            k, seg, kind = self.src(sym, k0, fk)          # the stock's futures
             try:
-                rows = _rows(self.D.intraday(k.split(":")[1], "NSE_EQ", "EQUITY", "15",     # 20 days: 4h ATR, 200 EMA
+                rows = _rows(self.D.intraday(k.split(":")[1], seg, kind, "15",     # 20 days: 4h ATR, 200 EMA
                                              (t - timedelta(days=20)).strftime("%Y-%m-%d 09:15:00"),
                                              t.strftime("%Y-%m-%d %H:%M:%S")))
             except Exception:
@@ -511,8 +531,13 @@ class Movers:
             self.c15[sym] = (k, closed)
             last_day = _date(closed[-1]["t"])                    # today, or the last session before it
             day = [c for c in closed if _date(c["t"]) == last_day]
-            d = [c for c in daily.get(sym) or [] if _date(c["t"]) < last_day]
-            pdh, pdl = (d[-1]["h"], d[-1]["l"]) if d else (None, None)
+            if k == k0:                                    # no futures: the stock's own daily history
+                d = [c for c in daily.get(sym) or [] if _date(c["t"]) < last_day]
+                pdh, pdl = (d[-1]["h"], d[-1]["l"]) if d else (None, None)
+            else:                                          # futures: the previous session from its own candles
+                prev = [c for c in closed if _date(c["t"]) < last_day]
+                pd_ = [c for c in prev if _date(c["t"]) == _date(prev[-1]["t"])] if prev else []
+                pdh, pdl = (max(c["h"] for c in pd_), min(c["l"] for c in pd_)) if pd_ else (None, None)
             for b in opening_range_breaks(day, pdh, pdl):
                 found.append(dict(b, sym=sym, key=k, sector=sector_of(sym), day=last_day))
         found.sort(key=lambda b: (b["at"], -abs(b["beyond_pct"])), reverse=True)
@@ -670,7 +695,8 @@ class Movers:
             for i, (sym, k, closed) in enumerate(syms):
                 self.job = f"Scan now: today's candles {i + 1}/{len(syms)}"
                 try:                                     # 1-minute candles: the forming 15 minutes are in them for sure
-                    mins = _rows(self.D.intraday(k.split(":")[1], "NSE_EQ", "EQUITY", "1",
+                    it = (self.INST.get(k) if self.INST else None) or {"seg": "NSE_EQ", "kind": "EQUITY"}
+                    mins = _rows(self.D.intraday(k.split(":")[1], it["seg"], it["kind"], "1",
                                                  today + " 09:15:00", t.strftime("%Y-%m-%d %H:%M:%S")))
                 except Exception:
                     continue

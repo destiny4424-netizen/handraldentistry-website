@@ -699,3 +699,17 @@ This is a tool for finding charts to look at. It is not trading advice.
 Intraday picks (`trades.py`, also used by the backtest) are stopped only when a 5-minute candle closes past the
 stop, and out at that close; a touch that closes back no longer counts. Before the entry, likewise, only a close
 past the stop cancels a pick. Results from before this date were worked out with touches.
+
+## Intraday scan on futures (18 Dec 2026)
+
+Owner: "use index futures and stock futures instead of equity and index itself".
+
+- Each F&O stock's intraday candles (order blocks, 15-minute breakouts, ORB opening volumes), its daily levels
+  (PDH/PDL, key levels, relative volume) and the prices of intraday trades come from its current-month futures
+  (`FUTURES`). NIFTY and BANK NIFTY 5-minute candles (market trend) come from their futures (`NIFTY_FUT`, `BNF_FUT`).
+- Intraday option plans: `option_plan(..., on_fut=True)` measures from the futures' price and picks strikes at the
+  entry less the futures' premium over the stock.
+- Still on the stock / index, because one futures contract only trades ~3 months and these need more history:
+  the liquidity filter (the stock's own volume), the swing (BTST) list (the stock's daily candles; today's candle is
+  built from the futures moved down by the premium, `swing_day`), the backtest, results and the Bank Nifty daily
+  strategy. India VIX stays the index.
