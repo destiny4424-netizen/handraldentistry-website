@@ -44,7 +44,7 @@ import notify
 import dhanpace
 import outlook
 import pulse
-import retest
+import entryretest as retest                # (not "retest": the trading desk has its own retest.py)
 import swing
 import events
 import gex
@@ -233,6 +233,7 @@ def fno_stocks():
     f = open(cache, encoding="utf-8", errors="replace", newline="")   # streamed: the file is ~30 MB
     rows = csv.DictReader(f)
     underlyings, equity, futures, names = set(), {}, {}, {}
+    fut_all = {}                                       # symbol -> every futures contract (expiry, id)
     opts, lots, comm = {}, {}, {}
     exp_n = exp_s = None                               # nearest NIFTY / SENSEX option expiry
     today = datetime.now(IST).strftime("%Y-%m-%d")
@@ -281,6 +282,8 @@ def fno_stocks():
             expiry = (row.get("SEM_EXPIRY_DATE") or "")[:10]
             if expiry >= today and (under not in futures or expiry < futures[under][0]):
                 futures[under] = (expiry, row["SEM_SMST_SECURITY_ID"])   # nearest expiry
+            if expiry >= today:
+                fut_all.setdefault(under, []).append((expiry, row["SEM_SMST_SECURITY_ID"]))
         elif row.get("SEM_SEGMENT") == "E" and row.get("SEM_SERIES") == "EQ":
             equity[sym] = row["SEM_SMST_SECURITY_ID"]
             names[sym] = (row.get("SM_SYMBOL_NAME") or row.get("SEM_CUSTOM_SYMBOL") or sym).strip()
@@ -329,6 +332,8 @@ def fno_stocks():
         raise DhanError("Couldn't find F&O stocks in Dhan's scrip master file.")
     FUTURES.clear()
     FUTURES.update({u: fid for u, (_, fid) in futures.items()})
+    FUT_LIST.clear()
+    FUT_LIST.update({u: sorted(v) for u, v in fut_all.items()})
     OPTIONS.clear()
     OPTIONS.update(opts)
     LOTS.update({u: l for u, l in lots.items() if l})
@@ -347,10 +352,13 @@ NIFTY_FUT = []                                         # [expiry, security id] o
 # 18 Dec 2026, owner: "use index futures and stock futures instead of equity and index itself". The intraday scan
 # reads each stock's current-month futures (candles, daily levels, prices of trades) and NIFTY / BANK NIFTY futures.
 # What needs months of daily history stays on the stock / index (one futures contract only trades ~3 months): the
-# liquidity filter, the swing (BTST) list - today's candle from the futures, moved by the futures' premium - and the
-# Bank Nifty daily strategy.
+# liquidity filter and the Bank Nifty daily strategy. The swing list (19 Dec 2026, owner: "use futures for the swing
+# list too") is on the futures it would hold: the nearest contract with more than SWING_ROLL_DAYS left (else next
+# month's), its daily candles continued back with the stock's moved by the premium (swing needs 60+ sessions).
 CASH_DAILY = {}                                        # symbol -> the stock's daily candles (when it has futures)
-FUT_DAILY = {}                                         # symbol -> its futures' daily candles
+FUT_SESS = {}                                          # symbol -> its nearest futures' daily candles
+FUT_LIST = {}                                          # symbol -> every futures contract [(expiry, id)], soonest first
+SWING_ROLL_DAYS = 15                                   # swing trades: a contract with more days than this to expiry
 # Dhan security ids of the indices (IDX_I); read from the scrip master, these are fallbacks.
 INDEXES = {"NIFTY": "13", "BANKNIFTY": "25", "INDIAVIX": "21", "SENSEX": "51"}
 BSE_IDS = {}                                           # BSE equity ids of the CAS feed stocks (for SENSEX)
@@ -865,11 +873,11 @@ def fetch_stock(sym, sid, demo, keep=False):
         if not hit or hit[0] != today:
             DAILY["FUT" + fid] = (today, dhan_daily(fid, "NSE_FNO", "FUTSTK"))
             time.sleep(0.25)
-        CASH_DAILY[sym], FUT_DAILY[sym] = DAILY[sid][1], DAILY["FUT" + fid][1]
-        daily = FUT_DAILY[sym] or daily
+        CASH_DAILY[sym], FUT_SESS[sym] = DAILY[sid][1], DAILY["FUT" + fid][1]
+        daily = FUT_SESS[sym] or daily
     else:
         CASH_DAILY.pop(sym, None)
-        FUT_DAILY.pop(sym, None)
+        FUT_SESS.pop(sym, None)
     candles = dhan_candles(rid, TIMEFRAME, seg, inst)
     time.sleep(0.25)                                 # Dhan data API: 5 requests a second
     tf = int(TIMEFRAME)
@@ -881,26 +889,94 @@ def fetch_stock(sym, sid, demo, keep=False):
     return candles, c15, daily
 
 
-def fut_basis(sym):
-    """The futures' premium over the stock at the last close both have (0 without futures)."""
-    cash, fut = CASH_DAILY.get(sym) or [], FUT_DAILY.get(sym) or []
+def premium(a, b):
+    """a's close less b's at the last finished session both have (daily candles), 0 if none."""
     today = analysis._day(time.time())
-    closes = {analysis._day(d["t"]): d["c"] for d in cash if analysis._day(d["t"]) < today}
-    for d in reversed(fut):
+    closes = {analysis._day(d["t"]): d["c"] for d in b or [] if analysis._day(d["t"]) < today}
+    for d in reversed(a or []):
         day = analysis._day(d["t"])
         if day < today and day in closes:
             return d["c"] - closes[day]
     return 0.0
 
 
-def swing_day(sym, c5, daily=None):
-    """The swing list's daily candles: the stock's own, with today's candle from the futures moved down by the
-    futures' premium (the stock's 5-minute candles aren't fetched any more). Without futures, as before."""
+def fut_basis(sym):
+    """The nearest futures' premium over the stock (0 without futures)."""
+    return premium(FUT_SESS.get(sym), CASH_DAILY.get(sym))
+
+
+def shifted(cs, b):
+    """Candles moved down by b."""
+    return [dict(c, o=c["o"] - b, h=c["h"] - b, l=c["l"] - b, c=c["c"] - b) for c in cs] if b else list(cs)
+
+
+def stitch(fut, base):
+    """A continuous futures daily chart: the contract's own sessions and, before its first one, the stock's (index's)
+    sessions moved up by the premium on the first day both have."""
+    if not fut:
+        return list(base or [])
+    days = {analysis._day(c["t"]): c for c in base or []}
+    first = next((c for c in fut if analysis._day(c["t"]) in days), None)
+    if not first:
+        return list(fut)
+    b = first["c"] - days[analysis._day(first["t"])]["c"]
+    f0 = analysis._day(fut[0]["t"])
+    return shifted([c for c in base if analysis._day(c["t"]) < f0], -b) + list(fut)
+
+
+def contract_daily(fid, inst="FUTSTK"):
+    """One futures contract's daily candles, fetched once a day."""
+    today = datetime.now(IST).date()
+    hit = DAILY.get("FUT" + fid)
+    if not hit or hit[0] != today:
+        DAILY["FUT" + fid] = (today, dhan_daily(fid, "NSE_FNO", inst))
+        time.sleep(0.25)
+    return DAILY["FUT" + fid][1]
+
+
+def swing_fid(sym):
+    """(expiry, id) of the futures a swing trade holds: the soonest with more than SWING_ROLL_DAYS to expiry
+    (a swing trade runs up to 10 sessions), else the last one listed."""
+    lst = FUT_LIST.get(sym) or []
+    cut = (datetime.now(IST).date() + timedelta(days=SWING_ROLL_DAYS)).isoformat()
+    return next((x for x in lst if x[0] > cut), lst[-1] if lst else None)
+
+
+def cash_day(sym, c5):
+    """The stock's daily candles with today's from the nearest futures moved down by their premium (swing trades
+    opened before 19 Dec 2026 were on the stock)."""
+    return with_today(CASH_DAILY[sym], shifted(c5, fut_basis(sym)))
+
+
+def swing_day(sym, c5, daily=None, fid=None):
+    """The swing list's daily candles, on the futures contract it would hold (fid, else swing_fid): its sessions
+    continued back with the stock's, and today's candle from the nearest futures' 5-minute candles (moved by the
+    gap between the two contracts when the swing one is next month's). Without futures (or demo): as before."""
     if sym not in CASH_DAILY:
         return with_today(daily or [], c5)
-    b = fut_basis(sym)
-    c5 = [dict(c, o=c["o"] - b, h=c["h"] - b, l=c["l"] - b, c=c["c"] - b) for c in c5] if b else c5
-    return with_today(CASH_DAILY[sym], c5)
+    fid = fid or (swing_fid(sym) or (None, None))[1]
+    if not fid:
+        return cash_day(sym, c5)
+    fd = contract_daily(fid)
+    if fid != FUTURES.get(sym):                       # next month's: today from the nearest, moved by the gap
+        c5 = shifted(c5, premium(FUT_SESS.get(sym), fd))
+    return with_today(stitch(fd, CASH_DAILY[sym]), c5)
+
+
+def swing_follow(candles_by, daily_by=None):
+    """Daily candles to follow each open swing trade on: the contract it was picked on (or the stock, for trades
+    picked before 19 Dec 2026)."""
+    out = {}
+    for r in SWINGS.open_rows():
+        s_, cs = r["symbol"], candles_by.get(r["symbol"])
+        if not cs:
+            continue
+        if s_ in CASH_DAILY and not r.get("fut_id"):
+            out[s_] = cash_day(s_, cs)
+        else:
+            out[s_] = swing_day(s_, cs, (daily_by or {}).get(s_) or (DAILY.get(STOCK_IDS.get(s_)) or (None, []))[1],
+                                fid=r.get("fut_id"))
+    return out
 
 
 def fetch_market(demo):
@@ -919,6 +995,9 @@ def fetch_market(demo):
             fut = {"NIFTY": NIFTY_FUT, "BANKNIFTY": BNF_FUT}.get(key)
             c = dhan_candles(fut[1], "5", "NSE_FNO", "FUTIDX") if fut else dhan_candles(sid, "5", "IDX_I", "INDEX")
             time.sleep(0.25)
+            if fut and key == "BANKNIFTY":             # the Bank Nifty daily strategy is on the index's history
+                out["BANKNIFTY_IDX"] = (dhan_candles(sid, "5", "IDX_I", "INDEX"), None)
+                time.sleep(0.25)
             daily = None
             if key == "INDIAVIX":
                 today = datetime.now(IST).date()
@@ -2145,7 +2224,16 @@ def nifty_daily(demo, idx):
                 raise
             warn("NIFTY daily", e)
             return []
-    return with_today(DAILY["IDXN"][1], idx.get("NIFTY", ([], None))[0])
+    c5 = idx.get("NIFTY", ([], None))[0]
+    if NIFTY_FUT:                                      # the 5-minute candles are NIFTY futures: so is the daily
+        try:
+            return with_today(stitch(contract_daily(NIFTY_FUT[1], "FUTIDX"), DAILY["IDXN"][1]), c5)
+        except DhanError as e:
+            if e.fatal:
+                raise
+            warn("NIFTY futures daily", e)
+            return DAILY["IDXN"][1]
+    return with_today(DAILY["IDXN"][1], c5)
 
 
 def swing_oi(sym, pct, demo, fid=None, inst="FUTSTK"):
@@ -2197,7 +2285,7 @@ def index_daily(key, sid, demo, c5, days=800):
 
 def bank_nifty(demo, idx, swing_daily, ev, now_ts, open_, session_time):
     """Bank Nifty option buying (monthly expiry): today's view, the trade, the book and the backtest."""
-    c5 = (idx.get("BANKNIFTY") or ([], None))[0]
+    c5 = (idx.get("BANKNIFTY_IDX") or idx.get("BANKNIFTY") or ([], None))[0]   # the index (its daily history)
     if demo and c5:                                    # make the demo Bank Nifty look like Bank Nifty
         f = 57000 / c5[0]["o"]
         c5 = [dict(x, o=x["o"] * f, h=x["h"] * f, l=x["l"] * f, c=x["c"] * f) for x in c5]
@@ -2432,14 +2520,18 @@ def scan_once():
             c = swing.analyse(s_, d_, nifty_d, None, srules, picks.sector_of(s_))
             if c:
                 cands.append(c)
+        sfut = {s_: swing_fid(s_) for s_ in swing_daily if s_ in CASH_DAILY}
         # Futures OI over 5 sessions, only for the shortlist; then score again with it.
         cands = swing.rank(cands, 15)
         final = []
         for c in cands:
-            fo = swing_oi(c["symbol"], c["pct"] if "pct" in c else 0, demo)
+            sf = sfut.get(c["symbol"])
+            fo = swing_oi(c["symbol"], c["pct"] if "pct" in c else 0, demo, sf[1] if sf else None)
             c2 = swing.analyse(c["symbol"], swing_daily[c["symbol"]], nifty_d, fo, srules, c.get("sector"))
             if c2:
                 c2["pct"] = results[c["symbol"]]["pct"]
+                if sf:                                 # the futures contract the levels are on
+                    c2["fut_id"], c2["fut_exp"] = sf[1], sf[0]
                 final.append(c2)
         btst_picks = swing.rank(final, 8)
         # Events: no new swing trade into the company's results within the holding window.
@@ -2466,7 +2558,8 @@ def scan_once():
                 c["gex"] = gx["regime"]
             if not demo:
                 c["news"] = events.stock_news(NAMES.get(c["symbol"], c["symbol"]), c["symbol"])
-            c["option"] = option_plan(c["symbol"], STOCK_IDS.get(c["symbol"]), c["side"], c["plan"], c["price"], demo)
+            c["option"] = option_plan(c["symbol"], STOCK_IDS.get(c["symbol"]), c["side"], c["plan"], c["price"], demo,
+                                      on_fut=bool(c.get("fut_id")))
             c["size"] = risk.size_stock(c["plan"], rcfg, btst=True)
             c["opt_size"] = risk.size_option(c["option"], rcfg)
             c["take"] = i < free                       # the risk engine caps open swing trades
@@ -2480,7 +2573,7 @@ def scan_once():
                     SWINGS.rows[-1]["wa"] = []
                     SWINGS.save()
                     alert("swing", notify.swing_new(c), SWINGS.rows[-1], "new")
-    SWINGS.update(swing_daily, btst_now)
+    SWINGS.update(dict(swing_daily, **swing_follow(candles_by, daily_by)), btst_now)
     book_notify(SWINGS, "swing")
     btst_state = {"open": btst_open, "from": btst_from, "picks": btst_picks, "book": SWINGS.view(),
                   "skipped": skipped, "caution": btst_caution, "kind": "swing"}
@@ -2632,8 +2725,7 @@ def track_once():
         except DhanError as e:
             if e.fatal:
                 raise
-    SWINGS.update({s_: swing_day(s_, cs, (DAILY.get(STOCK_IDS.get(s_)) or (None, []))[1]) for s_, cs in candles_by.items()
-                   if s_ in open_btst}, now)
+    SWINGS.update(swing_follow(candles_by), now)
     book_notify(SWINGS, "swing")
     with LOCK:
         for sym, cs in candles_by.items():

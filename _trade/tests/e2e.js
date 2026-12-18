@@ -534,6 +534,12 @@ function check(ok, what) {
   check(pushed.length > nPush && hist.some(h => h.title.startsWith('🔔')), `price alert: the phone is notified when the price gets there (${hist.find(h => h.title.startsWith('🔔'))?.title || 'none'})`);
   await page.click('#tabs button[data-tab="watch"]');
   await page.click('#tabs button[data-tab="account"]');
+  for (let i = 0; i < 10 && !(await page.$('#paAll .pa-item.sent')); i++) {   // redraw until the sent one shows
+    await page.waitForTimeout(1000);
+    await page.click('#tabs button[data-tab="watch"]');
+    await page.click('#tabs button[data-tab="account"]');
+    await page.waitForSelector('#paAll');
+  }
   await page.waitForFunction(() => document.querySelectorAll('#paAll .pa-item').length === 2, null, {timeout: 10000}).catch(() => {});
   const paAll = await page.$$eval('#paAll .pa-item', els => els.map(e => e.className + ': ' + e.textContent.replace(/\s+/g, ' ')));
   check(paAll.length === 2 && paAll.some(x => x.includes('sent')), `price alert: all alerts listed in Account → Notifications, the sent one marked (${paAll.join(' | ')})`);
