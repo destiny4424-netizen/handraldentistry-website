@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import notify  # noqa: E402
-import retest  # noqa: E402
+import entryretest as retest  # noqa: E402
 import trades  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))

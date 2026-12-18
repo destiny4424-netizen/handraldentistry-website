@@ -946,3 +946,6 @@ Owner: "use index futures and stock futures instead of equity and index itself".
   as Meridian's swing list stays on the stock (see `_scanner/README.md`).
 - Still on the stock / index: the Market tab snapshot (gainers, losers, 52-week highs; the OI build-up now uses the
   futures' own price change), the auto-trader and the ticket you open from the watchlist.
+
+Swing rows from Meridian (19 Dec 2026) carry the futures contract they were picked on (`fut_id`): `swing_key` gives
+that contract's key (often next month's near expiry), else the stock for trades picked before.

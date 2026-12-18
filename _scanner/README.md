@@ -738,3 +738,19 @@ Owner: "use index futures and stock futures instead of equity and index itself".
   the liquidity filter (the stock's own volume), the swing (BTST) list (the stock's daily candles; today's candle is
   built from the futures moved down by the premium, `swing_day`), the backtest, results and the Bank Nifty daily
   strategy. India VIX stays the index.
+
+## Swing list on futures (19 Dec 2026)
+
+Owner: "use futures for the swing list too".
+
+- The swing (BTST) list works out its zones and levels on the futures contract it would hold: the soonest contract
+  with more than 15 days to expiry (`SWING_ROLL_DAYS`; a swing trade runs up to 10 sessions), so in the last two
+  weeks before expiry it's next month's. Its daily chart is that contract's own sessions, continued back with the
+  stock's moved up by the premium on their first common day (`stitch`), as swing needs 60+ sessions. Today's candle
+  comes from the nearest futures' 5-minute candles (moved by the gap when the swing contract is next month's).
+- Each pick (and its trade in the book) carries `fut_id` / `fut_exp`; it's followed on that contract. Swing trades
+  picked before this change are still followed on the stock (`cash_day`). The option plan uses the futures' price.
+- The NIFTY strength check uses NIFTY futures the same way. The Bank Nifty daily strategy keeps the BANK NIFTY
+  index's own 5-minute candles (`BANKNIFTY_IDX`): its long history is the index.
+- `retest.py` (entry retest alerts) is now `entryretest.py`: the trading desk loads modules from this folder and has
+  its own `retest.py`, and the two clashed (desk Index, HTF-KLB and News showed "module 'retest' has no attribute ...").

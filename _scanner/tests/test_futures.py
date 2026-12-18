@@ -39,7 +39,7 @@ class Fetch(unittest.TestCase):
         app.dhan_daily, app.dhan_candles, app.time.sleep = self.saved[:3]
         app.FUTURES.clear(); app.FUTURES.update(self.saved[3])
         app.DAILY.clear(); app.DAILY.update(self.saved[4])
-        app.CASH_DAILY.clear(); app.FUT_DAILY.clear()
+        app.CASH_DAILY.clear(); app.FUT_SESS.clear(); app.FUT_LIST.clear()
 
     def test_reads_the_futures(self):
         app.FUTURES["SBIN"] = "F1"
@@ -58,16 +58,61 @@ class Fetch(unittest.TestCase):
 
 
 class Swing(unittest.TestCase):
-    def tearDown(self):
-        app.CASH_DAILY.clear(); app.FUT_DAILY.clear()
+    """19 Dec 2026, owner: "use futures for the swing list too"."""
 
-    def test_today_from_the_futures_moved_by_the_premium(self):
-        app.CASH_DAILY["SBIN"], app.FUT_DAILY["SBIN"] = daily([1000] * 70), daily([1005] * 70)
+    def setUp(self):
+        self.saved = (app.dhan_daily, app.time.sleep, dict(app.FUTURES), dict(app.DAILY), list(app.SWINGS.rows))
+        app.time.sleep = lambda s: None
+        self.calls = []
+        # next month's contract: 30 sessions at 1012 (the stock is at 1000, this month's futures at 1005)
+        app.dhan_daily = lambda sid, seg="NSE_EQ", inst="EQUITY", days=120: self.calls.append(sid) or daily([1012] * 30)
+        app.DAILY.clear()
+        app.CASH_DAILY["SBIN"], app.FUT_SESS["SBIN"] = daily([1000] * 70), daily([1005] * 30)
+        app.FUTURES["SBIN"] = "NEAR"
         t0 = int(datetime.now(app.IST).replace(hour=9, minute=15, second=0).timestamp())
-        c5 = [{"t": t0 + 300 * i, "o": 1010, "h": 1012, "l": 1008, "c": 1011, "v": 100} for i in range(6)]
-        d = app.swing_day("SBIN", c5)
-        self.assertEqual(len(d), 71)                                 # the stock's 70 days + today
-        self.assertEqual((d[-1]["o"], d[-1]["c"], d[-1]["h"]), (1005, 1006, 1007))   # 1010/1011/1012 less 5
+        self.c5 = [{"t": t0 + 300 * i, "o": 1010, "h": 1012, "l": 1008, "c": 1011, "v": 100} for i in range(6)]
+
+    def tearDown(self):
+        app.dhan_daily, app.time.sleep = self.saved[:2]
+        app.FUTURES.clear(); app.FUTURES.update(self.saved[2])
+        app.DAILY.clear(); app.DAILY.update(self.saved[3])
+        app.SWINGS.rows[:] = self.saved[4]
+        app.CASH_DAILY.clear(); app.FUT_SESS.clear(); app.FUT_LIST.clear()
+
+    def set_expiries(self, near_days, next_days):
+        d = datetime.now(app.IST).date()
+        app.FUT_LIST["SBIN"] = [((d + timedelta(days=near_days)).isoformat(), "NEAR"),
+                                ((d + timedelta(days=next_days)).isoformat(), "NEXT")]
+
+    def test_stitch_continues_the_futures_back(self):
+        st = app.stitch(app.FUT_SESS["SBIN"], app.CASH_DAILY["SBIN"])
+        self.assertEqual(len(st), 70)                                # 40 older stock sessions + the contract's 30
+        self.assertEqual({c["c"] for c in st}, {1005})               # the older ones moved up by the 5 premium
+
+    def test_nearest_contract_with_time_left(self):
+        self.set_expiries(25, 55)
+        self.assertEqual(app.swing_fid("SBIN")[1], "NEAR")
+        app.DAILY["FUTNEAR"] = (datetime.now(app.IST).date(), app.FUT_SESS["SBIN"])
+        d = app.swing_day("SBIN", self.c5)
+        self.assertEqual(len(d), 71)
+        self.assertEqual((d[-2]["c"], d[-1]["o"], d[-1]["c"]), (1005, 1010, 1011))    # futures prices, today as is
+
+    def test_rolls_to_next_month_near_expiry(self):
+        self.set_expiries(5, 35)                                     # this month's expires in 5 days
+        self.assertEqual(app.swing_fid("SBIN")[1], "NEXT")
+        d = app.swing_day("SBIN", self.c5)
+        self.assertEqual(self.calls, ["NEXT"])                       # next month's daily candles, once
+        self.assertEqual(d[0]["c"], 1012)                            # the stock's 1000 moved up by next month's 12
+        self.assertEqual((d[-1]["o"], d[-1]["c"]), (1017, 1018))     # today from this month's + the 7 gap
+
+    def test_old_trade_followed_on_the_stock(self):
+        self.set_expiries(25, 55)
+        app.SWINGS.rows[:] = [{"symbol": "SBIN", "exit_at": None}, ]
+        d = app.swing_follow({"SBIN": self.c5})["SBIN"]
+        self.assertEqual((d[-2]["c"], d[-1]["o"]), (1000, 1005))      # the stock's levels: futures less the 5 premium
+        app.SWINGS.rows[:] = [{"symbol": "SBIN", "exit_at": None, "fut_id": "NEXT"}]
+        d = app.swing_follow({"SBIN": self.c5})["SBIN"]
+        self.assertEqual(d[-2]["c"], 1012)                           # a new one: on its own contract
 
 
 class OptionStrikes(unittest.TestCase):

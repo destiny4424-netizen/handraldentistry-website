@@ -3,7 +3,7 @@ stop and targets frozen, and then followed candle by candle until it ends."""
 import json
 from datetime import datetime, timedelta, timezone
 
-import retest
+import entryretest as retest                # (not "retest": the trading desk has its own retest.py)
 from breakout import resample
 from market import supertrend
 
@@ -266,7 +266,8 @@ class SwingBook:
                           "t1": round(p["t1"], 2), "t2": round(p["t2"], 2), "status": "Waiting for trigger", "rt": {"state": "waiting"},
                           "triggered_at": None, "t1_at": None, "exit_at": None, "exit": None, "result_r": None,
                           "last": pick.get("price"), "zone_text": pick.get("zone_text"), "f": features(pick),
-                          "opt_plan": pick.get("option") if isinstance(pick.get("option"), dict) else None})
+                          "opt_plan": pick.get("option") if isinstance(pick.get("option"), dict) else None,
+                          "fut_id": pick.get("fut_id"), "fut_exp": pick.get("fut_exp")})
         return True
 
     def update(self, daily_by_symbol, now_ts):

@@ -135,3 +135,12 @@ class OnFutures(unittest.TestCase):
             trade.D.intraday = real
         self.assertEqual(calls, [("NSE_FNO", "FUTIDX"), ("NSE_FNO", "FUTSTK")])   # NIFTY futures, SBIN futures
         self.assertEqual(m.c15["SBIN"][0], trade.fut_key("SBIN"))
+
+    def test_swing_rows_on_their_contract(self):
+        f = trade.fut_key("SBIN")
+        self.assertEqual(trade.swing_key("SBIN", {"fut_id": f.split(":")[1]}), f)
+        self.assertEqual(trade.swing_key("SBIN", {}), trade.stock_key("SBIN"))       # picked before: the stock
+        import screener
+        sc = screener.Scanner("http://x", "", key_of=trade.scan_key, swing_key_of=trade.swing_key)
+        self.assertEqual(sc.row({"symbol": "SBIN", "side": "bull", "fut_id": f.split(":")[1]}, {}, swing=True)["key"], f)
+        self.assertEqual(sc.row({"symbol": "SBIN", "side": "bull"}, {})["key"], f)    # intraday: the nearest

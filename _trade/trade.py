@@ -53,7 +53,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "18 Dec 2026 · Scans on stock and index futures"
+VERSION = "19 Dec 2026 · Swing list on futures"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -268,6 +268,13 @@ def scan_key(sym):
     """What the scans read and trade for a symbol: its futures (owner, 18 Dec 2026: "use index futures and stock
     futures instead of equity and index itself"), else the stock."""
     return fut_key(sym) or stock_key(sym)
+
+
+def swing_key(sym, row):
+    """A Meridian swing row: the futures contract it was picked on (19 Dec 2026), else the stock (older trades)."""
+    fid = str((row or {}).get("fut_id") or "")
+    k = f"NSE_FNO:{fid}" if fid else ""
+    return k if k and INST.get(k) else stock_key(sym)
 
 
 def start_demo_scanner():
@@ -3316,7 +3323,7 @@ def main():
     scan_url, scan_pw = SCANNER_URL, os.environ.get("OBS_PASSWORD") or os.environ.get("MT_SCANNER_PASSWORD", "")
     if DEMO and SCANNER_ON and not os.environ.get("MT_SCANNER_URL"):
         scan_url, scan_pw = start_demo_scanner()
-    SCANNER = screener.Scanner(scan_url, scan_pw, key_of=scan_key, opt_key_of=option_key, swing_key_of=stock_key) if SCANNER_ON else None
+    SCANNER = screener.Scanner(scan_url, scan_pw, key_of=scan_key, opt_key_of=option_key, swing_key_of=swing_key) if SCANNER_ON else None
     if DEMO and KITE:
         import mockkite
         mockkite.serve(3095)
