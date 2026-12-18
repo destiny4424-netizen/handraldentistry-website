@@ -756,3 +756,24 @@ Owner: "use futures for the swing list too".
   index's own 5-minute candles (`BANKNIFTY_IDX`): its long history is the index.
 - `retest.py` (entry retest alerts) is now `entryretest.py`: the trading desk loads modules from this folder and has
   its own `retest.py`, and the two clashed (desk Index, HTF-KLB and News showed "module 'retest' has no attribute ...").
+
+## Restarts and the "Scanner problem" alarm (18 Dec 2026)
+
+Owner's phone, 18 Dec: "🚨 Scanner problem · No scan has finished today during market hours" at 11:19 and 12:08,
+each time followed by "back to normal".
+
+- **What was happening.** Every update restarts the scanner. With futures, its first scan has to fetch 400+ daily
+  candle sets again, which took about 15 minutes. The alarm checked 5 minutes after the start, saw no scan yet and
+  went off.
+- **Fixes:**
+  - **The alarm waits 30 minutes from the start** when there's been no scan yet. The text then gives the start time.
+  - **Today's daily candles are kept on disk** (`daily-cache.pkl` in the data folder, today's only). A restart reuses
+    them, so its first scan is about as fast as any other.
+  - **The scan watchdog runs again.** It restarts the scanning thread, or the scanner if scans stop for 45 minutes.
+    A second function with the same name had replaced it, so it never ran, and the alert watchdog ran twice.
+  - **Every start is noted in `runs.json`** with how the run before it ended:
+    - `stopped`: an update or `systemctl restart`, through SIGTERM
+    - `watchdog`
+    - nothing: it crashed or was killed, often the droplet running out of memory
+  - **Scanner health** lists today's restarts.
+  - **An alert goes out** when, in market hours, the scanner comes back after a crash.
