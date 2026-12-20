@@ -16,6 +16,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -78,7 +79,16 @@ def _ydl_opts(folder, cookies=None):
          "socket_timeout": 30, "retries": 3, "playlist_items": "1"}
     if cookies and Path(cookies).exists():
         o["cookiefile"] = str(cookies)
+    deno = deno_path()
+    if deno:                                        # YouTube's player needs JavaScript run to give out videos
+        o["js_runtimes"] = {"deno": {"path": deno}}
     return o
+
+
+def deno_path():
+    """The Deno installed next to this Python (pip package 'deno'), else one on the PATH, else None."""
+    p = Path(sys.executable).parent / "deno"
+    return str(p) if p.exists() else shutil.which("deno")
 
 
 def _site(url):
@@ -96,8 +106,9 @@ def _friendly(e, url=""):
     reason = re.sub(r"^\[[^\]]+\] [\w-]+: ", "", t)[:160]
     low, site = t.lower(), _site(url)
     if "sign in to confirm" in low or "not a bot" in low:
-        return ("YouTube asked this server to sign in (it does this to servers now and then). Add YouTube cookies in "
-                "Settings, or try again later.")
+        return ("YouTube wants this server to be signed in before it shows videos (it does this to servers in data "
+                "centres). Paste YouTube cookies in Settings (⚙︎ → Cookies; the README says how), then tap Try again. "
+                "If cookies are already there, they may have run out: export them again.")
     if site == "Instagram" and ("rate-limit" in low or "empty media response" in low or "login" in low
                                 or "http error 401" in low or "http error 403" in low or "http error 429" in low
                                 or "not granting access" in low):
