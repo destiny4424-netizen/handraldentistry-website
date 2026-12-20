@@ -52,6 +52,7 @@ SQUARE_OFF = 15 * 60 + 10            # closes at 15:15
 LOOKBACK = 14
 MIN_HISTORY = 10
 MAX_TRADES = 2
+STOP_WIDTHS = 1.0                    # the stop: this many noise widths past the boundary
 OR_BARS = 3                          # opening range 9:15-9:30
 SWEEP_BUF = 0.0005                   # stop 0.05% past the wick
 OB_BACK = 6
@@ -177,7 +178,7 @@ def replay_day(bars, history, prev_close, setup="nab"):
             ob = (bars[j][3], bars[j][2], side) if j is not None else None
             continue
         bound = up if side > 0 else lo
-        stop = bound - side * width
+        stop = bound - side * width * STOP_WIDTHS
         pos = _trade(setup, side, b, c, stop, target=c + side * 2 * abs(c - stop) if setup == "t2r" else None, level=bound)
     if pos:
         pos.update(m_out=None, out=None, exit=None, why="open", pts=None, r=None)

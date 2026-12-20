@@ -90,6 +90,15 @@ with the rules below. Positions shows its legs as SELL; the phone says `SOLD SHO
   profit factor 1.3+, worst day per lot inside the daily loss limit, no losing quarter. 5-minute candles hide spikes
   inside the candle, so real stops will fill worse than this.
 
+## Editing and deleting backtest strategies (`btconfig.py`)
+Every strategy in the Backtest tab has **✎ Edit** and **🗑 Delete**:
+- **Edit** opens its main numbers (stops, targets, entry times, trades a day …; each strategy's list is in `btconfig.py`, with
+  limits). Saved on the server (`settings.json`, `bt_params`) and used from the next run; results show "Run with your edits".
+  **Back to the original** clears them. Edits change backtests only: an edited run loads a private copy of the strategy's
+  module, so the live alerts and paper accounts keep the rules as written.
+- **Delete** removes the strategy from the tab and deletes its saved results and edits (`bt_hidden`). Deleting the day setup
+  or option selling doesn't stop their live alerts or paper trades. **Deleted strategies** at the bottom of the tab restores it.
+
 ## YouTube strategy test (`videotest.py`)
 At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' video "My High Accuracy Gold Trading Strategy"
 (the part from 33:30) on NIFTY's 5-minute index candles from Dhan (`/charts/intraday`, 85 days a request, kept in
@@ -384,6 +393,7 @@ Nothing is sent to Dhan.
 - `paper.py`: the paper trading accounts (index options, shares, stock options).
 - `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).
 - `webpush.py`: phone notifications (a copy of `_trade/webpush.py`; needs python3-cryptography, which the installer adds).
+- `btconfig.py`: the Backtest tab's editable numbers per strategy, and the private module copy an edited run uses.
 - `ema5.py`: the "5 EMA Short" from an Instagram reel, as a backtest on index candles.
 - `flowsweep.py`: the liquidity-sweep alert on the order flow (levels, rules, entry / stop-loss / 2R target, live desk).
 - `orderflow.py`: order flow / footprint (classification, candles, imbalances, profile, demo day); `stream.py`, `wsclient.py`: Dhan's live feed (copies from `_trade`).
