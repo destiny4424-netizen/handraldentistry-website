@@ -43,11 +43,22 @@ main() {
 }
 
 # Phone notifications need python3-cryptography (added for trade alerts). The app picks it up without a restart.
+# Reading strategy PDFs needs the anthropic package: kept in its own folder (/opt/index-options/venv), which the
+# app adds to its search path when a PDF is read, so no restart is needed either.
 ensure_packages() {
-  python3 -c 'import cryptography' 2>/dev/null && return 0
-  log "Installing python3-cryptography (phone notifications)"
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-cryptography >/dev/null 2>&1 \
-    || log "Could not install python3-cryptography yet; will try again in 5 minutes."
+  if ! python3 -c 'import cryptography' 2>/dev/null; then
+    log "Installing python3-cryptography (phone notifications)"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-cryptography >/dev/null 2>&1 \
+      || log "Could not install python3-cryptography yet; will try again in 5 minutes."
+  fi
+  local venv=/opt/index-options/venv
+  [ -x "$venv/bin/python" ] && "$venv/bin/python" -c 'import anthropic' 2>/dev/null && return 0
+  log "Installing the Claude package (reading strategy PDFs)"
+  python3 -c 'import ensurepip' 2>/dev/null \
+    || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv >/dev/null 2>&1
+  { [ -x "$venv/bin/pip" ] || python3 -m venv "$venv" >/dev/null 2>&1; } \
+    && "$venv/bin/pip" install --quiet anthropic >/dev/null 2>&1 \
+    || log "Could not install the Claude package yet; will try again in 5 minutes."
 }
 
 log() { echo "$*"; }

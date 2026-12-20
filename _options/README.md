@@ -127,6 +127,44 @@ own 5-minute candles from Dhan (the same cache as the day setup):
   reel's secret rules.
 - **Results** per futures lot after costs, and sized like the reel (₹2,000 risked a trade, after costs).
 
+## My strategies (`custom.py`, `pdfread.py`): build your own, or let Claude read a PDF
+At the top of the Backtest tab, switch from **Built-in strategies** to **My strategies**.
+- **＋ New strategy** opens the builder:
+  - **Candle size** 5, 10, 15, 30 or 60 minutes (made from the index's 5-minute candles), and **trades**: buy only, sell
+    only, or both. With both, the rules are written for the buy and sells use the mirror image (above ↔ below, high ↔ low,
+    green ↔ red, crosses up ↔ down, RSI 60 ↔ 40).
+  - **Entry rules**, all of which must hold on the closed signal candle (up to 12):
+    - price vs an EMA (close, or the whole candle);
+    - EMA crosses EMA (on this candle or within the last N);
+    - EMAs lined up (e.g. 9 > 21 > 50);
+    - EMA rising / falling;
+    - breakout of the previous day's high / low / close, the opening range (any number of minutes), the day's high / low so
+      far, or the last N candles' high / low (a fresh break, or already past it, with a buffer in points);
+    - RSI above / below a value;
+    - close above / below the day's average price (a VWAP stand-in: the index has no volume);
+    - candle colour and body size;
+    - N candles of one colour in a row;
+    - gap up / down at the open.
+  - **Entry** at the signal candle's close, or when one of the next N candles breaks its high (low for a sell); the time
+    window for signals.
+  - **Stop-loss** in points, % of price, × ATR 14, past the signal candle, past the last N candles' swing, or past an EMA
+    (with a buffer); trades whose risk is under / over a size can be skipped.
+  - **Target** × risk, points, % or none; stop to entry once some R up; a trailing exit (a close back across an EMA, or a stop
+    that follows the previous candle); square-off time; trades a day (one at a time).
+- **📄 From a PDF:** choose a PDF (up to 15 MB) and/or describe the setup in words, then **Read with Claude**. Claude reads the
+  text, charts and tables and answers with the setup in the builder's blocks, a short summary, what it had to assume, and
+  what can't be tested on the index (volume, open interest, news, stock picking). Its answer is checked, then opens in the
+  builder to review before saving. Usually 1-3 minutes.
+  - **Claude key (🔑):** an API key from console.anthropic.com, saved on the server (never shown again); otherwise
+    `ANTHROPIC_API_KEY` from the server's settings, or Video Notes' key if this app can read it. Anyone with the app's address
+    can use the saved key to read PDFs (not see it).
+  - The updater installs the `anthropic` package in `/opt/index-options/venv` by itself.
+- Each strategy card: **Run** on the index chosen at the top, **✎ Edit** (saving changed rules clears the old results),
+  **⧉ Copy**, **🗑 Delete**. Results per futures lot after costs (brokerage, STT, charges, 1 point of slippage each way):
+  buys and sells apart, equity curve, by year, every trade with its best point on the way. A candle that reaches both the stop
+  and the target counts as the stop. Indicators carry on from day to day.
+- Saved in `strategies.json` in the data folder; results in `custom-<id>-<index>.json`. Tests only: no orders, no alerts.
+
 ## Phone app and trade alerts
 - **Install it like the Trading Desk:** on iPhone, open the app's address in Safari, tap Share → **Add to Home Screen**.
   The gold bell-curve icon then sits beside the Handral Desk icon. The app opens full-screen from it.
@@ -395,6 +433,7 @@ Nothing is sent to Dhan.
 - `webpush.py`: phone notifications (a copy of `_trade/webpush.py`; needs python3-cryptography, which the installer adds).
 - `btconfig.py`: the Backtest tab's editable numbers per strategy, and the private module copy an edited run uses.
 - `ema5.py`: the "5 EMA Short" from an Instagram reel, as a backtest on index candles.
+- `custom.py`: My strategies (the builder's rules, the engine and its backtest); `pdfread.py`: Claude reading a strategy PDF.
 - `flowsweep.py`: the liquidity-sweep alert on the order flow (levels, rules, entry / stop-loss / 2R target, live desk).
 - `orderflow.py`: order flow / footprint (classification, candles, imbalances, profile, demo day); `stream.py`, `wsclient.py`: Dhan's live feed (copies from `_trade`).
 - `gex.py`: dealer gamma (a copy of `_scanner/gex.py`'s analysis, so this app stands alone).

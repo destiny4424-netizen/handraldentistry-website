@@ -1,0 +1,187 @@
+"""Reading a trading setup out of a PDF (or a description in words) with Claude, as a strategy for custom.py.
+
+Claude gets the PDF and the list of building blocks the backtester has, and answers with the strategy in those
+blocks, a short summary, what it had to assume (the PDF didn't say), and what it couldn't express (so the owner
+knows the test is not the whole setup). Its answer is checked by custom.clean before anyone sees it, and opens
+in the strategy editor for the owner to review before saving.
+
+The key: saved in Settings (Backtest → My strategies), else ANTHROPIC_API_KEY. The anthropic package is looked
+for in the usual places and in /opt/index-options/venv (installed there by deploy/update.sh).
+"""
+import base64
+import glob
+import json
+import os
+import re
+import sys
+
+import custom
+
+MODEL = "claude-opus-5-5"
+MAX_TOKENS = 32000
+MAX_PDF = 15 * 1024 * 1024
+VENV = os.environ.get("OPT_PYLIB_VENV", "/opt/index-options/venv")
+
+
+class ReadError(Exception):
+    pass
+
+
+SYSTEM = """You turn a trading setup (from a PDF, notes or a description) into a strategy that a backtester can run on \
+the Indian index NIFTY 50 or BANK NIFTY, using only the building blocks below. Read everything given, including charts \
+and tables in the PDF.
+
+The backtester trades the index price itself (per futures lot), on candles of 5, 10, 15, 30 or 60 minutes built from \
+5-minute candles, 09:15 to 15:30 IST. The index has no volume, so volume rules can't be tested; the day's average \
+price (typical price averaged over the day's candles) stands in for VWAP.
+
+Answer with ONE JSON object and nothing else:
+{
+  "summary": "2-4 plain sentences: what the setup is, in the PDF's terms",
+  "assumptions": ["each thing you had to choose because the document doesn't say it (e.g. 'No stop given: used the signal candle')"],
+  "not_testable": ["each rule in the document the building blocks can't express (e.g. volume, options OI, news, stock selection)"],
+  "strategy": {
+    "name": "short name", "notes": "the setup in the document's words, briefly",
+    "tf": 5|10|15|30|60,
+    "side": "long"|"short"|"both",
+    "conditions": [ ...all must hold on the closed signal candle... ],
+    "entry": {"mode": "close"|"break", "valid": candles, "from": "HH:MM", "until": "HH:MM"},
+    "stop": {"type": "points"|"pct"|"atr"|"signal"|"swing"|"ema", "value": number, "n": candles, "period": ema, "buffer": points, "min_risk": points or 0, "max_risk": points or 0},
+    "target": {"type": "r"|"points"|"pct"|"none", "value": number},
+    "manage": {"breakeven_r": R or 0, "trail": "none"|"ema"|"candle", "trail_period": ema},
+    "session": {"square_off": "HH:MM", "max_trades": number}
+  }
+}
+
+Conditions (write them for the BUY side when side is "both"; the backtester mirrors them for sells: above/below, \
+high/low, green/red, up/down swap and RSI 60 becomes 40. For a short-only setup, set side "short" and write them as \
+the short rules):
+- {"kind": "price_ema", "period": n, "op": "above"|"below", "price": "close"|"low"|"high"}  (price "low" + "above" = the whole candle is above the EMA)
+- {"kind": "ema_cross", "fast": n, "slow": n, "dir": "up"|"down", "within": candles}  (fast crossed slow on this candle, or within the last N)
+- {"kind": "ema_order", "periods": [9, 21, 50], "dir": "up"|"down"}  (up = shortest EMA on top: 9 > 21 > 50)
+- {"kind": "ema_slope", "period": n, "dir": "up"|"down", "bars": candles}
+- {"kind": "breakout", "level": "pdh"|"pdl"|"pdc"|"orh"|"orl"|"dayhigh"|"daylow"|"nhigh"|"nlow", "dir": "up"|"down", "mode": "cross"|"beyond", "n": candles (nhigh/nlow), "minutes": opening-range minutes (orh/orl), "buffer": points}
+  (pdh/pdl/pdc = previous day's high/low/close; orh/orl = opening range; dayhigh/daylow = day's high/low before this candle; nhigh/nlow = high/low of the previous N candles. "cross" = closes past it on this candle; "beyond" = is past it)
+- {"kind": "rsi", "period": n, "op": "above"|"below", "value": 1-99}
+- {"kind": "vwap", "op": "above"|"below"}
+- {"kind": "candle", "color": "green"|"red"|"any", "body_pct": 0-100}  (body as % of the candle's range)
+- {"kind": "streak", "color": "green"|"red", "count": 2-10}  (this and the previous candles, same day)
+- {"kind": "gap", "dir": "up"|"down", "pct": percent}  (the day's open vs the previous close)
+
+Entry "close" = at the signal candle's close. "break" = a stop order at the signal candle's high (low for a sell), \
+filled if one of the next "valid" candles reaches it. Stops: "signal" = past the signal candle (+buffer); "swing" = \
+past the lowest low (highest high) of the last n candles; "ema" = past EMA period; "atr" = value × ATR 14. Target "r" = \
+value × the risk. Prefer the document's own numbers; when it gives none, choose common, reasonable values and list \
+them in assumptions. Keep to at most 8 conditions. Times are IST."""
+
+
+def _sdk():
+    try:
+        import anthropic                                      # noqa: F401
+        return anthropic
+    except ImportError:
+        pass
+    for p in sorted(glob.glob(os.path.join(VENV, "lib", "python3*", "site-packages"))):
+        if p not in sys.path:
+            sys.path.append(p)
+    try:
+        import anthropic
+        return anthropic
+    except ImportError:
+        raise ReadError("The Claude package isn't installed on the server yet. The updater installs it within "
+                        "5 minutes; try again then.") from None
+
+
+def pdf_ok(data):
+    if not data:
+        return "The file is empty."
+    if len(data) > MAX_PDF:
+        return "The PDF is over 15 MB. Send a smaller one (or only the pages with the setup)."
+    if not data[:1024].lstrip().startswith(b"%PDF"):
+        return "That file isn't a PDF."
+    return None
+
+
+def content(pdf=None, text="", filename=""):
+    blocks = []
+    if pdf:
+        blocks.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                                      "data": base64.b64encode(pdf).decode()},
+                       "title": (filename or "setup.pdf")[:120]})
+    ask = "Turn the trading setup in this document into a strategy for the backtester."
+    if text.strip():
+        ask = ("Turn this trading setup into a strategy for the backtester." if not pdf else ask) + \
+              "\n\nThe owner's notes:\n" + text.strip()[:20000]
+    blocks.append({"type": "text", "text": ask})
+    return blocks
+
+
+def parse(text):
+    """The JSON object in Claude's answer (allowing a code fence or words around it)."""
+    t = text.strip()
+    m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", t, re.S)
+    if m:
+        t = m.group(1)
+    a, b = t.find("{"), t.rfind("}")
+    if a < 0 or b <= a:
+        raise ReadError("Claude's answer couldn't be read. Try again.")
+    try:
+        return json.loads(t[a:b + 1])
+    except ValueError:
+        raise ReadError("Claude's answer couldn't be read. Try again.") from None
+
+
+def result(obj, filename=""):
+    """Claude's answer → {spec, problems, summary, assumptions, not_testable}, checked."""
+    if not isinstance(obj, dict):
+        raise ReadError("Claude's answer couldn't be read. Try again.")
+    raw = obj.get("strategy") if isinstance(obj.get("strategy"), dict) else obj
+    spec, problems = custom.clean(raw)
+    if filename and not spec["source"]:
+        spec["source"] = "PDF: " + filename[:120]
+    lst = lambda k: [str(x).strip()[:400] for x in (obj.get(k) or []) if str(x).strip()][:20]   # noqa: E731
+    return {"spec": spec, "problems": problems, "summary": str(obj.get("summary") or "").strip()[:2000],
+            "assumptions": lst("assumptions"), "not_testable": lst("not_testable"), "rules": custom.describe(spec)}
+
+
+def read(key, pdf=None, text="", filename="", base_url=None, model=MODEL):
+    if not key:
+        raise ReadError("Add a Claude API key first (the 🔑 button above).")
+    anthropic = _sdk()
+    client = anthropic.Anthropic(api_key=key, base_url=base_url or None, max_retries=2, timeout=600)
+    try:
+        with client.beta.messages.stream(
+            model=model,
+            max_tokens=MAX_TOKENS,
+            system=SYSTEM,
+            messages=[{"role": "user", "content": content(pdf, text, filename)}],
+            output_config={"effort": "high"},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",                              # if a safety check declines, another model answers
+        ) as stream:
+            msg = stream.get_final_message()
+    except anthropic.AuthenticationError:
+        raise ReadError("Claude rejected the API key. Check it (🔑).") from None
+    except anthropic.PermissionDeniedError as e:
+        raise ReadError(f"The Claude key isn't allowed to do this: {e.message}") from None
+    except anthropic.NotFoundError:
+        raise ReadError(f"Claude doesn't know the model '{model}'.") from None
+    except anthropic.RateLimitError:
+        raise ReadError("Claude is busy or the account's limit is reached. Try again in a few minutes.") from None
+    except anthropic.BadRequestError as e:
+        m = e.message
+        if "credit" in m.lower():
+            m = "The Claude account has run out of credit. Add credit at console.anthropic.com."
+        raise ReadError(f"Claude couldn't read this: {m}") from None
+    except anthropic.APIStatusError as e:
+        raise ReadError(f"Claude had a problem ({e.status_code}). Try again later.") from None
+    except anthropic.APIConnectionError:
+        raise ReadError("Couldn't reach Claude. Try again later.") from None
+    if msg.stop_reason == "refusal":
+        raise ReadError("Claude declined to read this document.")
+    if msg.stop_reason == "max_tokens":
+        raise ReadError("Claude's answer was too long to finish. Try a shorter document.")
+    text_out = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+    out = result(parse(text_out), filename)
+    out["by"] = f"Claude · {getattr(msg, 'model', model)}"
+    return out
