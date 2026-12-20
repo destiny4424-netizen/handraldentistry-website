@@ -79,13 +79,19 @@ If a link arrives inside some text ("Check this out https://…"), the app picks
   with under 3 GB, such as the 1 GB droplet. "Good (small)", about 1 GB and better with Indian languages, on
   bigger ones. The model is loaded for each video and let go afterwards, so the memory goes back to the
   other apps. It downloads (0.1–0.5 GB) the first time it is used. A reel takes well under a minute.
-- **Cookies:** YouTube often asks servers in data centres to "sign in to confirm you're not a bot", and
-  Instagram and Facebook need a sign-in for many videos. If a link fails like that:
-  1. On your computer, sign in to the site in Chrome or Firefox.
-  2. Install the extension "Get cookies.txt LOCALLY" and export the cookies for that site.
-  3. Paste the file into Settings → Cookies.
+- **Cookies:** YouTube asks servers in data centres to "sign in to confirm you're not a bot", and the droplet
+  gets this for most YouTube videos. Instagram and Facebook also need a sign-in for many videos. Cookies let
+  the app sign in as you. This needs a computer, once:
+  1. Use a spare Google or Instagram account if you have one: the server acts as that account.
+  2. In Chrome on the computer, install the extension **Get cookies.txt LOCALLY**.
+  3. Open a **new Incognito window** and sign in to youtube.com (or instagram.com) there. Click the extension
+     (allow it in Incognito under Manage extensions → Details), then **Export**.
+  4. Close the Incognito window **without signing out**. YouTube changes the cookies of a window that stays
+     open, and signing out ends them.
+  5. Open the exported file, copy all of it, and paste it into Video Notes → ⚙︎ → Cookies → Save. Cookies for
+     YouTube and Instagram can be pasted one after the other in the same box.
 
-  Use a spare account if you can: the server acts as that account when it downloads.
+  Cookies last weeks to months. When a site asks to sign in again, export new ones the same way.
 
 **Anyone with the address can open the app (no sign-in), as with the other droplet apps.** Anyone with it can
 also make notes, which use the Claude key, up to the daily limit. They can't read the key.

@@ -3,3 +3,5 @@
 yt-dlp[default,curl-cffi]
 anthropic>=2.19
 faster-whisper>=1.2
+# Deno: the JavaScript runtime yt-dlp needs to fetch YouTube videos (it ships as a pip package)
+deno
