@@ -133,6 +133,23 @@ class App(unittest.TestCase):
         self.assertEqual(server.time_link("https://youtube.com/shorts/abc_D-1?si=x", 7),
                          "https://www.youtube.com/watch?v=abc_D-1&t=7s")
 
+        # Rename: shown in the list, the report and the download; empty goes back to the video's title
+        st, sm = self.call(f"/api/jobs/{j['id']}/rename", {"title": "  My   reel <b> "})
+        self.assertEqual((st, sm["title"]), (200, "My reel <b>"))
+        self.assertIn("<h1>My reel &lt;b&gt;</h1>", self.call(f"/api/jobs/{j['id']}/report", raw=True)[1])
+        self.assertTrue(self.call(f"/api/jobs/{j['id']}/text", raw=True)[1].startswith("My reel <b>\n"))
+        self.assertEqual(self.call(f"/api/jobs/{j['id']}/rename", {"title": ""})[1]["title"], "Coloured test card")
+        self.assertEqual(self.call("/api/jobs/nope/rename", {"title": "x"})[0], 404)
+
+        # Deleting a note while it is being made doesn't stop the next one
+        st, gone = self.call("/api/jobs", {"url": self.video_url})
+        time.sleep(0.3)
+        self.assertEqual(self.call(f"/api/jobs/{gone['id']}/delete", {})[0], 200)
+        st, nxt = self.call("/api/jobs", {"url": self.video_url})
+        self.assertEqual(self.wait(nxt["id"])["status"], "done")
+        self.assertFalse((Path(TMP) / "jobs" / gone["id"]).exists())
+        self.call(f"/api/jobs/{nxt['id']}/delete", {})
+
         # Wrong key: a clear error, and Try again works once fixed
         self.call("/api/settings", {"anthropic_key": "bad"})
         self.call(f"/api/jobs/{j['id']}/reanalyse", {})

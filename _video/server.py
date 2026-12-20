@@ -99,10 +99,21 @@ def save_job(job):
     save_json(job_dir(job["id"]) / "job.json", job)
 
 
+class Deleted(Exception):
+    """The job was deleted while it was being worked on."""
+
+
 def update(job, **kw):
     with LOCK:
+        if job.get("status") == "deleted":
+            raise Deleted()
         job.update(kw)
         save_job(job)
+
+
+def job_title(j):
+    """The name the person gave the notes, else the report's title, else the video's."""
+    return j.get("title") or (j.get("report") or {}).get("title") or (j.get("info") or {}).get("title") or ""
 
 
 def load_jobs():
@@ -132,7 +143,7 @@ def summary(j):
     rep = j.get("report") or {}
     thumb = j["frames"][0]["file"] if j.get("frames") else None
     return {"id": j["id"], "url": j["url"], "created": j.get("created"), "status": j["status"],
-            "stage": j.get("stage"), "error": j.get("error"), "title": rep.get("title") or info.get("title"),
+            "stage": j.get("stage"), "error": j.get("error"), "title": job_title(j),
             "site": info.get("extractor_key"), "duration": info.get("duration"), "thumb": thumb}
 
 
@@ -192,11 +203,20 @@ def worker():
                 analyse_job(j)
             else:
                 run_job(j)
+        except Deleted:
+            shutil.rmtree(job_dir(jid), ignore_errors=True)   # anything written after the delete
         except (pipeline.VideoError, analyse.AnalyseError) as e:
-            update(j, status="error", stage="Stopped", error=str(e))
+            fail(j, str(e))
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
-            update(j, status="error", stage="Stopped", error=f"Something went wrong: {e}"[:400])
+            fail(j, f"Something went wrong: {e}"[:400])
+
+
+def fail(j, error):
+    try:
+        update(j, status="error", stage="Stopped", error=error)
+    except (Deleted, OSError):
+        shutil.rmtree(job_dir(j["id"]), ignore_errors=True)
 
 
 # ── The report as HTML ───────────────────────────────────────────────────────────────────────
@@ -248,7 +268,7 @@ def report_html(j, inline=False):
     meta = [x for x in (info.get("uploader") or info.get("channel"), info.get("extractor_key"),
                         fmt_time(info["duration"]) if info.get("duration") else None,
                         f"spoken in {rep['language']}" if rep.get("language") not in (None, "", "none", "unknown") else None) if x]
-    out = [f'<article class="vn-report"><h1>{e(rep.get("title") or info.get("title") or "Video")}</h1>',
+    out = [f'<article class="vn-report"><h1>{e(job_title(j) or "Video")}</h1>',
            f'<div class="meta">{" · ".join(e(str(m)) for m in meta)}<br>'
            f'<a href="{e(url)}" target="_blank" rel="noopener">{e(url)}</a></div>']
     if rep.get("summary"):
@@ -288,7 +308,7 @@ def report_html(j, inline=False):
 
 
 def report_page(j):
-    title = html.escape((j.get("report") or {}).get("title") or "Video notes")
+    title = html.escape(job_title(j) or "Video notes")
     return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,'
             f'initial-scale=1"><title>{title}</title><style>body{{margin:24px 16px;background:#fff}}{REPORT_CSS}'
             f'</style></head><body>{report_html(j, inline=True)}</body></html>')
@@ -296,7 +316,7 @@ def report_page(j):
 
 def report_text(j):
     rep = j.get("report") or {}
-    lines = [rep.get("title", ""), (j.get("info") or {}).get("webpage_url") or j["url"], ""]
+    lines = [job_title(j), (j.get("info") or {}).get("webpage_url") or j["url"], ""]
     if rep.get("summary"):
         lines += ["SUMMARY", rep["summary"], ""]
     if rep.get("key_points"):
@@ -383,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(409, {"error": "The report isn't ready yet."})
         if what == "report":
             return self.send(200, report_html(j), "text/html; charset=utf-8")
-        name = re.sub(r"[^\w\- ]+", "", (j["report"].get("title") or "video notes"))[:60].strip() or "video notes"
+        name = re.sub(r"[^\w\- ]+", "", job_title(j) or "video notes")[:60].strip() or "video notes"
         if what == "text":
             return self.send(200, report_text(j), "text/plain; charset=utf-8")
         return self.send(200, report_page(j), "text/html; charset=utf-8",
@@ -409,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
             except pipeline.VideoError as e:
                 return self.send(400, {"error": str(e)})
             return self.send(202, summary(new_job(url)))
-        m = re.fullmatch(r"/api/jobs/([\w-]+)/(retry|reanalyse|delete)", path)
+        m = re.fullmatch(r"/api/jobs/([\w-]+)/(retry|reanalyse|delete|rename)", path)
         if not m:
             return self.send(404, {"error": "not found"})
         j = self.job(m.group(1))
@@ -421,6 +441,13 @@ class Handler(BaseHTTPRequestHandler):
                 JOBS.pop(j["id"], None)
             shutil.rmtree(job_dir(j["id"]), ignore_errors=True)
             return self.send(200, {"ok": True})
+        if m.group(2) == "rename":
+            title = " ".join(str(d.get("title") or "").split())[:200]
+            try:
+                update(j, title=title or None)              # empty: back to the video's own title
+            except Deleted:
+                return self.send(404, {"error": "That report is gone."})
+            return self.send(200, summary(j))
         if j["status"] in ("queued", "working"):
             return self.send(409, {"error": "It's still being worked on."})
         if m.group(2) == "reanalyse":

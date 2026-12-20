@@ -30,6 +30,9 @@ main{max-width:860px;margin:0 auto;padding:16px}
 .job .s{font-size:13px;color:var(--mute)}
 .job .s.working{color:var(--accent)}
 .job .s.error{color:var(--bad)}
+.job .acts{margin-left:auto;display:flex;gap:6px;flex:none}
+.job .acts button{padding:8px 10px;font-size:16px;line-height:1;background:#f0f0f4;color:var(--ink)}
+.job .acts button.del{background:#fde7e7}
 .spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:r 1s linear infinite;vertical-align:-1px;margin-right:4px}
 @keyframes r{to{transform:rotate(360deg)}}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
@@ -71,6 +74,7 @@ textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace
       <button class="ghost" id="printBtn">Print / PDF</button>
       <button class="ghost" id="copyBtn">Copy text</button>
       <button class="ghost" id="againBtn" title="Write the notes again (after changing the language or key)">Write again</button>
+      <button class="ghost" id="renBtn">Rename</button>
       <button class="danger" id="delBtn">Delete</button>
     </div>
     <div class="card" id="jobBody"></div>
@@ -151,7 +155,8 @@ function renderJobs() {
   if (!S.jobs.length) { el.innerHTML = `<div class="empty">Your notes will appear here.</div>`; return; }
   el.innerHTML = S.jobs.map(j => `<div class="job" data-id="${esc(j.id)}">
       ${j.thumb ? `<img src="api/jobs/${esc(j.id)}/frames/${esc(j.thumb)}" alt="">` : `<div class="ph"></div>`}
-      <div style="min-width:0"><div class="t">${esc(j.title || j.url)}</div>${statusLine(j)}</div></div>`).join("");
+      <div style="min-width:0;flex:1"><div class="t">${esc(j.title || j.url)}</div>${statusLine(j)}</div>
+      <div class="acts"><button class="ren" data-act="rename" title="Rename" aria-label="Rename">✏️</button><button class="del" data-act="delete" title="Delete" aria-label="Delete">🗑</button></div></div>`).join("");
 }
 
 let shownReport = null;
@@ -218,7 +223,26 @@ $("#addForm").addEventListener("submit", async e => {
   } catch (err) { $("#addErr").textContent = err.message; $("#addErr").hidden = false; }
   $("#addBtn").disabled = false;
 });
-$("#jobs").addEventListener("click", e => { const el = e.target.closest(".job"); if (el) location.hash = "#/job/" + el.dataset.id; });
+$("#jobs").addEventListener("click", e => {
+  const el = e.target.closest(".job"); if (!el) return;
+  const act = e.target.closest("[data-act]");
+  if (!act) { location.hash = "#/job/" + el.dataset.id; return; }
+  e.stopPropagation();
+  act.dataset.act === "delete" ? deleteJob(el.dataset.id) : renameJob(el.dataset.id);
+});
+async function deleteJob(id) {
+  const j = S.jobs.find(x => x.id === id);
+  if (!confirm(`Delete "${(j && (j.title || j.url)) || "these notes"}" and its pictures?`)) return false;
+  try { await api(`api/jobs/${id}/delete`, {}); toast("Deleted"); await refresh(); return true; }
+  catch (e) { toast(e.message); return false; }
+}
+async function renameJob(id) {
+  const j = S.jobs.find(x => x.id === id);
+  const t = prompt("Name for these notes (leave empty for the video's own title):", (j && j.title) || "");
+  if (t === null) return;
+  try { await api(`api/jobs/${id}/rename`, { title: t }); shownReport = null; await refresh(); toast("Renamed"); }
+  catch (e) { toast(e.message); }
+}
 $("#home").onclick = $("#backBtn").onclick = $("#backBtn2").onclick = () => { location.hash = ""; };
 $("#setBtn").onclick = () => { location.hash = "#/settings"; };
 $("#printBtn").onclick = () => window.print();
@@ -231,10 +255,8 @@ $("#againBtn").onclick = async () => {
   try { await api(`api/jobs/${current}/${j.status === "done" ? "reanalyse" : "retry"}`, {}); shownReport = null; refresh(); }
   catch (e) { toast(e.message); }
 };
-$("#delBtn").onclick = async () => {
-  if (!confirm("Delete these notes and their pictures?")) return;
-  try { await api(`api/jobs/${current}/delete`, {}); location.hash = ""; refresh(); } catch (e) { toast(e.message); }
-};
+$("#delBtn").onclick = async () => { if (await deleteJob(current)) location.hash = ""; };
+$("#renBtn").onclick = () => renameJob(current);
 async function saveSettings(body) {
   $("#setErr").hidden = true;
   try { await api("/api/settings", body); await refresh(); fillSettings(); toast("Saved"); }
