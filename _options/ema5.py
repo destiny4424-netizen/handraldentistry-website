@@ -31,9 +31,16 @@ GREENS = 2
 ALERT_LIFE = 2
 MAX_TRADES = 5
 RISK_RS = 2000                       # the reel's sizing: ₹2,000 risked a trade
-VARIANTS = {"basic": (False, 2.0), "basic3": (False, 3.0), "trend": (True, 2.0), "trend3": (True, 3.0)}
-NAMES = {"basic": "The reel's basic rules, target 2× risk", "basic3": "Basic rules, target 3× risk",
-         "trend": "Ours: only below the day's average, target 2×", "trend3": "Ours: below the day's average, target 3×"}
+T1, T2 = 2.0, 3.0                    # the two targets tried, in multiples of the risk
+VARIANTS = ("basic", "basic3", "trend", "trend3")
+
+
+def variants():
+    """{key: (trend filter, target multiple, name)} with the targets in force now."""
+    return {"basic": (False, T1, f"The reel's basic rules, target {T1:g}× risk"),
+            "basic3": (False, T2, f"Basic rules, target {T2:g}× risk"),
+            "trend": (True, T1, f"Ours: only below the day's average, target {T1:g}×"),
+            "trend3": (True, T2, f"Ours: below the day's average, target {T2:g}×")}
 WHY = {"stop": "stopped out", "target": "target hit", "15:15": "closed at 15:15"}
 
 
@@ -103,7 +110,8 @@ def run(days, lot, sessions=500, label="NIFTY", progress=None):
     test = set(ds[-sessions:])
     em = emas(days)
     rows, all_trades = [], {}
-    for vi, (key, (trend, mult)) in enumerate(VARIANTS.items()):
+    vs = variants()
+    for vi, (key, (trend, mult, name)) in enumerate(vs.items()):
         trades = []
         for d in ds:
             if d not in test:
@@ -114,20 +122,20 @@ def run(days, lot, sessions=500, label="NIFTY", progress=None):
             t["net"] = round(t["pts"] * lot - cost)
             t["net_r"] = round(t["net"] / (t["risk"] * lot), 3) if t["risk"] else 0.0   # R after costs
         all_trades[key] = trades
-        rows.append(summary(trades, key))
+        rows.append(summary(trades, key, name))
         if progress:
-            progress(vi + 1, len(VARIANTS), "Replaying")
+            progress(vi + 1, len(vs), "Replaying")
     t0 = sorted(test)
     rep = {"index": label, "from": t0[0].isoformat() if t0 else None, "to": t0[-1].isoformat() if t0 else None,
-           "sessions": len(t0), "lot": lot, "rows": rows, "years": videotest.by_year(all_trades["basic"]),
+           "sessions": len(t0), "lot": lot, "risk_rs": RISK_RS, "rows": rows, "years": videotest.by_year(all_trades["basic"]),
            "trades": all_trades["basic"][-400:]}
     rep["verdict"] = verdict(rep)
     return rep
 
 
-def summary(trades, key):
+def summary(trades, key, name):
     s = videotest.summary(trades, "all")
-    s.update(key=key, name=NAMES[key], targets=sum(t["why"] == "target" for t in trades),
+    s.update(key=key, name=name, targets=sum(t["why"] == "target" for t in trades),
              at_2000=round(sum(t["net_r"] for t in trades) * RISK_RS),
              risk_pts=round(sum(t["risk"] for t in trades) / len(trades), 1) if trades else None)
     return s
@@ -141,7 +149,7 @@ def verdict(rep):
         return [f"Only {a['trades']} trades: too few to judge. Test more sessions."]
     lines = [f"The reel's basic rules on {rep['index']}: {a['trades']} trades, {a['win_rate']}% winners, net {rs(a['net'])} per "
              f"futures lot after costs, profit factor {a['pf']}, worst drop {rs(a['max_dd'])}, {a['losing_streak']} losers in a row."
-             f" Sized like the reel (₹2,000 risked a trade): {rs(a['at_2000'])} after costs."]
+             f" Sized like the reel (₹{RISK_RS:,} risked a trade): {rs(a['at_2000'])} after costs."]
     if a["trades"]:
         per = (a["pts"] * rep["lot"] - a["net"]) / a["trades"]
         lines.append(f"The average stop is only {a['risk_pts']} points, and costs with slippage take about "

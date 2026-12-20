@@ -192,6 +192,18 @@
   <div id="alertBox" class="sub">Loading…</div>
   <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="ghost sm" id="alertClose" autofocus>Close</button></div>
 </dialog>
+<dialog id="btEditDlg" aria-labelledby="btEditTitle">
+  <h2 id="btEditTitle" style="margin-top:0">Edit</h2>
+  <p class="sub" style="margin:0 0 10px">Changes apply to this strategy's <b>backtests</b> from the next run. Live alerts and the paper
+    accounts keep their own rules.</p>
+  <form id="btEditForm" method="dialog"></form>
+  <p class="neg" id="btEditErr" style="margin:8px 0 0"></p>
+  <div class="row" style="margin-top:12px;justify-content:flex-end;position:sticky;bottom:-20px;background:var(--panel);padding:8px 0 4px">
+    <button class="ghost" id="btEditReset" type="button">Back to the original</button>
+    <button class="ghost" id="btEditCancel" type="button">Cancel</button>
+    <button id="btEditSave" type="button">Save</button>
+  </div>
+</dialog>
 <dialog id="setDlg">
   <h3 style="margin:0 0 6px">Settings</h3>
   <p class="sub" id="keySrc"></p>
@@ -228,7 +240,7 @@
 
   <!-- BACKTEST -->
   <section class="page" id="p-bt">
-    <div class="panel">
+    <div class="panel" id="btPanel">
       <h2>Backtest the setups on past sessions</h2>
       <p class="sub">Replays the trade plans on Dhan's expired options of the nearest expiry (<span class="keep-ix">NIFTY weekly, BANK NIFTY monthly</span>): 5-minute candles of the 21 strikes around ATM, with
         their real prices, open interest and IV. Every morning at 9:30 the walls are read from open interest, exactly like the live page.
@@ -311,6 +323,7 @@
       <div class="bar" id="emBar" style="margin-top:10px;display:none"><span style="width:0;background:var(--gold)"></span></div>
       <div id="emOut"></div>
     </div>
+    <div class="panel" style="margin-top:14px" id="btDeleted" hidden></div>
   </section>
 
   <!-- PAPER ACCOUNT -->
@@ -893,7 +906,7 @@ function btRender() {
     .filter(t => btFilter === "all" || t.setup === btFilter).slice().reverse().slice(0, 300);
   $("btOut").innerHTML = `
     <div class="panel" style="margin-top:14px"><h2>Result ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
-      <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}${R.skipped ? ` (${R.skipped} skipped: no usable chain at 9:30)` : ""}. Lot ${R.lot}. Run ${esc(R.at)}.</p>
+      <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}${R.skipped ? ` (${R.skipped} skipped: no usable chain at 9:30)` : ""}. Lot ${R.lot}. Run ${esc(R.at)}.</p>${editedNote(R)}
       <ul class="summary">${R.verdict.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div>
     <div class="panel" style="margin-top:14px"><h2>Buy an option, stop behind the wall</h2>
       <div class="row" style="margin:6px 0 10px"><button class="ghost sm" data-bv="trend">With the trend + sell on rise (live rule)</button>
@@ -1268,7 +1281,7 @@ function vtRender() {
   const R = VTR, rows = R.rows[vtTgt];
   $("vtOut").innerHTML = `
     <h2 style="margin-top:16px">Result ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
-    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. NIFTY lot ${R.lot}. Run ${esc(R.at)}.</p>
+    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. NIFTY lot ${R.lot}. Run ${esc(R.at)}.</p>${editedNote(R)}
     <ul class="summary">${R.verdict.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
     <div class="row" style="margin:10px 0">${Object.keys(R.rows).map(k => `<button class="ghost sm" data-vt="${k}">Target ${k}</button>`).join("")}
       <span class="mut" style="font-size:12px">Showing: target ${vtTgt}</span></div>
@@ -1293,6 +1306,79 @@ function vtRender() {
 }
 $("vtRun").onclick = vtRun;
 vtLoad();
+// ── Edit / delete the Backtest tab's strategies ──────────────────────────────────────────────
+const BT_PANELS = {bt: ["btPanel", "btOut"], ds: ["dsPanel"], ss: ["ssPanel"], vt: ["vtPanel"], em: ["emPanel"]};
+const hm2 = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+let BTC = null, btEditing = null;
+function editedNote(R) {
+  return R && R.edited && R.edited.length ? `<p class="sub" style="color:var(--gold-hi)">Run with your edits: ${R.edited.map(esc).join(" · ")}</p>` : "";
+}
+async function btCfgLoad() {
+  try { const r = await fetch("/api/btconfig", {credentials: "same-origin"}); if (r.ok) { BTC = await r.json(); btCfgRender(); } } catch {}
+}
+function btCfgRender() {
+  const del = [];
+  BTC.strategies.forEach(st => {
+    const [pid, ...more] = BT_PANELS[st.id], panel = $(pid);
+    [pid, ...more].forEach(id => { $(id).hidden = st.hidden; });
+    if (st.hidden) { del.push(st); return; }
+    let bar = panel.querySelector(".btcfg");
+    if (!bar) { bar = document.createElement("div"); bar.className = "btcfg row"; bar.style.cssText = "gap:8px;margin:0 0 8px;align-items:center";
+      panel.querySelector("h2").after(bar); }
+    bar.innerHTML = `<button class="ghost sm" data-btedit="${st.id}">✎ Edit</button><button class="ghost sm" data-btdel="${st.id}">🗑 Delete</button>` +
+      (st.edited.length ? `<span class="sub" style="margin:0;color:var(--gold-hi)">Edited: ${st.edited.map(esc).join(" · ")}</span>` : "");
+  });
+  const box = $("btDeleted");
+  box.hidden = !del.length;
+  box.innerHTML = `<h2>Deleted strategies</h2>` + del.map(st => `<div class="row" style="justify-content:space-between;align-items:center;margin:6px 0">
+    <span>${esc(st.name)}</span><button class="ghost sm" data-btrestore="${st.id}">Restore</button></div>`).join("");
+}
+async function btCfgPost(body) {
+  const r = await fetch("/api/btconfig", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Couldn't save");
+  BTC = d; btCfgRender(); return d;
+}
+function btEditOpen(id) {
+  const st = BTC.strategies.find(x => x.id === id); btEditing = id;
+  $("btEditTitle").textContent = `Edit: ${st.name}`; $("btEditErr").textContent = "";
+  $("btEditForm").innerHTML = st.params.map(p => `<label class="field" style="margin:0 0 8px">${esc(p.label)}
+      ${p.kind === "time" ? `<input type="time" name="${p.key}" value="${hm2(p.value)}" min="${hm2(p.min)}" max="${hm2(p.max)}" step="300">`
+        : `<input type="number" name="${p.key}" value="${p.value}" min="${p.min}" max="${p.max}" step="${p.step || 1}" inputmode="decimal">`}
+      <span class="mut" style="font-size:12px">original ${p.kind === "time" ? hm2(p.default) : p.default}</span></label>`).join("");
+  $("btEditDlg").showModal();
+}
+async function btEditSave() {
+  const st = BTC.strategies.find(x => x.id === btEditing), params = {};
+  for (const p of st.params) {
+    const v = $("btEditForm").elements[p.key].value;
+    if (v === "") { $("btEditErr").textContent = `${p.label}: empty.`; return; }
+    params[p.key] = p.kind === "time" ? (([h, m]) => +h * 60 + +m)(v.split(":")) : +v;
+  }
+  try { await btCfgPost({id: btEditing, action: "save", params}); $("btEditDlg").close(); }
+  catch (e) { $("btEditErr").textContent = e.message; }
+}
+$("btEditSave").onclick = btEditSave;
+$("btEditCancel").onclick = () => $("btEditDlg").close();
+$("btEditReset").onclick = async () => { try { await btCfgPost({id: btEditing, action: "reset"}); $("btEditDlg").close(); } catch (e) { $("btEditErr").textContent = e.message; } };
+$("p-bt").addEventListener("click", async e => {
+  const b = e.target.closest("[data-btedit],[data-btdel],[data-btrestore]"); if (!b || !BTC) return;
+  if (b.dataset.btedit) return btEditOpen(b.dataset.btedit);
+  if (b.dataset.btdel) {
+    const st = BTC.strategies.find(x => x.id === b.dataset.btdel);
+    const live = st.id === "ds" || st.id === "ss" ? " Its live alerts and paper trades keep running: this only removes the backtest." : "";
+    if (!confirm(`Delete "${st.name}" from the Backtest tab? Its saved results and edits are deleted too. You can restore it at the bottom of the tab.${live}`)) return;
+    try { await btCfgPost({id: st.id, action: "delete"}); } catch (err) { alert(err.message); }
+    return;
+  }
+  try {
+    const id = b.dataset.btrestore; await btCfgPost({id, action: "restore"});
+    ({bt: () => { BT = null; $("btOut").innerHTML = ""; btLoad(); }, ds: () => { DSR = null; $("dsOut").innerHTML = ""; dsLoad(); },
+      ss: () => { SSR = null; $("ssOut").innerHTML = ""; ssLoad(); }, vt: () => { VTR = null; $("vtOut").innerHTML = ""; vtLoad(); },
+      em: () => { EMR = null; $("emOut").innerHTML = ""; emLoad(); }})[id]();
+  } catch (err) { alert(err.message); }
+});
+btCfgLoad();
 // ── The "5 EMA Short" (Instagram reel) ───────────────────────────────────────────────────────
 let EMR = null, emPoll = null;
 async function emLoad() {
@@ -1320,10 +1406,10 @@ function emRender() {
   const R = EMR;
   $("emOut").innerHTML = `
     <h2 style="margin-top:16px">Result: <span class="keep-ix">${esc(R.index)}</span> ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
-    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. Lot ${R.lot}. Run ${esc(R.at)}.</p>
+    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. Lot ${R.lot}. Run ${esc(R.at)}.</p>${editedNote(R)}
     <ul class="summary">${R.verdict.map(l => `<li class="keep-ix">${esc(l)}</li>`).join("")}</ul>
     <div class="tbl"><table><tr><th style="text-align:left">Rules</th><th>Trades</th><th>Win %</th><th>Targets</th><th>Stops</th><th>Avg stop (pts)</th>
-      <th>Avg R</th><th>Profit factor</th><th>Net / lot</th><th>At ₹2,000 risk a trade</th><th>Max drawdown</th><th>Losers in a row</th></tr>` +
+      <th>Avg R</th><th>Profit factor</th><th>Net / lot</th><th>At ₹${fmt(R.risk_rs || 2000)} risk a trade</th><th>Max drawdown</th><th>Losers in a row</th></tr>` +
       R.rows.map(r => `<tr style="${r.key === "basic" ? "font-weight:700" : ""}"><td style="text-align:left">${esc(r.name)}</td><td>${r.trades}</td>
       <td>${r.win_rate ?? "–"}</td><td>${r.targets}</td><td>${r.stops}</td><td>${r.risk_pts ?? "–"}</td><td class="${cls(r.avg_r)}">${r.avg_r ?? "–"}</td>
       <td>${r.pf ?? "–"}</td><td class="${cls(r.net)}">${rs(r.net)}</td><td class="${cls(r.at_2000)}">${rs(r.at_2000)}</td><td class="neg">${rs(r.max_dd)}</td>
@@ -1375,7 +1461,7 @@ function dsRender() {
   if (!R) { $("dsOut").innerHTML = `<p class="mut" style="margin-top:10px">Not tested yet on ${IX === "NIFTY" ? "NIFTY" : "BANK NIFTY"}: press Run test.</p>`; return; }
   $("dsOut").innerHTML = `
     <h2 style="margin-top:16px">Result: ${esc(R.index)} ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
-    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. Lot ${R.lot}. Run ${esc(R.at)}.</p>
+    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. Lot ${R.lot}. Run ${esc(R.at)}.</p>${editedNote(R)}
     <ul class="summary">${R.verdict.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
     <div class="tbl"><table><tr><th style="text-align:left">Rules</th><th>Trades</th><th>Win %</th><th>Trend exits</th><th>Stops</th><th>Points</th>
       <th>Avg R</th><th>Profit factor</th><th>Net / lot</th><th>Per trade</th><th>Max drawdown</th><th>Losers in a row</th></tr>` +
@@ -1425,7 +1511,7 @@ function ssRender() {
   if (!R) { $("ssOut").innerHTML = `<p class="mut" style="margin-top:10px">Not tested yet on ${IX === "NIFTY" ? "NIFTY" : "BANK NIFTY"}: press Run test.</p>`; return; }
   $("ssOut").innerHTML = `
     <h2 style="margin-top:16px">Result: ${esc(R.index)} ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
-    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. Lot ${R.lot}. Daily loss limit ${rs(R.limit)}. Run ${esc(R.at)}.</p>
+    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. Lot ${R.lot}. Daily loss limit ${rs(R.limit)}. Run ${esc(R.at)}.</p>${editedNote(R)}
     <ul class="summary">${R.verdict.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
     <div class="tbl"><table><tr><th style="text-align:left">Rules</th><th>Days</th><th>Win days %</th><th>Avg premium</th><th>Stops</th><th>Breakout exits</th>
       <th>Stops jumped</th><th>Profit factor</th><th>Net / lot</th><th>Per day</th><th>Worst day</th><th>Worst week</th><th>Max drawdown</th></tr>` +

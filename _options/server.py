@@ -45,6 +45,7 @@ import daysetup
 import optionsell
 import flowsweep
 import ema5
+import btconfig
 import events
 import exitread
 import gex
@@ -481,7 +482,9 @@ def backtest_job(name, sessions):
             if not days:
                 raise ValueError("Dhan returned no expired-options candles for these dates"
                                  + (f" ({len(failed)} requests refused, e.g. {failed[0]})" if failed else "") + ".")
-        rep = optionbacktest.run(days, lot(name), sessions, prog, step=spec["step"], cycle=spec["cycle"])
+        mod, edits = bt_mod("bt")
+        rep = mod.run(days, lot(name), sessions, prog, step=spec["step"], cycle=spec["cycle"])
+        rep["edited"] = edits
         rep.update(demo=demo(), index=name, cycle=spec["cycle"], at=datetime.now(IST).strftime("%d %b %Y %H:%M"),
                    failed=len(failed), failed_examples=failed[:5])
         st["report"] = rep
@@ -527,7 +530,9 @@ def videotest_job(sessions):
                                    DATA / "history" / "NIFTY-index", prog)
             if len(days) < 30:
                 raise ValueError(f"Dhan returned only {len(days)} days of NIFTY candles.")
-        rep = videotest.run(days, lot("NIFTY"), sessions, prog)
+        mod, edits = bt_mod("vt")
+        rep = mod.run(days, lot("NIFTY"), sessions, prog)
+        rep["edited"] = edits
         rep.update(demo=demo(), at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
         VT["report"] = rep
         try:
@@ -553,20 +558,22 @@ def daysetup_job(name, sessions):
 
     def prog(i, n, step):
         st.update(done=i, total=n, step=step)
+    mod, edits = bt_mod("ds")
     try:
         if demo():
             st.update(step="Making demo candles")
             spot = 25000.0 if name == "NIFTY" else 57000.0
-            days = videotest.demo_days(sessions + daysetup.MIN_HISTORY + 5, spot=spot)
+            days = videotest.demo_days(sessions + mod.MIN_HISTORY + mod.LOOKBACK + 5, spot=spot)
         else:
             def post(body):
                 time.sleep(0.3)
                 return dhan_post("/charts/intraday", body)
-            days = videotest.fetch(post, INDICES[name]["sid"], sessions + daysetup.LOOKBACK + 1, datetime.now(IST).date(),
+            days = videotest.fetch(post, INDICES[name]["sid"], sessions + mod.LOOKBACK + 1, datetime.now(IST).date(),
                                    DATA / "history" / f"{name}-index", prog, optionlab.display(name))
             if len(days) < 40:
                 raise ValueError(f"Dhan returned only {len(days)} days of {name} candles.")
-        rep = daysetup.run(days, lot(name), sessions, optionlab.display(name), prog)
+        rep = mod.run(days, lot(name), sessions, optionlab.display(name), prog)
+        rep["edited"] = edits
         rep.update(demo=demo(), at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
         st["report"] = rep
         try:
@@ -589,6 +596,74 @@ def daysetup_state(name):
     out = {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
     out["today"] = DESK[name].state(datetime.now(IST).date())["trades"]
     return out
+
+
+# ── The Backtest tab's strategies: edits (backtests only) and deleting ──────────────────────────
+BT_IDS = [x["id"] for x in btconfig.STRATEGIES]
+
+
+def bt_settings():
+    s = load_settings()
+    return s.get("bt_params") or {}, set(s.get("bt_hidden") or [])
+
+
+def bt_mod(sid):
+    """(module to run, lines describing the edits) for one backtest of strategy `sid`."""
+    params, _ = bt_settings()
+    vals, _ = btconfig.clean(sid, params.get(sid) or {})
+    return btconfig.module(sid, vals), btconfig.describe(sid, vals)
+
+
+def bt_config():
+    params, hidden = bt_settings()
+    return {"strategies": [btconfig.view(sid, btconfig.clean(sid, params.get(sid) or {})[0], hidden) for sid in BT_IDS]}
+
+
+def bt_results(sid):
+    """The saved results and in-memory reports of a strategy, for deleting."""
+    if sid == "bt":
+        return [bt_file(n) for n in INDICES], list(BT.values())
+    if sid == "ds":
+        return [ds_file(n) for n in INDICES], list(DS.values())
+    if sid == "ss":
+        return [sell_file(n) for n in INDICES], list(SELLT.values())
+    if sid == "vt":
+        return [VT_FILE], [VT]
+    return [em_file(n) for n in INDICES], list(EM.values())
+
+
+def bt_change(body):
+    """POST /api/btconfig {id, action: save (with params) | reset | delete | restore}."""
+    sid, action = str(body.get("id") or ""), str(body.get("action") or "")
+    if sid not in BT_IDS:
+        return 400, {"error": "Unknown strategy."}
+    params, hidden = bt_settings()
+    files, states = bt_results(sid)
+    if action in ("save", "reset", "delete") and any(st["running"] for st in states):
+        return 409, {"error": "Its backtest is running: wait for it to finish."}
+    if action == "save":
+        vals, errors = btconfig.clean(sid, body.get("params") or {})
+        if errors:
+            return 400, {"error": " ".join(errors)}
+        params[sid] = vals
+    elif action == "reset":
+        params.pop(sid, None)
+    elif action == "delete":
+        hidden.add(sid)
+        params.pop(sid, None)
+        for f in files:                                       # its saved results go too
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        for st in states:
+            st.update(report=None, error=None)
+    elif action == "restore":
+        hidden.discard(sid)
+    else:
+        return 400, {"error": "Unknown action."}
+    save_settings(bt_params={k: v for k, v in params.items() if v} or None, bt_hidden=sorted(hidden) or None)
+    return 200, bt_config()
 
 
 # ── The "5 EMA Short" from an Instagram reel (ema5.py) on real 5-minute index candles ──────────────
@@ -616,7 +691,9 @@ def ema5_job(name, sessions):
                                    DATA / "history" / f"{name}-index", prog, optionlab.display(name))
             if len(days) < 40:
                 raise ValueError(f"Dhan returned only {len(days)} days of {name} candles.")
-        rep = ema5.run(days, lot(name), sessions, optionlab.display(name), prog)
+        mod, edits = bt_mod("em")
+        rep = mod.run(days, lot(name), sessions, optionlab.display(name), prog)
+        rep["edited"] = edits
         rep.update(demo=demo(), at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
         st["report"] = rep
         try:
@@ -668,8 +745,10 @@ def selltest_job(name, sessions):
             days = optionbacktest.assemble(rows)
             if not days:
                 raise ValueError("Dhan returned no expired-options candles for these dates.")
-        rep = optionsell.run(days, lot(name), sessions, spec["step"], spec["cycle"], events.entry_block, prog,
+        mod, edits = bt_mod("ss")
+        rep = mod.run(days, lot(name), sessions, spec["step"], spec["cycle"], events.entry_block, prog,
                              optionlab.display(name), PAPER_SELL.s["capital"], PAPER_SELL.s["day_loss_pct"])
+        rep["edited"] = edits
         rep.update(demo=demo(), at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
         st["report"] = rep
         try:
@@ -1620,6 +1699,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, videotest_state())
         elif url.path == "/api/daysetup":
             self.send(200, daysetup_state(name))
+        elif url.path == "/api/btconfig":
+            self.send(200, bt_config())
         elif url.path == "/api/ema5":
             self.send(200, ema5_state(name))
         elif url.path == "/api/signals":
@@ -1709,6 +1790,10 @@ class Handler(BaseHTTPRequestHandler):
                 DS[name].update(running=True, error=None, done=0, total=0, step="Starting")
             threading.Thread(target=daysetup_job, args=(name, sessions), daemon=True).start()
             return self.send(200, {"ok": True})
+        if path == "/api/btconfig":
+            with _bt_lock:
+                code, out = bt_change(body)
+            return self.send(code, out)
         if path == "/api/ema5":
             name = str(body.get("index") or "NIFTY").upper()
             if name not in INDICES:
