@@ -22,6 +22,7 @@ main() {
 
   if [ "${1:-}" = "--install" ]; then
     ensure_packages
+    share_claude_key
     sync_files
     fix_caddy
     systemctl enable index-options.service index-options-update.timer >/dev/null
@@ -36,6 +37,7 @@ main() {
   fi
 
   ensure_packages
+  share_claude_key
   update_code
   fix_caddy
   keep_imports
@@ -59,6 +61,39 @@ ensure_packages() {
   { [ -x "$venv/bin/pip" ] || python3 -m venv "$venv" >/dev/null 2>&1; } \
     && "$venv/bin/pip" install --quiet anthropic >/dev/null 2>&1 \
     || log "Could not install the Claude package yet; will try again in 5 minutes."
+}
+
+# Video Notes' Claude key, for reading strategy PDFs here too. Its settings are readable only by its own user, so this
+# (root) copies the key into the app's data folder (readable only by the app), and keeps the copy in step: a new key
+# there is picked up within 5 minutes, and a removed one is removed here. The key is never printed.
+share_claude_key() {
+  local out="$STATE/claude-key.shared" key
+  key=$(python3 - <<'PY' 2>/dev/null
+import json, re
+k = ""
+try:
+    k = json.load(open("/var/lib/video-notes/settings.json")).get("anthropic_key") or ""
+except Exception:
+    pass
+if not k:
+    try:
+        for line in open("/etc/default/video-notes"):
+            m = re.match(r"\s*(?:export\s+)?ANTHROPIC_API_KEY=[\"']?([^\"'\s]+)", line)
+            if m:
+                k = m.group(1)
+    except Exception:
+        pass
+print(k.strip())
+PY
+)
+  if [ -z "$key" ]; then
+    rm -f "$out"
+    return 0
+  fi
+  [ -f "$out" ] && [ "$(cat "$out")" = "$key" ] && return 0
+  [ -d "$STATE" ] || return 0
+  ( umask 077; printf '%s' "$key" > "$out.tmp" ) && chown scanner:scanner "$out.tmp" 2>/dev/null
+  mv -f "$out.tmp" "$out" && log "Video Notes' Claude key shared with the Options Lab."
 }
 
 log() { echo "$*"; }

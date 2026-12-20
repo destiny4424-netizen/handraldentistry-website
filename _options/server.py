@@ -769,14 +769,20 @@ def claude_key():
     k = load_settings().get("claude_key")
     if k:
         return k, "saved here"
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return os.environ["ANTHROPIC_API_KEY"], "the server's settings"
+    try:                                                      # Video Notes' key, copied here by the updater
+        k = (DATA / "claude-key.shared").read_text().strip()
+        if k:
+            return k, "Video Notes (the same key)"
+    except OSError:
+        pass
     try:
         k = json.loads(VN_SETTINGS.read_text()).get("anthropic_key")
         if k:
-            return k, "Video Notes"
+            return k, "Video Notes (the same key)"
     except (OSError, ValueError, AttributeError):
         pass
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return os.environ["ANTHROPIC_API_KEY"], "the server's settings"
     return "", None
 
 
