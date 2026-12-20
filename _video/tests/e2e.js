@@ -66,11 +66,27 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
   await p.waitForSelector("#jobBody .vn-report");
   if (shots) await p.screenshot({ path: `${shots}/report-1280.png` });
 
-  // delete
+  // rename and delete from the list
+  await p.click("#backBtn");
+  await p.waitForSelector("#listView:not([hidden]) .job");
+  p.once("dialog", d => d.accept("Trading reel"));
+  await p.click(".job [data-act=rename]");
+  await p.waitForFunction(() => document.querySelector(".job .t").textContent === "Trading reel");
+  assert(true, "renamed from the list");
+  assert(await p.isVisible("#listView"), "renaming doesn't open the note");
+  await p.click(".job");
+  await p.waitForFunction(() => (document.querySelector("#jobBody h1") || {}).textContent === "Trading reel");
+  assert(true, "new name shown on the notes");
+  await p.click("#backBtn");
+  await p.waitForSelector("#listView:not([hidden]) .job");
+  p.once("dialog", d => d.dismiss());
+  await p.click(".job [data-act=delete]");
+  await p.waitForTimeout(300);
+  assert(await p.locator(".job").count() === 1, "cancelling the delete keeps it");
   p.once("dialog", d => d.accept());
-  await p.click("#delBtn");
+  await p.click(".job [data-act=delete]");
   await p.waitForSelector("#listView:not([hidden]) .empty");
-  assert(true, "deleted");
+  assert(true, "deleted from the list");
 
   // opened by the iPhone share shortcut: starts by itself, and a reload doesn't start it again
   await p.goto(base + "/?url=" + encodeURIComponent("Check this out " + video));
@@ -81,6 +97,12 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
   await p.click("#backBtn");
   await p.waitForSelector("#listView:not([hidden]) .job");
   assert(await p.locator(".job").count() === 1, "reload didn't start it twice");
+  p.once("dialog", d => d.accept());
+  await p.click(".job");
+  await p.waitForSelector("#jobView:not([hidden])");
+  await p.click("#delBtn");
+  await p.waitForSelector("#listView:not([hidden]) .empty");
+  assert(true, "deleted from inside the notes");
 
   assert(errors.length === 0, "no page errors " + errors.join(" | "));
   await b.close();
