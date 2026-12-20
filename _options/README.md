@@ -156,7 +156,8 @@ At the top of the Backtest tab, switch from **Built-in strategies** to **My stra
   what can't be tested on the index (volume, open interest, news, stock picking). Its answer is checked, then opens in the
   builder to review before saving. Usually 1-3 minutes.
   - **Claude key (🔑):** an API key from console.anthropic.com, saved on the server (never shown again); otherwise
-    `ANTHROPIC_API_KEY` from the server's settings, or Video Notes' key if this app can read it. Anyone with the app's address
+    **the same key as Video Notes**: the updater copies Video Notes' key into this app's data folder
+    (`claude-key.shared`, readable only by the app) and keeps it in step every 5 minutes; else `ANTHROPIC_API_KEY`. Anyone with the app's address
     can use the saved key to read PDFs (not see it).
   - The updater installs the `anthropic` package in `/opt/index-options/venv` by itself.
 - Each strategy card: **Run** on the index chosen at the top, **✎ Edit** (saving changed rules clears the old results),

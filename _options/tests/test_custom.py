@@ -209,6 +209,9 @@ class ServerSide(unittest.TestCase):
             sid = out["saved"]
             self.assertEqual(out["strategies"][0]["spec"]["name"], custom.TEMPLATE["name"])
             self.assertFalse(out["key"]["has"])
+            (s.DATA / "claude-key.shared").write_text("sk-ant-video\n")              # Video Notes' key, copied by the updater
+            self.assertEqual(s.claude_key(), ("sk-ant-video", "Video Notes (the same key)"))
+            (s.DATA / "claude-key.shared").unlink()
             s.CU[(sid, "NIFTY")] = {"running": True, "step": "", "done": 0, "total": 0, "error": None, "report": None}
             self.assertTrue(s.any_running())
             s.custom_job(sid, "NIFTY", custom.clean(custom.TEMPLATE)[0], 40)
