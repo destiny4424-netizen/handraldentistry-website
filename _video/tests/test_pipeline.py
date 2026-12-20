@@ -30,6 +30,53 @@ class Links(unittest.TestCase):
         self.assertEqual(pipeline.check_url("http://127.0.0.1:3050/", allow_local=True), "http://127.0.0.1:3050/")
 
 
+class Playlists(unittest.TestCase):
+    def test_looks_like_playlist(self):
+        yes = ["https://www.youtube.com/playlist?list=PLabc-1_x", "https://www.youtube.com/watch?v=x1&list=PLabc",
+               "https://youtube.com/playlist?list=PL1&si=z", "http://127.0.0.1:3102/playlist.html"]
+        no = ["https://www.youtube.com/watch?v=x1", "https://youtu.be/x1?si=list", "https://www.instagram.com/reel/x/"]
+        for u in yes:
+            self.assertTrue(pipeline.looks_like_playlist(u), u)
+        for u in no:
+            self.assertFalse(pipeline.looks_like_playlist(u), u)
+
+    def test_youtube_entries(self):
+        """A YouTube playlist read flat: watch links in order, private and deleted videos left out, at most 200."""
+        seen = {}
+
+        def fake(url, opts, download):
+            seen.update(url=url, opts=opts)
+            return {"_type": "playlist", "title": "Strategy", "webpage_url": url, "entries": [
+                {"ie_key": "Youtube", "id": "a1", "url": "https://www.youtube.com/watch?v=a1", "title": "One",
+                 "duration": 60},
+                {"ie_key": "Youtube", "id": "b2", "url": "b2", "title": "Two"},
+                {"ie_key": "Youtube", "id": "c3", "url": "https://www.youtube.com/watch?v=c3",
+                 "title": "[Private video]"},
+                None] + [{"url": f"https://www.youtube.com/watch?v=z{i}", "title": "z"} for i in range(300)]}
+        orig = pipeline._extract
+        pipeline._extract = fake
+        try:
+            pl = pipeline.playlist("https://www.youtube.com/watch?v=a1&list=PLx&index=2")
+        finally:
+            pipeline._extract = orig
+        self.assertEqual(seen["url"], "https://www.youtube.com/playlist?list=PLx")
+        self.assertEqual(seen["opts"]["extract_flat"], "in_playlist")
+        self.assertFalse(seen["opts"]["noplaylist"])
+        self.assertNotIn("playlist_items", seen["opts"])
+        self.assertTrue(pl["single"])
+        self.assertEqual(len(pl["videos"]), 200)
+        self.assertEqual([v["url"] for v in pl["videos"][:3]], ["https://www.youtube.com/watch?v=a1",
+                         "https://www.youtube.com/watch?v=b2", "https://www.youtube.com/watch?v=z0"])
+
+    def test_not_a_playlist(self):
+        orig = pipeline._extract
+        pipeline._extract = lambda url, opts, download: {"title": "One video", "id": "x"}
+        try:
+            self.assertIsNone(pipeline.playlist("https://www.youtube.com/playlist?list=PLone"))
+        finally:
+            pipeline._extract = orig
+
+
 class Subtitles(unittest.TestCase):
     def test_rolling_youtube_captions(self):
         vtt = """WEBVTT

@@ -120,6 +120,13 @@ def clean(report, frames):
 
 
 def with_claude(key, info, tr, frames, frames_dir, model=DEFAULT_MODEL, language="English", base_url=None):
+    report = _ask(key, system_prompt(info, language), build_content(info, tr, frames, frames_dir), SCHEMA, model,
+                  base_url, MAX_TOKENS, "this video", "The report came out too long to finish. Try a shorter video.")
+    return clean(report, frames)
+
+
+def _ask(key, system, content, schema, model, base_url, max_tokens, what, too_long):
+    """One streamed request whose answer is JSON in the schema given; errors become AnalyseError."""
     try:
         import anthropic
     except ImportError:
@@ -128,10 +135,10 @@ def with_claude(key, info, tr, frames, frames_dir, model=DEFAULT_MODEL, language
     try:
         with client.beta.messages.stream(
             model=model,
-            max_tokens=MAX_TOKENS,
-            system=system_prompt(info, language),
-            messages=[{"role": "user", "content": build_content(info, tr, frames, frames_dir)}],
-            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}},
+            max_tokens=max_tokens,
+            system=system,
+            messages=[{"role": "user", "content": content}],
+            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",                       # if a safety check declines, another model writes it
         ) as stream:
@@ -148,23 +155,22 @@ def with_claude(key, info, tr, frames, frames_dir, model=DEFAULT_MODEL, language
         msg = e.message
         if "credit" in msg.lower():
             msg = "The Claude account has run out of credit. Add credit at console.anthropic.com."
-        raise AnalyseError(f"Claude couldn't take this video: {msg}") from None
+        raise AnalyseError(f"Claude couldn't take {what}: {msg}") from None
     except anthropic.APIStatusError as e:
         raise AnalyseError(f"Claude had a problem ({e.status_code}). Try again later.") from None
     except anthropic.APIConnectionError:
         raise AnalyseError("Couldn't reach Claude. Try again later.") from None
     if msg.stop_reason == "refusal":
-        raise AnalyseError("Claude declined to describe this video.")
+        raise AnalyseError(f"Claude declined to describe {what}.")
     if msg.stop_reason == "max_tokens":
-        raise AnalyseError("The report came out too long to finish. Try a shorter video.")
+        raise AnalyseError(too_long)
     text = next((b.text for b in msg.content if b.type == "text"), "")
     try:
-        report = json.loads(text)
+        answer = json.loads(text)
     except ValueError:
         raise AnalyseError("Claude's answer couldn't be read. Try again.") from None
-    report = clean(report, frames)
-    report["by"] = f"Claude · {getattr(msg, 'model', model)}"
-    return report
+    answer["by"] = f"Claude · {getattr(msg, 'model', model)}"
+    return answer
 
 
 def plain(info, tr, frames):
@@ -184,3 +190,119 @@ def plain(info, tr, frames):
             "summary": "Add a Claude API key in Settings for a written summary, translation and captions. "
                        "Below: the pictures from the video with what is said around each one.",
             "sections": sections, "key_points": [], "on_screen_text": [], "by": "plain (no Claude key)"}
+
+
+# ── A guide from a whole playlist ────────────────────────────────────────────────────────────
+GUIDE_MAX_TOKENS = 48000
+GUIDE_LIMIT = 600_000                               # characters of notes sent; longer playlists are shortened
+
+GUIDE_SYSTEM = """You get the written notes of every video in a playlist (made from each video's transcript and pictures). \
+Bring them together into one guide, written in {language}, so someone can learn and use everything the playlist \
+teaches without watching it.
+
+Organise the guide by topic, not video by video: put together what different videos say about the same thing, in the \
+order someone should learn it. Keep every concrete detail: rules, conditions, numbers, settings, timeframes, levels, \
+steps, examples, warnings and exceptions. If the playlist teaches a method or strategy (for example a trading \
+strategy), set out its exact rules: when it applies, the setup, entry, exit, stop, targets, position size and risk, \
+and what must not be done.
+
+- title: a short name for the guide.
+- summary: what the playlist teaches, in 3-6 sentences.
+- checklist: the method as steps to follow in order, each one short and exact (empty if it teaches no method).
+- sections: the guide, topic by topic. For each: a heading; text in full sentences (paragraphs separated by blank \
+lines) with all the details kept; videos: the numbers of the videos it comes from (e.g. [1, 4]); frames: up to 4 \
+pictures that best show it, by their reference (e.g. "V3-F2"), each with a caption saying what it shows. Use only \
+references given in the notes, each at most once.
+- key_points: the most important takeaways, one sentence each.
+- differences: where videos disagree, change a rule, or one adds an exception to another (say which videos); empty \
+if none.
+
+Use only what is in the notes. Don't add advice or rules of your own."""
+
+GUIDE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "summary": {"type": "string"},
+        "checklist": {"type": "array", "items": {"type": "string"}},
+        "sections": {"type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "heading": {"type": "string"},
+                "text": {"type": "string"},
+                "videos": {"type": "array", "items": {"type": "integer"}},
+                "frames": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {"ref": {"type": "string"}, "caption": {"type": "string"}},
+                    "required": ["ref", "caption"], "additionalProperties": False}},
+            },
+            "required": ["heading", "text", "videos", "frames"], "additionalProperties": False}},
+        "key_points": {"type": "array", "items": {"type": "string"}},
+        "differences": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["title", "summary", "checklist", "sections", "key_points", "differences"],
+    "additionalProperties": False,
+}
+
+
+def video_notes_text(n, v, detail=True):
+    """One video's notes as text for the guide: V<n>, its parts, and its pictures as V<n>-F<k>."""
+    rep = v.get("report") or {}
+    frames = {f["id"]: f for f in v.get("frames") or []}
+    out = [f"=== V{n}: {v.get('title') or rep.get('title') or 'Video'}"
+           + (f" ({fmt_time(v['duration'])})" if v.get("duration") else "") + " ==="]
+    if rep.get("summary"):
+        out.append(f"Summary: {rep['summary']}")
+    if rep.get("key_points"):
+        out.append("Key points:\n" + "\n".join(f"- {p}" for p in rep["key_points"]))
+    for s in rep.get("sections", []) if detail else []:
+        out.append(f"[{fmt_time(s.get('start'))}] {s.get('heading', '')}\n{s.get('text', '')}")
+        pics = [f"V{n}-{f['id']}: {f.get('caption', '')}" for f in s.get("frames", []) if f.get("id") in frames]
+        if pics:
+            out.append("Pictures: " + "; ".join(pics))
+    if rep.get("on_screen_text"):
+        out.append("Text on screen: " + " | ".join(rep["on_screen_text"]))
+    return "\n".join(out)
+
+
+def guide_content(title, videos, limit=GUIDE_LIMIT):
+    """videos: [{n, title, duration, report, frames}] (only those with notes)."""
+    parts = [video_notes_text(v["n"], v) for v in videos]
+    if sum(map(len, parts)) > limit:                # too long: summaries and key points only
+        parts = [video_notes_text(v["n"], v, detail=False) for v in videos]
+    text = "\n\n".join(parts)[:limit]
+    return [{"type": "text", "text": f"Playlist: {title}\nVideos with notes: {len(videos)}\n\n{text}"},
+            {"type": "text", "text": "Write the guide."}]
+
+
+def clean_guide(guide, refs, numbers):
+    used = set()
+    for s in guide.get("sections", []):
+        keep = []
+        for f in s.get("frames", []):
+            r = (f.get("ref") or "").upper().replace(":", "-")
+            if r in refs and r not in used and len(keep) < 4:
+                used.add(r)
+                keep.append({"ref": r, "caption": f.get("caption", "")})
+        s["frames"] = keep
+        s["videos"] = sorted({n for n in s.get("videos", []) if n in numbers})
+    return guide
+
+
+def guide_with_claude(key, title, videos, model=DEFAULT_MODEL, language="English", base_url=None):
+    refs = {f"V{v['n']}-{f['id']}" for v in videos for f in v.get("frames") or []}
+    guide = _ask(key, GUIDE_SYSTEM.format(language=language), guide_content(title, videos), GUIDE_SCHEMA,
+                 model, base_url, GUIDE_MAX_TOKENS, "the playlist", "The guide came out too long to finish.")
+    return clean_guide(guide, refs, {v["n"] for v in videos})
+
+
+def plain_guide(title, videos):
+    """The guide without Claude: each video's summary and key points, in order."""
+    return {"title": title, "summary": "Add a Claude API key in Settings to have the videos combined into one guide. "
+                                       "Below: each video's summary and key points.",
+            "checklist": [], "differences": [], "key_points": [],
+            "sections": [{"heading": f"V{v['n']}: {v.get('title') or 'Video'}",
+                          "text": "\n\n".join([(v.get("report") or {}).get("summary") or ""] +
+                                              [f"• {p}" for p in (v.get("report") or {}).get("key_points", [])]),
+                          "videos": [v["n"]], "frames": []} for v in videos],
+            "by": "plain (no Claude key)"}

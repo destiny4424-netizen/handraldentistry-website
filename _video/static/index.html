@@ -33,6 +33,11 @@ main{max-width:860px;margin:0 auto;padding:16px}
 .job .acts{margin-left:auto;display:flex;gap:6px;flex:none}
 .job .acts button{padding:8px 10px;font-size:16px;line-height:1;background:#f0f0f4;color:var(--ink)}
 .job .acts button.del{background:#fde7e7}
+.job.pl .t::before{content:"📚 "}
+.job .n{font:600 13px ui-monospace,Menlo,monospace;color:var(--mute);flex:none;width:30px;text-align:right}
+#plChoice{margin-top:12px;padding:12px;border-radius:12px;background:#eef1ff}
+#plChoice p{margin:0 0 10px}
+#plChoice .btns{display:flex;gap:8px;flex-wrap:wrap}
 .spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:r 1s linear infinite;vertical-align:-1px;margin-right:4px}
 @keyframes r{to{transform:rotate(360deg)}}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
@@ -44,7 +49,7 @@ textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#1d1d1f;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.show{opacity:1}
 [hidden]{display:none!important}
-@media print{header,.bar,#toast{display:none!important}body{background:#fff}.card{box-shadow:none;padding:0}}
+@media print{header,.bar,#toast,#plVideos{display:none!important}body{background:#fff}.card{box-shadow:none;padding:0}}
 </style>
 <link rel="stylesheet" href="report.css">
 </head>
@@ -61,7 +66,9 @@ textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace
         <input id="url" type="text" inputmode="url" autocomplete="off" placeholder="Paste a video link (YouTube, Instagram, Facebook, X, any website)">
         <button type="submit" id="addBtn">Make notes</button>
       </form>
-      <p class="hint">Any language. You get the video as written notes with its pictures. Takes a minute or a few, depending on the video's length.</p>
+      <p class="hint">Any language. You get the video as written notes with its pictures. Takes a minute or a few, depending on the video's length.
+        A playlist link gives notes for every video and one guide that brings them together.</p>
+      <div id="plChoice" hidden></div>
       <p class="err" id="addErr" hidden></p>
     </div>
     <div id="jobs"></div>
@@ -78,6 +85,20 @@ textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace
       <button class="danger" id="delBtn">Delete</button>
     </div>
     <div class="card" id="jobBody"></div>
+  </section>
+
+  <section id="plView" hidden>
+    <div class="bar">
+      <button class="ghost" id="plBack">‹ Back</button>
+      <a class="btn ghost" id="plDl" href="#">Download</a>
+      <button class="ghost" id="plPrint">Print / PDF</button>
+      <button class="ghost" id="plCopy">Copy text</button>
+      <button class="ghost" id="plAgain" title="Write the guide again (after changing the language or key)">Write guide again</button>
+      <button class="ghost" id="plRen">Rename</button>
+      <button class="danger" id="plDel">Delete</button>
+    </div>
+    <div class="card" id="plBody"></div>
+    <div class="card" id="plVideos"></div>
   </section>
 
   <section id="setView" hidden>
@@ -119,7 +140,7 @@ textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace
 <div id="toast"></div>
 <script>
 const $ = s => document.querySelector(s);
-let S = null, poll = null, current = null;
+let S = null, poll = null, current = null, currentPl = null;
 
 function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("show"), 2500); }
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -139,7 +160,8 @@ async function refresh() {
   ai.classList.toggle("off", !S.settings.has_key);
   renderJobs();
   if (current) renderJob();
-  const busy = S.jobs.some(j => j.status === "queued" || j.status === "working");
+  if (currentPl) renderPl();
+  const busy = S.jobs.some(j => j.status === "queued" || j.status === "working") || S.playlists.some(c => c.status === "working");
   clearTimeout(poll);
   poll = setTimeout(refresh, busy ? 2000 : 15000);
 }
@@ -150,13 +172,52 @@ function statusLine(j) {
   return `<span class="s working"><span class="spin"></span>${esc(j.stage || "Waiting")}</span>`;
 }
 
+function plStatus(c) {
+  const of = `${c.done} of ${c.count} videos done${c.errors ? `, ${c.errors} couldn't be read` : ""}`;
+  if (c.status === "done") return `<span class="s">Guide · ${esc(of)} · ${esc(new Date(c.created).toLocaleString())}</span>`;
+  if (c.status === "error") return `<span class="s error">${esc(c.error)}</span>`;
+  return `<span class="s working"><span class="spin"></span>${esc(c.stage || "Waiting")} · ${esc(of)}</span>`;
+}
+const ACTS = `<div class="acts"><button class="ren" data-act="rename" title="Rename" aria-label="Rename">✏️</button><button class="del" data-act="delete" title="Delete" aria-label="Delete">🗑</button></div>`;
+function jobRow(j, acts) {
+  return `<div class="job" data-id="${esc(j.id)}">${j.n ? `<span class="n">V${j.n}</span>` : ""}
+      ${j.thumb ? `<img src="api/jobs/${esc(j.id)}/frames/${esc(j.thumb)}" alt="">` : `<div class="ph"></div>`}
+      <div style="min-width:0;flex:1"><div class="t">${esc(j.title || j.url)}</div>${statusLine(j)}</div>${acts ? ACTS : ""}</div>`;
+}
 function renderJobs() {
   const el = $("#jobs");
-  if (!S.jobs.length) { el.innerHTML = `<div class="empty">Your notes will appear here.</div>`; return; }
-  el.innerHTML = S.jobs.map(j => `<div class="job" data-id="${esc(j.id)}">
-      ${j.thumb ? `<img src="api/jobs/${esc(j.id)}/frames/${esc(j.thumb)}" alt="">` : `<div class="ph"></div>`}
-      <div style="min-width:0;flex:1"><div class="t">${esc(j.title || j.url)}</div>${statusLine(j)}</div>
-      <div class="acts"><button class="ren" data-act="rename" title="Rename" aria-label="Rename">✏️</button><button class="del" data-act="delete" title="Delete" aria-label="Delete">🗑</button></div></div>`).join("");
+  const items = [...S.playlists, ...S.jobs.filter(j => !j.playlist)].sort((a, b) => a.created < b.created ? 1 : -1);
+  if (!items.length) { el.innerHTML = `<div class="empty">Your notes will appear here.</div>`; return; }
+  el.innerHTML = items.map(j => j.kind !== "playlist" ? jobRow(j, true) : `<div class="job pl" data-pl="${esc(j.id)}">
+      ${j.thumb ? `<img src="${esc(j.thumb)}" alt="">` : `<div class="ph"></div>`}
+      <div style="min-width:0;flex:1"><div class="t">${esc(j.title)}</div>${plStatus(j)}</div>${ACTS}</div>`).join("");
+}
+
+let shownGuide = null;
+async function renderPl() {
+  const c = S && S.playlists.find(x => x.id === currentPl);
+  const body = $("#plBody");
+  if (!c) { body.innerHTML = `<p class="empty">That playlist is gone.</p>`; $("#plVideos").innerHTML = ""; return; }
+  const vids = S.jobs.filter(j => j.playlist === c.id).sort((a, b) => a.n - b.n);
+  $("#plVideos").innerHTML = `<h2 style="margin-top:0;font-size:1.1em">The videos (${vids.length})</h2>` + vids.map(j => jobRow(j, false)).join("");
+  const done = c.status === "done";
+  for (const b of ["#plDl", "#plPrint", "#plCopy"]) $(b).hidden = !done;
+  $("#plAgain").hidden = c.status === "working";
+  $("#plAgain").textContent = c.errors ? "Try failed videos again" : c.status === "error" ? "Try again" : "Write guide again";
+  if (!done) {
+    shownGuide = null;
+    body.innerHTML = `<h1 style="margin:0 0 6px;font-size:1.4em">📚 ${esc(c.title)}</h1><p class="s" style="word-break:break-all"><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.url)}</a></p>` +
+      `<p>${plStatus(c)}</p><p class="hint">Each video gets its own notes (below, as they finish); then Claude brings them together into one guide here.</p>`;
+    return;
+  }
+  const key = c.id + (c.finished || "") + c.title + c.count;
+  if (shownGuide === key) return;
+  shownGuide = key;
+  body.innerHTML = `<p class="hint"><span class="spin"></span>Opening…</p>`;
+  try {
+    body.innerHTML = await api(`api/playlists/${c.id}/guide`);
+    $("#plDl").href = `api/playlists/${c.id}/download`;
+  } catch (e) { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; shownGuide = null; }
 }
 
 let shownReport = null;
@@ -185,14 +246,16 @@ async function renderJob() {
 }
 
 function show(view) {
-  for (const v of ["#listView", "#jobView", "#setView"]) $(v).hidden = v !== view;
+  for (const v of ["#listView", "#jobView", "#plView", "#setView"]) $(v).hidden = v !== view;
   window.scrollTo(0, 0);
 }
 function route() {
   const h = location.hash;
+  current = currentPl = null;
   if (h.startsWith("#/job/")) { current = decodeURIComponent(h.slice(6)); shownReport = null; show("#jobView"); renderJob(); }
-  else if (h === "#/settings") { current = null; show("#setView"); fillSettings(); }
-  else { current = null; show("#listView"); }
+  else if (h.startsWith("#/playlist/")) { currentPl = decodeURIComponent(h.slice(11)); shownGuide = null; show("#plView"); renderPl(); }
+  else if (h === "#/settings") { show("#setView"); fillSettings(); }
+  else show("#listView");
 }
 
 function fillSettings() {
@@ -209,27 +272,86 @@ function fillSettings() {
   $("#setErr").hidden = true;
 }
 
+const PLAYLIST = /[?&]list=[\w-]+|\/playlists?(\/|\?|\.|$)/;
+async function start(url, playlist) {
+  $("#plChoice").hidden = true;
+  $("#addBtn").disabled = true;
+  try {
+    const j = await api("/api/jobs", { url, playlist });
+    $("#url").value = "";
+    await refresh();
+    location.hash = (j.kind === "playlist" ? "#/playlist/" : "#/job/") + j.id;
+  } catch (err) { $("#addErr").textContent = err.message; $("#addErr").hidden = false; }
+  $("#addBtn").disabled = false;
+}
 $("#addForm").addEventListener("submit", async e => {
   e.preventDefault();
   const url = $("#url").value.trim();
-  $("#addErr").hidden = true;
+  $("#addErr").hidden = true; $("#plChoice").hidden = true;
   if (!url) { $("#url").focus(); return; }
+  if (!PLAYLIST.test(url)) return start(url, false);
+  // a playlist link: say how many videos it has, and ask whether to do them all
   $("#addBtn").disabled = true;
-  try {
-    const j = await api("/api/jobs", { url });
-    $("#url").value = "";
-    await refresh();
-    location.hash = "#/job/" + j.id;
-  } catch (err) { $("#addErr").textContent = err.message; $("#addErr").hidden = false; }
+  const box = $("#plChoice");
+  box.innerHTML = `<p class="hint" style="margin:0"><span class="spin"></span>Reading the playlist…</p>`; box.hidden = false;
+  let d;
+  try { d = await api("/api/peek", { url }); }
+  catch (err) { box.hidden = true; $("#addErr").textContent = err.message; $("#addErr").hidden = false; $("#addBtn").disabled = false; return; }
   $("#addBtn").disabled = false;
+  if (!d.playlist) { box.hidden = true; return start(d.url, false); }
+  const p = d.playlist;
+  box.innerHTML = `<p>📚 <b>${esc(p.title)}</b>: ${p.count} videos${p.minutes ? `, about ${p.minutes} minutes in all` : ""}.
+      Notes for each video, then one guide that brings them together.${p.count > S.settings.daily_limit - S.today ? ` <span class="err">That's more than the ${Math.max(0, S.settings.daily_limit - S.today)} videos left today: raise “Videos a day” in Settings first.</span>` : ""}</p>
+    <div class="btns"><button type="button" id="plAll">Whole playlist (${p.count} videos)</button>
+    ${p.single ? `<button type="button" class="ghost" id="plOne">Only this video</button>` : ""}
+    <button type="button" class="ghost" id="plCancel">Cancel</button></div>`;
+  $("#plAll").onclick = () => start(d.url, true);
+  if (p.single) $("#plOne").onclick = () => start(d.url, false);
+  $("#plCancel").onclick = () => { box.hidden = true; };
 });
 $("#jobs").addEventListener("click", e => {
   const el = e.target.closest(".job"); if (!el) return;
   const act = e.target.closest("[data-act]");
-  if (!act) { location.hash = "#/job/" + el.dataset.id; return; }
+  const pl = el.dataset.pl;
+  if (!act) { location.hash = pl ? "#/playlist/" + pl : "#/job/" + el.dataset.id; return; }
   e.stopPropagation();
-  act.dataset.act === "delete" ? deleteJob(el.dataset.id) : renameJob(el.dataset.id);
+  if (pl) act.dataset.act === "delete" ? deletePl(pl) : renamePl(pl);
+  else act.dataset.act === "delete" ? deleteJob(el.dataset.id) : renameJob(el.dataset.id);
 });
+$("#plVideos").addEventListener("click", e => {
+  const el = e.target.closest(".job"); if (el) location.hash = "#/job/" + el.dataset.id;
+});
+async function deletePl(id) {
+  const c = S.playlists.find(x => x.id === id);
+  if (!confirm(`Delete the playlist "${(c && c.title) || ""}", its guide and the notes of all ${(c && c.count) || ""} videos?`)) return false;
+  try { await api(`api/playlists/${id}/delete`, {}); toast("Deleted"); await refresh(); return true; }
+  catch (e) { toast(e.message); return false; }
+}
+async function renamePl(id) {
+  const c = S.playlists.find(x => x.id === id);
+  const t = prompt("Name for this playlist's guide (leave empty for its own title):", (c && c.title) || "");
+  if (t === null) return;
+  try { await api(`api/playlists/${id}/rename`, { title: t }); shownGuide = null; await refresh(); toast("Renamed"); }
+  catch (e) { toast(e.message); }
+}
+$("#plBack").onclick = () => { location.hash = ""; };
+$("#plPrint").onclick = () => window.print();
+$("#plCopy").onclick = async () => {
+  try { await navigator.clipboard.writeText(await api(`api/playlists/${currentPl}/text`)); toast("Copied"); }
+  catch (e) { toast("Couldn't copy"); }
+};
+$("#plAgain").onclick = async () => {
+  const c = S.playlists.find(x => x.id === currentPl);
+  const what = c.status === "error" || c.errors ? "retry" : "guide";
+  try { await api(`api/playlists/${currentPl}/${what}`, {}); shownGuide = null; refresh(); }
+  catch (e) { toast(e.message); }
+};
+$("#plDel").onclick = async () => { if (await deletePl(currentPl)) location.hash = ""; };
+$("#plRen").onclick = () => renamePl(currentPl);
+function backFromJob() {
+  const j = S && S.jobs.find(x => x.id === current);
+  location.hash = j && j.playlist && S.playlists.some(c => c.id === j.playlist) ? "#/playlist/" + j.playlist : "";
+}
 async function deleteJob(id) {
   const j = S.jobs.find(x => x.id === id);
   if (!confirm(`Delete "${(j && (j.title || j.url)) || "these notes"}" and its pictures?`)) return false;
@@ -243,7 +365,8 @@ async function renameJob(id) {
   try { await api(`api/jobs/${id}/rename`, { title: t }); shownReport = null; await refresh(); toast("Renamed"); }
   catch (e) { toast(e.message); }
 }
-$("#home").onclick = $("#backBtn").onclick = $("#backBtn2").onclick = () => { location.hash = ""; };
+$("#home").onclick = $("#backBtn2").onclick = () => { location.hash = ""; };
+$("#backBtn").onclick = backFromJob;
 $("#setBtn").onclick = () => { location.hash = "#/settings"; };
 $("#printBtn").onclick = () => window.print();
 $("#copyBtn").onclick = async () => {
@@ -255,7 +378,10 @@ $("#againBtn").onclick = async () => {
   try { await api(`api/jobs/${current}/${j.status === "done" ? "reanalyse" : "retry"}`, {}); shownReport = null; refresh(); }
   catch (e) { toast(e.message); }
 };
-$("#delBtn").onclick = async () => { if (await deleteJob(current)) location.hash = ""; };
+$("#delBtn").onclick = async () => {
+  const j = S.jobs.find(x => x.id === current);
+  if (await deleteJob(current)) location.hash = j && j.playlist ? "#/playlist/" + j.playlist : "";
+};
 $("#renBtn").onclick = () => renameJob(current);
 async function saveSettings(body) {
   $("#setErr").hidden = true;

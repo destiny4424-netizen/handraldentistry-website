@@ -16,6 +16,32 @@ Each report has:
 a PDF. **Copy text** copies it without pictures. **Write again** writes it again from the saved pictures and
 transcript, for example in another language, without downloading the video again.
 
+## Playlists: one guide from a whole series
+Paste a playlist link (a YouTube `playlist?list=…` link, or a video link that has `&list=…` in it). The app
+reads the playlist and asks first: **Whole playlist (N videos)** or, if the link also names one video,
+**Only this video**. For a whole playlist:
+- every video gets its own notes, one after another, numbered V1, V2, … in the playlist's order. You can open
+  each one while the rest are still being done;
+- once all the videos are done, Claude reads all their notes and writes **one guide**, organised by topic
+  rather than video by video. It has a summary; **Step by step**, the method as steps to follow in order;
+  the key points; the guide itself, where each part names the videos it comes from (tap V3 to open that video's
+  notes) and shows the best pictures; and **Where the videos differ**, where one video changes or adds an
+  exception to another. Every rule, number and condition is kept, and nothing is added that the videos don't
+  say;
+- **Download**, **Print / PDF** and **Copy text** work on the guide as they do on a video's notes.
+  **Write guide again** rewrites it, for example after changing the language. **Try failed videos again**
+  appears if some videos couldn't be read; it retries them, then rewrites the guide. Deleting the playlist
+  deletes the guide and every video's notes.
+
+Up to 200 videos per playlist. Each video counts towards **Videos a day** in Settings (30 at first), so raise
+that before a long playlist; the app says so if the playlist is too long for what's left today. Private and
+deleted videos in the playlist are skipped. On the 1 GB droplet each video takes a minute or a few, so a
+playlist of 40 videos takes an hour or two. Without a Claude key, the guide is each video's summary and key
+points, one after another.
+
+Cost: each video costs what it would on its own, plus about $0.30–2 for the guide, depending on the
+playlist's length.
+
 ## How it works
 1. **Download** (`pipeline.py`, yt-dlp): the video at 720p or less, and the site's own subtitles in the
    spoken language if it has any.
@@ -29,8 +55,7 @@ transcript, for example in another language, without downloading the video again
 4. **The notes** (`analyse.py`): Claude (Opus 5.5) reads the transcript with its times and looks at every
    picture. It writes the report as structured JSON. A video up to 90 seconds is told scene by scene, with
    up to 4 pictures for each part, so most of its pictures are shown. A longer video is told in parts of
-   1–3 minutes, with up to 3 pictures each. Claude leaves out pictures that are and leaving out
-   blank or repeated. If Claude's safety check declines a video, the API's fallback model writes it
+   1–3 minutes, with up to 3 pictures each. Claude leaves out pictures that are blank or repeated. If Claude's safety check declines a video, the API's fallback model writes it
    instead.
 
 The video file is deleted as soon as the pictures and transcript are taken. The pictures, transcript and

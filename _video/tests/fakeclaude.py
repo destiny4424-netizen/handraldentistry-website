@@ -12,6 +12,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LAST = {}
 
 
+def guide_for(req):
+    text = " ".join(b.get("text", "") for m in req["messages"] for b in m["content"] if isinstance(b, dict))
+    refs = sorted(set(re.findall(r"V\d+-F\d+", text)))
+    nums = sorted({int(n) for n in re.findall(r"=== V(\d+):", text)})
+    return {"title": "Colour strategy guide", "summary": "How the colours are used, from all the videos.",
+            "checklist": ["Wait for red.", "Check the test card.", "Act on blue."],
+            "sections": [{"heading": "Reading the colours", "text": "Red comes first.\n\nBlue comes last.",
+                          "videos": nums + [99], "frames": [{"ref": r, "caption": f"Picture {r}"} for r in refs[:2]]
+                          + [{"ref": "V9-F9", "caption": "made up"}]}],
+            "key_points": ["Every video shows three colours."],
+            "differences": ["V1 and V2 are the same video."] if len(nums) > 1 else []}
+
+
 def report_for(req):
     texts = [b.get("text", "") for m in req["messages"] for b in m["content"] if isinstance(b, dict)]
     frames = [(m.group(1), m.group(2)) for t in texts for m in [re.fullmatch(r"(F\d+) at ([\d:]+)", t)] if m]
@@ -51,7 +64,8 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        text = json.dumps(report_for(req))
+        guide = "playlist" in (req.get("system") if isinstance(req.get("system"), str) else json.dumps(req.get("system")))
+        text = json.dumps(guide_for(req) if guide else report_for(req))
         events = [
             ("message_start", {"type": "message_start", "message": {
                 "id": "msg_fake", "type": "message", "role": "assistant", "content": [], "model": req["model"],

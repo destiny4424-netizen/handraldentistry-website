@@ -104,6 +104,39 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
   await p.waitForSelector("#listView:not([hidden]) .empty");
   assert(true, "deleted from inside the notes");
 
+  // a playlist: asked first, then notes for each video and one guide
+  await p.fill("#url", "http://127.0.0.1:3102/playlist.html");
+  await p.click("#addBtn");
+  await p.waitForSelector("#plAll");
+  assert((await p.textContent("#plChoice")).includes("Colour strategy course: 2 videos"), "playlist read and explained");
+  assert(!(await p.isVisible("#plOne")), "no 'only this video' for a plain playlist link");
+  await p.click("#plAll");
+  await p.waitForSelector("#plView:not([hidden])");
+  await p.waitForSelector("#plBody .vn-report", { timeout: 180000 });
+  const g = await p.textContent("#plBody");
+  assert(g.includes("Colour strategy guide") && g.includes("Step by step") && g.includes("Where the videos differ"), "guide shown");
+  assert(await p.locator("#plBody figure img").evaluateAll(i => i.length === 2 && i.every(x => x.complete && x.naturalWidth > 0)), "guide pictures load");
+  assert(await p.locator("#plVideos .job").count() === 2, "both videos listed under the guide");
+  assert((await p.getAttribute("#plDl", "href")).endsWith("/download"), "guide download link");
+  if (shots) await p.screenshot({ path: `${shots}/guide-1280.png`, fullPage: true });
+  await p.click("#plBody .meta a[href^='#/job/']");
+  await p.waitForSelector("#jobBody .vn-report");
+  assert(true, "a video number in the guide opens that video's notes");
+  await p.click("#backBtn");
+  await p.waitForSelector("#plView:not([hidden])");
+  assert(true, "back from a video goes to its playlist");
+  await p.click("#plBack");
+  await p.waitForSelector("#listView:not([hidden]) .job.pl");
+  assert(await p.locator("#jobs .job").count() === 1, "the playlist's videos aren't listed on their own");
+  p.once("dialog", d => d.accept("My colour strategy"));
+  await p.click(".job.pl [data-act=rename]");
+  await p.waitForFunction(() => document.querySelector(".job.pl .t").textContent === "My colour strategy");
+  assert(true, "playlist renamed");
+  p.once("dialog", d => d.accept());
+  await p.click(".job.pl [data-act=delete]");
+  await p.waitForSelector("#listView:not([hidden]) .empty");
+  assert(true, "playlist deleted");
+
   assert(errors.length === 0, "no page errors " + errors.join(" | "));
   await b.close();
 })().catch(e => { console.error(e); process.exit(1); });

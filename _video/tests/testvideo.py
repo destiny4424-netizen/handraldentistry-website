@@ -2,8 +2,10 @@
 with a tone, and serves a folder over http for yt-dlp to download.
 
     python3 tests/testvideo.py 3102     serves http://127.0.0.1:3102/test.mp4
+Also a page with two videos on it, as a playlist: http://127.0.0.1:3102/playlist.html
 """
 import functools
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,8 +14,14 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
+PLAYLIST = """<!DOCTYPE html><html><head><title>Colour strategy course</title></head><body>
+<video controls><source src="test.mp4" type="video/mp4"></video>
+<video controls><source src="test2.mp4" type="video/mp4"></video></body></html>"""
+
+
 def make(folder):
     out = Path(folder) / "test.mp4"
+    (Path(folder) / "playlist.html").write_text(PLAYLIST)
     if out.exists():
         return out
     f = "color=c=red:s=320x240:d=4,format=yuv420p[a];testsrc=s=320x240:d=4,format=yuv420p[b];" \
@@ -21,6 +29,7 @@ def make(folder):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-filter_complex", f,
                     "-f", "lavfi", "-i", "sine=frequency=440:duration=12", "-map", "[v]", "-map", "0:a",
                     "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(out)], check=True)
+    shutil.copy(out, Path(folder) / "test2.mp4")
     return out
 
 
