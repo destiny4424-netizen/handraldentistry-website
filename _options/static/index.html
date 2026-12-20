@@ -169,6 +169,10 @@
   .tg.b { background: rgba(107,155,209,.18); color: #9cc0ea; } .tg.s { background: rgba(217,83,79,.18); color: #ee8a87; }
   .plist .empty { padding: 22px 14px; text-align: center; color: var(--muted); font-size: 14px; }
   @media (max-width: 560px) { .bks { grid-template-columns: 1fr 1fr 1fr; gap: 6px; } .bk { padding: 7px 8px; } .pnlcard .big { font-size: 26px; } }
+  .cugrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+  .cucond { background: var(--card); border: 1px solid var(--line2); border-radius: 12px; padding: 10px; margin: 8px 0; }
+  .cufs { border: 0; padding: 0; margin: 14px 0 0; min-width: 0; } .cufs legend { font-weight: 600; font-size: 14px; padding: 0; margin-bottom: 6px; }
+  .cucond select, .cucond input { min-width: 0; }
 </style>
 </head>
 <body>
@@ -202,6 +206,15 @@
     <button class="ghost" id="btEditReset" type="button">Back to the original</button>
     <button class="ghost" id="btEditCancel" type="button">Cancel</button>
     <button id="btEditSave" type="button">Save</button>
+  </div>
+</dialog>
+<dialog id="cuDlg" aria-labelledby="cuDlgTitle" style="width:min(680px, calc(100vw - 24px))">
+  <h2 id="cuDlgTitle" style="margin-top:0">New strategy</h2>
+  <form id="cuForm" method="dialog" onsubmit="return false"></form>
+  <p class="neg" id="cuErr" style="margin:8px 0 0"></p>
+  <div class="row" style="margin-top:12px;justify-content:flex-end;position:sticky;bottom:-20px;background:var(--panel);padding:8px 0 4px">
+    <button class="ghost" id="cuCancel" type="button">Cancel</button>
+    <button id="cuSave" type="button">Save</button>
   </div>
 </dialog>
 <dialog id="setDlg">
@@ -240,6 +253,47 @@
 
   <!-- BACKTEST -->
   <section class="page" id="p-bt">
+    <div class="seg" id="btSeg" style="margin:0 0 12px"><button data-v="built" class="on">Built-in strategies</button><button data-v="mine">My strategies</button></div>
+    <div id="btMine" hidden>
+      <div class="panel">
+        <h2>My strategies</h2>
+        <p class="sub">Build your own setup (candle size, EMAs, breakouts, RSI, stop, target, times) or give Claude a PDF of a strategy and
+          it fills the form in for you to check. Each one is tested on <b class="keep-ix">this index's</b> own candles from Dhan, per futures
+          lot after brokerage, STT, charges and 1 point of slippage each way. If one candle reaches both the stop and the target, the stop
+          is counted. Tests only: it never places orders or sends alerts.</p>
+        <div class="row" style="gap:8px">
+          <button id="cuNew">＋ New strategy</button>
+          <button class="ghost" id="cuPdfBtn">📄 From a PDF</button>
+          <button class="ghost sm" id="cuKeyBtn">🔑 Claude key</button>
+          <label class="field" style="flex:0 1 150px">Trading sessions<input type="number" id="cuN" min="20" max="1200" step="20" value="250"></label>
+        </div>
+        <div id="cuPdf" hidden style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px">
+          <h3 style="margin-top:0">Read a strategy from a PDF</h3>
+          <p class="sub">Claude reads the PDF (text, charts and tables) and turns its trading setup into the building blocks below. You check
+            it before saving. It also lists what it had to guess and what can't be tested on the index (volume, open interest, news).</p>
+          <div class="row" style="gap:8px;align-items:end">
+            <label class="field" style="flex:1 1 220px">PDF (up to 15 MB)<input type="file" id="cuFile" accept="application/pdf,.pdf"></label>
+          </div>
+          <label class="field" style="margin-top:8px">Or describe the setup in words (also sent with a PDF, as your notes)
+            <textarea id="cuText" rows="3" style="background:var(--card);color:var(--text);border:1px solid var(--line2);border-radius:9px;padding:8px;font:inherit;resize:vertical" placeholder="e.g. 15 min chart, buy when EMA 9 crosses above EMA 21 and price is above VWAP, stop below the signal candle, target 2R"></textarea></label>
+          <div class="row" style="margin-top:8px;gap:8px;align-items:center">
+            <button id="cuRead">Read with Claude</button>
+            <span class="mut" id="cuReadStatus" style="font-size:13px"></span>
+          </div>
+          <div id="cuReadOut"></div>
+        </div>
+        <div id="cuKeyBox" hidden style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px">
+          <p class="sub" id="cuKeySrc" style="margin-bottom:8px"></p>
+          <div class="row" style="gap:8px;align-items:end">
+            <label class="field" style="flex:1 1 240px">Claude API key<input id="cuKey" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" placeholder="sk-ant-…"></label>
+            <button class="sm" id="cuKeySave">Save key</button>
+          </div>
+          <p class="sub" style="margin-top:6px">From console.anthropic.com (API keys). Kept on the server only, never shown again. Save it empty to remove it.</p>
+        </div>
+      </div>
+      <div id="cuList"></div>
+    </div>
+    <div id="btBuilt">
     <div class="panel" id="btPanel">
       <h2>Backtest the setups on past sessions</h2>
       <p class="sub">Replays the trade plans on Dhan's expired options of the nearest expiry (<span class="keep-ix">NIFTY weekly, BANK NIFTY monthly</span>): 5-minute candles of the 21 strikes around ATM, with
@@ -324,6 +378,7 @@
       <div id="emOut"></div>
     </div>
     <div class="panel" style="margin-top:14px" id="btDeleted" hidden></div>
+    </div>
   </section>
 
   <!-- PAPER ACCOUNT -->
@@ -1232,7 +1287,7 @@ $("ixSwitch").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b || b.dataset.ix === IX) return;
   IX = b.dataset.ix; store.set("index", IX); D = null; BT = null; seeded = false; legs = [];
   $("expiry").innerHTML = ""; $("btOut").innerHTML = "";
-  relabel(); load(); btLoad(); dsLoad(); ssLoad(); emLoad(); OF = null; $("ofChart").innerHTML = ""; if ($("p-flow").classList.contains("on")) loadFlow();
+  relabel(); load(); btLoad(); dsLoad(); ssLoad(); emLoad(); cuLoad(); OF = null; $("ofChart").innerHTML = ""; if ($("p-flow").classList.contains("on")) loadFlow();
 });
 async function status() {
   try { const r = await fetch("/api/status", {credentials: "same-origin"}); if (!r.ok) return; const d = await r.json();
@@ -1379,6 +1434,244 @@ $("p-bt").addEventListener("click", async e => {
   } catch (err) { alert(err.message); }
 });
 btCfgLoad();
+// ── My strategies: build or read from a PDF, then backtest ──────────────────────────────────
+let CUV = null, cuPoll = null, cuEditing = null, cuOpen = {};
+const CU_WORDS = {up: "up", down: "down", above: "above", below: "below", close: "close", low: "candle low", high: "candle high",
+  cross: "fresh break (this candle)", beyond: "already past it", green: "green", red: "red", any: "any", long: "Buy only", short: "Sell only",
+  both: "Buy and sell (sells mirror the rules)", break: "when a later candle breaks it"};
+const CU_FIELDS = {
+  price_ema: [["op", "Price", "sel", ["above", "below"]], ["period", "EMA", "int"], ["price", "Using", "sel", ["close", "low", "high"]]],
+  ema_cross: [["fast", "Fast EMA", "int"], ["dir", "Crosses", "sel", ["up", "down"]], ["slow", "Slow EMA", "int"], ["within", "Within (candles)", "int"]],
+  ema_order: [["periods", "EMAs (e.g. 9, 21, 50)", "text"], ["dir", "Order", "sel", ["up", "down"]]],
+  ema_slope: [["period", "EMA", "int"], ["dir", "Going", "sel", ["up", "down"]], ["bars", "Over (candles)", "int"]],
+  breakout: [["level", "Level", "level"], ["dir", "Closes", "sel", ["up", "down"]], ["mode", "Break", "sel", ["cross", "beyond"]],
+    ["buffer", "By (points)", "num"], ["n", "N candles (last N)", "int"], ["minutes", "Opening range (min)", "int"]],
+  rsi: [["period", "RSI period", "int"], ["op", "Is", "sel", ["above", "below"]], ["value", "Value", "num"]],
+  vwap: [["op", "Close is", "sel", ["above", "below"]]],
+  candle: [["color", "Colour", "sel", ["green", "red", "any"]], ["body_pct", "Body at least (% of range)", "num"]],
+  streak: [["count", "How many", "int"], ["color", "Colour", "sel", ["green", "red"]]],
+  gap: [["dir", "Gap", "sel", ["up", "down"]], ["pct", "At least %", "num"]],
+};
+const CU_DIRWORD = {ema_cross: {up: "above", down: "below"}, breakout: {up: "above", down: "below"}, ema_slope: {up: "rising", down: "falling"},
+  ema_order: {up: "shortest on top (uptrend)", down: "shortest at bottom (downtrend)"}, gap: {up: "up", down: "down"}};
+async function cuLoad() {
+  try {
+    const ix = IX, r = await fetch(`/api/custom?index=${ix}`, {credentials: "same-origin"}); if (!r.ok || ix !== IX) return;
+    CUV = await r.json(); cuRender();
+    clearTimeout(cuPoll);
+    if (CUV.reading.running || CUV.strategies.some(s => s.test.running)) cuPoll = setTimeout(cuLoad, 1500);
+  } catch {}
+}
+async function cuPost(path, body) {
+  const r = await fetch(path, {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Couldn't do that");
+  return d;
+}
+function cuReadRender() {
+  const R = CUV.reading, k = CUV.key;
+  $("cuKeyBtn").textContent = k.has ? "🔑 Claude key ✓" : "🔑 Claude key";
+  $("cuKeySrc").textContent = k.has ? `A Claude key is set (from ${k.from}). Paste a new one to replace it.` : "No Claude key yet: reading a PDF needs one.";
+  $("cuRead").disabled = R.running;
+  $("cuReadStatus").className = R.error && !R.running ? "neg" : "mut";
+  $("cuReadStatus").textContent = R.running ? `${R.step || "Working"}… ${R.seconds ? R.seconds + " s" : ""} (usually 1-3 minutes)` : (R.error || "");
+  const x = R.result;
+  if (!x) { $("cuReadOut").innerHTML = ""; return; }
+  $("cuPdf").hidden = false;
+  const list = (t, a) => a && a.length ? `<h3>${t}</h3><ul class="summary">${a.map(l => `<li>${esc(l)}</li>`).join("")}</ul>` : "";
+  $("cuReadOut").innerHTML = `<div class="cucond" style="margin-top:12px">
+    <h3 style="margin-top:0">${esc(x.spec.name)} <span class="mut" style="font-weight:500;font-size:12px">${esc(R.file || "")} · ${esc(x.by || "Claude")}</span></h3>
+    ${x.summary ? `<p style="margin:0 0 8px">${esc(x.summary)}</p>` : ""}
+    <h3>As the backtester will run it</h3><ul class="summary">${x.rules.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+    ${list("Claude had to assume", x.assumptions)}${list("Not testable on the index (left out)", x.not_testable)}
+    ${x.problems && x.problems.length ? `<p class="neg">Fixed by the checker: ${x.problems.map(esc).join(" ")}</p>` : ""}
+    <div class="row" style="gap:8px;justify-content:flex-end"><button class="ghost sm" id="cuReadDrop">Discard</button>
+      <button class="sm" id="cuReadUse">Review and save</button></div></div>`;
+  $("cuReadUse").onclick = () => cuEdit(null, Object.assign({}, x.spec, {notes: x.spec.notes || x.summary}));
+  $("cuReadDrop").onclick = async () => { try { CUV = Object.assign(CUV, await cuPost("/api/custom", {index: IX, action: "clear_read"})); cuRender(); } catch {} };
+}
+function cuRender() {
+  cuReadRender();
+  const box = $("cuList"), ixName = IX === "NIFTY" ? "NIFTY" : "BANK NIFTY";
+  if (!CUV.strategies.length) { box.innerHTML = `<div class="panel" style="margin-top:14px"><p class="mut" style="margin:0">No strategies yet. Press
+    “＋ New strategy” to build one, or “📄 From a PDF” to have Claude read one.</p></div>`; return; }
+  box.innerHTML = CUV.strategies.map(s => {
+    const t = s.test, R = t.report, sp = s.spec;
+    let res = "";
+    if (t.running) res = `<div class="bar" style="margin-top:10px"><span style="width:${t.total ? t.done / t.total * 100 : 3}%;background:var(--gold)"></span></div>
+      <p class="mut" style="font-size:13px">${esc(t.step || "Working")}…</p>`;
+    else if (t.error) res = `<p class="neg">${esc(t.error)}</p>`;
+    if (R && !t.running) res += `
+      <h3 style="margin-top:14px">Result: ${esc(R.index)} ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h3>
+      <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. ${R.tf}-minute candles. Lot ${R.lot}. Run ${esc(R.at)}.</p>
+      <ul class="summary">${R.verdict.map(l => `<li class="keep-ix">${esc(l)}</li>`).join("")}</ul>
+      <div class="tbl"><table><tr><th style="text-align:left">Trades</th><th>Count</th><th>Win %</th><th>Targets</th><th>Stops</th><th>Avg stop (pts)</th>
+        <th>Avg R</th><th>Profit factor</th><th>Points</th><th>Net / lot</th><th>Max drawdown</th><th>Losers in a row</th></tr>` +
+        R.rows.map((r, i) => `<tr style="${i ? "" : "font-weight:700"}"><td style="text-align:left">${esc(r.name)}</td><td>${r.trades}</td><td>${r.win_rate ?? "–"}</td>
+        <td>${r.targets}</td><td>${r.stops}</td><td>${r.risk_pts ?? "–"}</td><td class="${cls(r.avg_r)}">${r.avg_r ?? "–"}</td><td>${r.pf ?? "–"}</td>
+        <td class="${cls(r.pts)}">${fmt(r.pts)}</td><td class="${cls(r.net)}">${rs(r.net)}</td><td class="neg">${rs(r.max_dd)}</td><td>${r.losing_streak}</td></tr>`).join("") +
+      `</table></div><div id="cuEq-${s.id}" style="margin-top:12px"></div>
+      <details style="margin-top:10px"${cuOpen[s.id] ? " open" : ""} data-cuopen="${s.id}"><summary class="mut" style="cursor:pointer">By year and trades</summary>
+      <div class="tbl"><table><tr><th style="text-align:left">Year</th><th>Trades</th><th>Win %</th><th>Net / lot</th></tr>` +
+        R.years.map(y => `<tr><td style="text-align:left">${y.year}</td><td>${y.trades}</td><td>${y.win_rate}</td><td class="${cls(y.net)}">${rs(y.net)}</td></tr>`).join("") + `</table></div>
+      <div class="tbl" style="max-height:460px;margin-top:10px"><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Side</th><th>In → out</th>
+        <th>Entry → exit</th><th>Stop</th><th>Target</th><th style="text-align:left">Exit</th><th>Best on the way</th><th>R</th><th>Net / lot</th></tr>` +
+        R.trades.slice().reverse().map(x => `<tr><td style="text-align:left">${x.date}</td><td style="text-align:left">${x.side}</td><td>${x.time} → ${x.out}</td>
+        <td>${fmt(x.entry, 1)} → ${fmt(x.exit, 1)}</td><td>${fmt(x.stop, 1)}</td><td>${x.target == null ? "–" : fmt(x.target, 1)}</td><td style="text-align:left">${esc(x.why)}</td>
+        <td>${x.best_r}R</td><td class="${cls(x.r)}">${x.r}</td><td class="${cls(x.net)}">${rs(x.net)}</td></tr>`).join("") + `</table></div></details>`;
+    else if (!t.running && !t.error) res += `<p class="mut" style="margin:10px 0 0">Not tested yet on ${ixName}.</p>`;
+    return `<div class="panel" style="margin-top:14px" data-cu="${s.id}">
+      <h2>${esc(sp.name)}</h2>
+      <p class="sub" style="margin-bottom:6px">${sp.source ? esc(sp.source) + " · " : ""}saved ${esc(s.updated || "")}</p>
+      <div class="row" style="gap:8px;margin:0 0 8px">
+        <button class="sm" data-curun="${s.id}"${t.running || CUV.busy ? " disabled" : ""}>Run on <span class="keep-ix">${ixName}</span></button>
+        <button class="ghost sm" data-cuedit="${s.id}">✎ Edit</button><button class="ghost sm" data-cucopy="${s.id}">⧉ Copy</button>
+        <button class="ghost sm" data-cudel="${s.id}">🗑 Delete</button></div>
+      <ul class="summary" style="margin:0">${s.rules.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+      ${sp.notes ? `<details style="margin-top:6px"><summary class="mut" style="cursor:pointer">Notes</summary><p class="sub" style="white-space:pre-wrap;margin:6px 0 0">${esc(sp.notes)}</p></details>` : ""}
+      ${res}</div>`;
+  }).join("");
+  CUV.strategies.forEach(s => { if (s.test.report && !s.test.running) btCurve($(`cuEq-${s.id}`), s.test.report.rows); });
+}
+function cuOpt(vals, cur, words = CU_WORDS) { return vals.map(v => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${esc(words[v] || v)}</option>`).join(""); }
+function cuCondHtml(c, i) {
+  const kinds = Object.keys(CUV.kinds);
+  const f = CU_FIELDS[c.kind].map(([k, label, type, vals]) => {
+    let inp;
+    if (type === "sel") inp = `<select data-k="${k}">${cuOpt(vals, c[k], k === "dir" && CU_DIRWORD[c.kind] ? Object.assign({}, CU_WORDS, CU_DIRWORD[c.kind]) : CU_WORDS)}</select>`;
+    else if (type === "level") inp = `<select data-k="${k}">${cuOpt(Object.keys(CUV.levels), c[k], CUV.levels)}</select>`;
+    else if (type === "text") inp = `<input data-k="${k}" value="${esc(Array.isArray(c[k]) ? c[k].join(", ") : (c[k] || ""))}">`;
+    else inp = `<input data-k="${k}" type="number" inputmode="decimal" step="${type === "int" ? 1 : "any"}" value="${c[k] ?? ""}">`;
+    const hide = c.kind === "breakout" && ((k === "n" && !/^n(high|low)$/.test(c.level)) || (k === "minutes" && !/^or[hl]$/.test(c.level)));
+    return `<label class="field"${hide ? " hidden" : ""}>${esc(label)}${inp}</label>`;
+  }).join("");
+  return `<div class="cucond" data-ci="${i}"><div class="row" style="gap:8px;align-items:end">
+    <label class="field" style="flex:1 1 200px">Rule ${i + 1}<select data-kind>${cuOpt(kinds, c.kind, CUV.kinds)}</select></label>
+    <button class="ghost sm" type="button" data-cdel="${i}" aria-label="Remove rule ${i + 1}">✕</button></div>
+    <div class="cugrid" style="margin-top:8px">${f}</div></div>`;
+}
+const CU_DEFAULTS = {price_ema: {period: 20, op: "above", price: "close"}, ema_cross: {fast: 9, slow: 21, dir: "up", within: 1},
+  ema_order: {periods: [9, 21, 50], dir: "up"}, ema_slope: {period: 20, dir: "up", bars: 3},
+  breakout: {level: "pdh", dir: "up", mode: "cross", n: 10, minutes: 15, buffer: 0}, rsi: {period: 14, op: "above", value: 60},
+  vwap: {op: "above"}, candle: {color: "green", body_pct: 50}, streak: {color: "green", count: 2}, gap: {dir: "up", pct: 0.3}};
+let cuSpec = null;
+function cuFormHtml() {
+  const s = cuSpec, n = (k, v, label, step = "any", extra = "") => `<label class="field">${label}<input type="number" inputmode="decimal" step="${step}" data-f="${k}" value="${v ?? ""}"${extra}></label>`;
+  const tm = (k, v, label) => `<label class="field">${label}<input type="time" step="300" data-f="${k}" value="${v}"></label>`;
+  const sel = (k, vals, cur, label, words) => `<label class="field">${label}<select data-f="${k}">${cuOpt(vals, cur, words)}</select></label>`;
+  const st = s.stop;
+  $("cuForm").innerHTML = `
+    <label class="field">Name<input data-f="name" value="${esc(s.name)}" maxlength="80"></label>
+    <div class="cugrid" style="margin-top:8px">
+      ${sel("tf", [5, 10, 15, 30, 60], s.tf, "Candle size", {5: "5 minutes", 10: "10 minutes", 15: "15 minutes", 30: "30 minutes", 60: "1 hour"})}
+      ${sel("side", ["long", "short", "both"], s.side, "Trades")}
+    </div>
+    <fieldset class="cufs"><legend>Entry rules (all must hold on the closed signal candle)</legend>
+      <p class="sub" style="margin:0 0 4px">${s.side === "both" ? "Write them for the buy; sells use the mirror image (above ↔ below, high ↔ low, green ↔ red, RSI 60 ↔ 40)." : ""}</p>
+      <div id="cuConds">${s.conditions.map(cuCondHtml).join("")}</div>
+      <button class="ghost sm" type="button" id="cuAddCond"${s.conditions.length >= 12 ? " disabled" : ""}>＋ Add a rule</button></fieldset>
+    <fieldset class="cufs"><legend>Entry</legend><div class="cugrid">
+      ${sel("entry.mode", ["close", "break"], s.entry.mode, "Enter", {close: "at the signal candle's close", break: "when a later candle breaks its high / low"})}
+      ${s.entry.mode === "break" ? n("entry.valid", s.entry.valid, "Within (candles)", 1) : ""}
+      ${tm("entry.from", s.entry.from, "Signals from")}${tm("entry.until", s.entry.until, "Signals until")}</div></fieldset>
+    <fieldset class="cufs"><legend>Stop-loss</legend><div class="cugrid">
+      ${sel("stop.type", Object.keys(CUV.stops), st.type, "Stop", CUV.stops)}
+      ${["points", "pct", "atr"].includes(st.type) ? n("stop.value", st.value, {points: "Points", pct: "% of price", atr: "× ATR 14"}[st.type]) : ""}
+      ${st.type === "swing" ? n("stop.n", st.n, "Last N candles", 1) : ""}${st.type === "ema" ? n("stop.period", st.period, "EMA", 1) : ""}
+      ${["signal", "swing", "ema"].includes(st.type) ? n("stop.buffer", st.buffer, "Buffer (points)") : ""}
+      ${n("stop.min_risk", st.min_risk, "Skip if risk under (pts, 0 = off)")}${n("stop.max_risk", st.max_risk, "Skip if risk over (pts, 0 = off)")}</div></fieldset>
+    <fieldset class="cufs"><legend>Target and exits</legend><div class="cugrid">
+      ${sel("target.type", Object.keys(CUV.targets), s.target.type, "Target", CUV.targets)}
+      ${s.target.type !== "none" ? n("target.value", s.target.value, {r: "× risk", points: "Points", pct: "%"}[s.target.type]) : ""}
+      ${n("manage.breakeven_r", s.manage.breakeven_r, "Stop to entry at (R, 0 = off)")}
+      ${sel("manage.trail", Object.keys(CUV.trails), s.manage.trail, "Trailing exit", CUV.trails)}
+      ${s.manage.trail === "ema" ? n("manage.trail_period", s.manage.trail_period, "Trailing EMA", 1) : ""}
+      ${tm("session.square_off", s.session.square_off, "Out by")}${n("session.max_trades", s.session.max_trades, "Trades a day", 1)}</div></fieldset>
+    <label class="field" style="margin-top:12px">Notes<textarea data-f="notes" rows="3" maxlength="4000" style="background:var(--card);color:var(--text);border:1px solid var(--line2);border-radius:9px;padding:8px;font:inherit;resize:vertical">${esc(s.notes || "")}</textarea></label>`;
+}
+function cuRead() {      // form → cuSpec
+  const f = $("cuForm");
+  f.querySelectorAll("[data-f]").forEach(e => {
+    const [a, b] = e.dataset.f.split("."), v = e.type === "number" ? (e.value === "" ? "" : +e.value) : e.value;
+    if (b) cuSpec[a][b] = v; else cuSpec[a] = a === "tf" ? +v : v;
+  });
+  f.querySelectorAll("[data-ci]").forEach(box => {
+    const c = cuSpec.conditions[+box.dataset.ci];
+    box.querySelectorAll("[data-k]").forEach(e => { c[e.dataset.k] = e.type === "number" ? (e.value === "" ? "" : +e.value) : e.value; });
+  });
+}
+function cuEdit(id, spec) {
+  cuEditing = id;
+  cuSpec = JSON.parse(JSON.stringify(spec || (id ? CUV.strategies.find(s => s.id === id).spec : CUV.template)));
+  if (!id && !spec) cuSpec.name = "My strategy";
+  $("cuDlgTitle").textContent = id ? `Edit: ${cuSpec.name}` : (spec ? "Check Claude's strategy, then save" : "New strategy");
+  $("cuErr").textContent = ""; cuFormHtml(); $("cuDlg").showModal();
+}
+$("cuForm").addEventListener("change", e => {
+  const t = e.target;
+  if (t.matches("[data-kind]")) { cuRead(); const i = +t.closest("[data-ci]").dataset.ci;
+    cuSpec.conditions[i] = Object.assign({kind: t.value}, JSON.parse(JSON.stringify(CU_DEFAULTS[t.value]))); cuFormHtml(); return; }
+  if (t.matches('[data-f="side"],[data-f="entry.mode"],[data-f="stop.type"],[data-f="target.type"],[data-f="manage.trail"],[data-k="level"]')) { cuRead(); cuFormHtml(); }
+});
+$("cuForm").addEventListener("click", e => {
+  const d = e.target.closest("[data-cdel]");
+  if (d) { cuRead(); cuSpec.conditions.splice(+d.dataset.cdel, 1); cuFormHtml(); return; }
+  if (e.target.id === "cuAddCond") { cuRead(); cuSpec.conditions.push(Object.assign({kind: "price_ema"}, CU_DEFAULTS.price_ema)); cuFormHtml(); }
+});
+$("cuSave").onclick = async () => {
+  cuRead();
+  try { CUV = await cuPost("/api/custom", {index: IX, action: "save", id: cuEditing, spec: cuSpec}); $("cuDlg").close();
+    if (!cuEditing && CUV.reading.result) { try { CUV = await cuPost("/api/custom", {index: IX, action: "clear_read"}); } catch {} }
+    cuRender(); }
+  catch (err) { $("cuErr").textContent = err.message; }
+};
+$("cuCancel").onclick = () => $("cuDlg").close();
+$("cuNew").onclick = () => CUV && cuEdit(null);
+$("cuPdfBtn").onclick = () => { $("cuPdf").hidden = !$("cuPdf").hidden; };
+$("cuKeyBtn").onclick = () => { $("cuKeyBox").hidden = !$("cuKeyBox").hidden; };
+$("cuKeySave").onclick = async () => {
+  try { CUV = await cuPost("/api/custom", {index: IX, action: "key", key: $("cuKey").value}); $("cuKey").value = ""; $("cuKeyBox").hidden = true; cuRender(); }
+  catch (err) { $("cuKeySrc").textContent = err.message; }
+};
+$("cuRead").onclick = async () => {
+  const file = $("cuFile").files[0], text = $("cuText").value;
+  $("cuReadStatus").className = "mut";
+  if (!file && text.trim().length < 20) { $("cuReadStatus").textContent = "Choose a PDF, or describe the setup in a few sentences."; return; }
+  if (file && file.size > 15 * 1024 * 1024) { $("cuReadStatus").textContent = "The PDF is over 15 MB."; return; }
+  $("cuRead").disabled = true; $("cuReadStatus").textContent = file ? "Uploading…" : "Sending…";
+  try {
+    let pdf = null;
+    if (file) pdf = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = bad; r.readAsDataURL(file); });
+    await cuPost("/api/custom/read", {filename: file ? file.name : "", pdf, text});
+    cuLoad();
+  } catch (err) { $("cuReadStatus").className = "neg"; $("cuReadStatus").textContent = err.message; $("cuRead").disabled = false; }
+};
+$("cuList").addEventListener("toggle", e => { const d = e.target.closest && e.target.closest("[data-cuopen]"); if (d) cuOpen[d.dataset.cuopen] = d.open; }, true);
+$("cuList").addEventListener("click", async e => {
+  const b = e.target.closest("[data-curun],[data-cuedit],[data-cucopy],[data-cudel]"); if (!b || !CUV) return;
+  if (b.dataset.cuedit) return cuEdit(b.dataset.cuedit);
+  if (b.dataset.cucopy) { const s = CUV.strategies.find(x => x.id === b.dataset.cucopy).spec; return cuEdit(null, Object.assign({}, s, {name: (s.name + " (copy)").slice(0, 80)})); }
+  try {
+    if (b.dataset.cudel) {
+      const s = CUV.strategies.find(x => x.id === b.dataset.cudel);
+      if (!confirm(`Delete "${s.spec.name}" and its results? This can't be undone.`)) return;
+      CUV = await cuPost("/api/custom", {index: IX, action: "delete", id: s.id}); cuRender(); return;
+    }
+    b.disabled = true;
+    await cuPost("/api/custom", {index: IX, action: "run", id: b.dataset.curun, sessions: +$("cuN").value || 250});
+    cuLoad();
+  } catch (err) { b.disabled = false; alert(err.message); }
+});
+$("btSeg").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  $("btSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  const mine = b.dataset.v === "mine";
+  $("btMine").hidden = !mine; $("btBuilt").hidden = mine;
+  try { localStorage.setItem("btView", b.dataset.v); } catch {}
+  if (mine) cuLoad();
+});
+try { if (localStorage.getItem("btView") === "mine") $("btSeg").querySelector('[data-v="mine"]').click(); } catch {}
+cuLoad();
 // ── The "5 EMA Short" (Instagram reel) ───────────────────────────────────────────────────────
 let EMR = null, emPoll = null;
 async function emLoad() {

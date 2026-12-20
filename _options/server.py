@@ -21,12 +21,15 @@ Environment:
   OPT_DEMO=1                demo data even with keys
   OPT_PUBLIC_URL            the app's https address (identifies this server to the phone push services)
   OPT_ORDERFLOW=0           don't open the live feed for the Order flow tab (one Dhan feed connection, 9:00-15:35)
-Only Python's standard library is used, plus python3-cryptography for phone notifications (optional).
+  OPT_CLAUDE_URL            Claude API address (tests); ANTHROPIC_API_KEY: Claude key if none is saved in the app
+Only Python's standard library is used, plus python3-cryptography for phone notifications and anthropic for reading
+strategy PDFs (both optional).
 
 Trade alerts: in market hours the server snapshots both chains just after each 5-minute candle closes and runs the
 backtest's own rules on today's bars (livewatch.py). Each entry and exit goes to the phones that turned
 notifications on in the home-screen app.
 """
+import base64
 import json
 import math
 import os
@@ -45,6 +48,8 @@ import daysetup
 import optionsell
 import flowsweep
 import ema5
+import custom
+import pdfread
 import btconfig
 import events
 import exitread
@@ -714,6 +719,178 @@ def ema5_state(name):
         except (OSError, ValueError):
             pass
     return {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
+
+
+# ── My strategies (custom.py): built in the Backtest tab or read out of a PDF by Claude (pdfread.py) ─────────────
+STRAT_FILE = DATA / "strategies.json"
+STRAT_LOCK = threading.Lock()
+CU = {}                                                       # (strategy id, index) → backtest state
+READ = {"running": False, "step": "", "error": None, "result": None, "file": None, "started": None}
+CLAUDE_URL = os.environ.get("OPT_CLAUDE_URL") or None
+VN_SETTINGS = Path(os.environ.get("OPT_VN_SETTINGS") or "/var/lib/video-notes/settings.json")
+MAX_STRATEGIES = 40
+
+
+def any_running():
+    return VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())
+                                + list(EM.values()) + list(CU.values()))
+
+
+def strategies():
+    try:
+        items = json.loads(STRAT_FILE.read_text()).get("items") or []
+    except (OSError, ValueError, AttributeError):
+        items = []
+    return [x for x in items if isinstance(x, dict) and x.get("id")]
+
+
+def save_strategies(items):
+    tmp = STRAT_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"items": items}, indent=1))
+    os.replace(tmp, STRAT_FILE)
+
+
+def cu_file(sid, name):
+    return DATA / f"custom-{sid}-{name}.json"
+
+
+def cu_state(sid, name):
+    st = CU.get((sid, name)) or {"running": False, "step": "", "done": 0, "total": 0, "error": None, "report": None}
+    if st["report"] is None and not st["running"] and cu_file(sid, name).exists():
+        try:
+            st = dict(st, report=json.loads(cu_file(sid, name).read_text()))
+        except (OSError, ValueError):
+            pass
+    return {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
+
+
+def claude_key():
+    """(key, where it comes from)."""
+    k = load_settings().get("claude_key")
+    if k:
+        return k, "saved here"
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return os.environ["ANTHROPIC_API_KEY"], "the server's settings"
+    try:
+        k = json.loads(VN_SETTINGS.read_text()).get("anthropic_key")
+        if k:
+            return k, "Video Notes"
+    except (OSError, ValueError, AttributeError):
+        pass
+    return "", None
+
+
+def custom_view(name):
+    _, src = claude_key()
+    rd = {k: READ[k] for k in ("running", "step", "error", "result", "file")}
+    if READ["running"] and READ["started"]:
+        rd["seconds"] = round(time.time() - READ["started"])
+    return {"strategies": [{"id": x["id"], "spec": custom.clean(x)[0], "rules": custom.describe(custom.clean(x)[0]),
+                            "updated": x.get("updated"), "test": cu_state(x["id"], name)} for x in strategies()],
+            "template": custom.TEMPLATE, "kinds": custom.KINDS, "levels": custom.LEVELS, "stops": custom.STOPS,
+            "targets": custom.TARGETS, "trails": custom.TRAILS, "key": {"has": bool(src), "from": src},
+            "reading": rd, "busy": any_running()}
+
+
+def custom_change(body, name):
+    """POST /api/custom {action: save | delete | key}."""
+    action = str(body.get("action") or "")
+    with STRAT_LOCK:
+        items = strategies()
+        if action == "save":
+            spec, problems = custom.clean(body.get("spec"))
+            if problems:
+                return 400, {"error": " ".join(problems)}
+            sid = str(body.get("id") or "")
+            old = next((x for x in items if x["id"] == sid), None)
+            if old and any(CU.get((sid, n), {}).get("running") for n in INDICES):
+                return 409, {"error": "Its backtest is running: wait for it to finish."}
+            if not old:
+                if len(items) >= MAX_STRATEGIES:
+                    return 400, {"error": f"At most {MAX_STRATEGIES} strategies: delete one first."}
+                sid = os.urandom(5).hex()
+                items.append({"id": sid})
+            row = next(x for x in items if x["id"] == sid)
+            row.clear()
+            row.update(spec, id=sid, updated=datetime.now(IST).strftime("%d %b %Y %H:%M"))
+            if old:                                           # old results no longer match the rules
+                for n in INDICES:
+                    CU.pop((sid, n), None)
+                    try:
+                        cu_file(sid, n).unlink()
+                    except OSError:
+                        pass
+            save_strategies(items)
+            return 200, dict(custom_view(name), saved=sid)
+        if action == "delete":
+            sid = str(body.get("id") or "")
+            if not any(x["id"] == sid for x in items):
+                return 400, {"error": "Unknown strategy."}
+            if any(CU.get((sid, n), {}).get("running") for n in INDICES):
+                return 409, {"error": "Its backtest is running: wait for it to finish."}
+            save_strategies([x for x in items if x["id"] != sid])
+            for n in INDICES:
+                CU.pop((sid, n), None)
+                try:
+                    cu_file(sid, n).unlink()
+                except OSError:
+                    pass
+            return 200, custom_view(name)
+    if action == "key":
+        k = str(body.get("key") or "").strip()
+        if k and not k.startswith("sk-") and not CLAUDE_URL:    # (a pretend Claude in tests takes any key)
+            return 400, {"error": "That doesn't look like a Claude API key (they start with sk-ant-)."}
+        save_settings(claude_key=k[:300] or None)
+        return 200, custom_view(name)
+    if action == "clear_read":
+        if not READ["running"]:
+            READ.update(error=None, result=None, file=None)
+        return 200, custom_view(name)
+    return 400, {"error": "Unknown action."}
+
+
+def custom_job(sid, name, spec, sessions):
+    st = CU[(sid, name)]
+
+    def prog(i, n, step):
+        st.update(done=i, total=n, step=step)
+    try:
+        warm = 30 if spec["tf"] <= 15 else 60                 # earlier days so the EMAs have settled
+        if demo():
+            st.update(step="Making demo candles")
+            days = videotest.demo_days(sessions + warm, spot=25000.0 if name == "NIFTY" else 57000.0)
+        else:
+            def post(body):
+                time.sleep(0.3)
+                return dhan_post("/charts/intraday", body)
+            days = videotest.fetch(post, INDICES[name]["sid"], sessions + warm, datetime.now(IST).date(),
+                                   DATA / "history" / f"{name}-index", prog, optionlab.display(name))
+            if len(days) < 40:
+                raise ValueError(f"Dhan returned only {len(days)} days of {name} candles.")
+        rep = custom.run(spec, days, lot(name), sessions, optionlab.display(name), prog)
+        rep.update(demo=demo(), at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
+        st["report"] = rep
+        try:
+            cu_file(sid, name).write_text(json.dumps(rep))
+        except OSError as e:
+            print("Strategy test save:", e, flush=True)
+    except Exception as e:                                    # noqa: BLE001
+        st["error"] = f"Test stopped: {e}"
+    finally:
+        st.update(running=False, step="")
+
+
+def read_job(pdf, text, filename):
+    try:
+        key, _ = claude_key()
+        READ["step"] = "Claude is reading the document" if pdf else "Claude is reading the description"
+        READ["result"] = pdfread.read(key, pdf, text, filename, CLAUDE_URL)
+    except pdfread.ReadError as e:
+        READ["error"] = str(e)
+    except Exception as e:                                    # noqa: BLE001
+        READ["error"] = f"Reading stopped: {e}"
+    finally:
+        READ.update(running=False, step="")
 
 
 # ── Backtest of option selling (optionsell.py) on Dhan's expired options ─────────────────────────
@@ -1668,10 +1845,13 @@ class Handler(BaseHTTPRequestHandler):
         this PC is served."""
         return CLOUD or self.client_address[0] in ("127.0.0.1", "::1")
 
-    def json_body(self):
+    def json_body(self, limit=10000):
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             raise ValueError("JSON only")                     # other sites can't post JSON without asking first
-        body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 10000)) or b"{}")
+        n = int(self.headers.get("Content-Length", 0))
+        if n > limit:
+            raise ValueError("too big")
+        body = json.loads(self.rfile.read(n) or b"{}")
         if not isinstance(body, dict):
             raise ValueError("bad body")
         return body
@@ -1703,6 +1883,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, bt_config())
         elif url.path == "/api/ema5":
             self.send(200, ema5_state(name))
+        elif url.path == "/api/custom":
+            self.send(200, custom_view(name))
         elif url.path == "/api/signals":
             st = WATCH[name].state()
             st.update(live=not demo(), market=market_now(), alerts_on=name in alert_indices(),
@@ -1752,9 +1934,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urlparse(self.path).path
         try:
-            body = self.json_body()
+            body = self.json_body(22_000_000 if path == "/api/custom/read" else 60000 if path == "/api/custom" else 10000)
         except ValueError:
-            return self.send(400, {"error": "Bad request"})
+            return self.send(400, {"error": "Bad request (or the file is too big: at most 15 MB)."})
         if not self.allowed():
             return self.send(403, {"error": "Only this computer can open the Options Lab."})
         if path == "/api/backtest":
@@ -1762,7 +1944,7 @@ class Handler(BaseHTTPRequestHandler):
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values()) + list(EM.values())):
+                if any_running():
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(20, min(int(body.get("sessions") or 200), 400))
                 BT[name].update(running=True, error=None, done=0, total=0, step="Starting")
@@ -1773,7 +1955,7 @@ class Handler(BaseHTTPRequestHandler):
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values()) + list(EM.values())):
+                if any_running():
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(40, min(int(body.get("sessions") or 250), 400))
                 SELLT[name].update(running=True, error=None, done=0, total=0, step="Starting")
@@ -1784,7 +1966,7 @@ class Handler(BaseHTTPRequestHandler):
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values()) + list(EM.values())):
+                if any_running():
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(60, min(int(body.get("sessions") or 500), 1200))
                 DS[name].update(running=True, error=None, done=0, total=0, step="Starting")
@@ -1794,13 +1976,54 @@ class Handler(BaseHTTPRequestHandler):
             with _bt_lock:
                 code, out = bt_change(body)
             return self.send(code, out)
+        if path == "/api/custom":
+            name = str(body.get("index") or "NIFTY").upper()
+            if name not in INDICES:
+                return self.send(400, {"error": "Unknown index."})
+            if body.get("action") == "run":
+                sid = str(body.get("id") or "")
+                row = next((x for x in strategies() if x["id"] == sid), None)
+                if not row:
+                    return self.send(400, {"error": "Unknown strategy."})
+                with _bt_lock:
+                    if any_running():
+                        return self.send(409, {"error": "A backtest is already running."})
+                    sessions = max(20, min(int(body.get("sessions") or 250), 1200))
+                    CU[(sid, name)] = {"running": True, "step": "Starting", "done": 0, "total": 0, "error": None,
+                                       "report": None}
+                threading.Thread(target=custom_job, args=(sid, name, custom.clean(row)[0], sessions), daemon=True).start()
+                return self.send(200, {"ok": True})
+            with _bt_lock:
+                code, out = custom_change(body, name)
+            return self.send(code, out)
+        if path == "/api/custom/read":
+            text = str(body.get("text") or "")[:20000]
+            filename = os.path.basename(str(body.get("filename") or ""))[:120]
+            pdf = None
+            if body.get("pdf"):
+                try:
+                    pdf = base64.b64decode(str(body["pdf"]), validate=False)
+                except ValueError:
+                    return self.send(400, {"error": "The file couldn't be read."})
+                err = pdfread.pdf_ok(pdf)
+                if err:
+                    return self.send(400, {"error": err})
+            elif len(text.strip()) < 20:
+                return self.send(400, {"error": "Choose a PDF, or describe the setup in a few sentences."})
+            if not claude_key()[0]:
+                return self.send(400, {"error": "Add a Claude API key first (the 🔑 button)."})
+            if READ["running"]:
+                return self.send(409, {"error": "Claude is already reading a document."})
+            READ.update(running=True, step="Sending to Claude", error=None, result=None, file=filename or None,
+                        started=time.time())
+            threading.Thread(target=read_job, args=(pdf, text, filename), daemon=True).start()
+            return self.send(200, {"ok": True})
         if path == "/api/ema5":
             name = str(body.get("index") or "NIFTY").upper()
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())
-                                        + list(EM.values())):
+                if any_running():
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(60, min(int(body.get("sessions") or 500), 1200))
                 EM[name].update(running=True, error=None, done=0, total=0, step="Starting")
@@ -1808,7 +2031,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True})
         if path == "/api/videotest":
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values()) + list(EM.values())):
+                if any_running():
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(60, min(int(body.get("sessions") or 500), 1200))
                 VT.update(running=True, error=None, done=0, total=0, step="Starting")
