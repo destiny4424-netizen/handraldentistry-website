@@ -44,6 +44,7 @@ import btst
 import daysetup
 import optionsell
 import flowsweep
+import ema5
 import events
 import exitread
 import gex
@@ -588,6 +589,54 @@ def daysetup_state(name):
     out = {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
     out["today"] = DESK[name].state(datetime.now(IST).date())["trades"]
     return out
+
+
+# ── The "5 EMA Short" from an Instagram reel (ema5.py) on real 5-minute index candles ──────────────
+EM = {n: {"running": False, "step": "", "done": 0, "total": 0, "error": None, "report": None} for n in INDICES}
+
+
+def em_file(name):
+    return DATA / f"ema5-{name}.json"
+
+
+def ema5_job(name, sessions):
+    st = EM[name]
+
+    def prog(i, n, step):
+        st.update(done=i, total=n, step=step)
+    try:
+        if demo():
+            st.update(step="Making demo candles")
+            days = videotest.demo_days(sessions + 5, spot=25000.0 if name == "NIFTY" else 57000.0)
+        else:
+            def post(body):
+                time.sleep(0.3)
+                return dhan_post("/charts/intraday", body)
+            days = videotest.fetch(post, INDICES[name]["sid"], sessions + 5, datetime.now(IST).date(),
+                                   DATA / "history" / f"{name}-index", prog, optionlab.display(name))
+            if len(days) < 40:
+                raise ValueError(f"Dhan returned only {len(days)} days of {name} candles.")
+        rep = ema5.run(days, lot(name), sessions, optionlab.display(name), prog)
+        rep.update(demo=demo(), at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
+        st["report"] = rep
+        try:
+            em_file(name).write_text(json.dumps(rep))
+        except OSError as e:
+            print("5 EMA test save:", e, flush=True)
+    except Exception as e:                                    # noqa: BLE001
+        st["error"] = f"Test stopped: {e}"
+    finally:
+        st.update(running=False, step="")
+
+
+def ema5_state(name):
+    st = EM[name]
+    if st["report"] is None and em_file(name).exists():
+        try:
+            st["report"] = json.loads(em_file(name).read_text())
+        except (OSError, ValueError):
+            pass
+    return {k: st[k] for k in ("running", "step", "done", "total", "error", "report")}
 
 
 # ── Backtest of option selling (optionsell.py) on Dhan's expired options ─────────────────────────
@@ -1571,6 +1620,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, videotest_state())
         elif url.path == "/api/daysetup":
             self.send(200, daysetup_state(name))
+        elif url.path == "/api/ema5":
+            self.send(200, ema5_state(name))
         elif url.path == "/api/signals":
             st = WATCH[name].state()
             st.update(live=not demo(), market=market_now(), alerts_on=name in alert_indices(),
@@ -1630,7 +1681,7 @@ class Handler(BaseHTTPRequestHandler):
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())):
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values()) + list(EM.values())):
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(20, min(int(body.get("sessions") or 200), 400))
                 BT[name].update(running=True, error=None, done=0, total=0, step="Starting")
@@ -1641,7 +1692,7 @@ class Handler(BaseHTTPRequestHandler):
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())):
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values()) + list(EM.values())):
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(40, min(int(body.get("sessions") or 250), 400))
                 SELLT[name].update(running=True, error=None, done=0, total=0, step="Starting")
@@ -1652,15 +1703,27 @@ class Handler(BaseHTTPRequestHandler):
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())):
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values()) + list(EM.values())):
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(60, min(int(body.get("sessions") or 500), 1200))
                 DS[name].update(running=True, error=None, done=0, total=0, step="Starting")
             threading.Thread(target=daysetup_job, args=(name, sessions), daemon=True).start()
             return self.send(200, {"ok": True})
+        if path == "/api/ema5":
+            name = str(body.get("index") or "NIFTY").upper()
+            if name not in INDICES:
+                return self.send(400, {"error": "Unknown index."})
+            with _bt_lock:
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())
+                                        + list(EM.values())):
+                    return self.send(409, {"error": "A backtest is already running."})
+                sessions = max(60, min(int(body.get("sessions") or 500), 1200))
+                EM[name].update(running=True, error=None, done=0, total=0, step="Starting")
+            threading.Thread(target=ema5_job, args=(name, sessions), daemon=True).start()
+            return self.send(200, {"ok": True})
         if path == "/api/videotest":
             with _bt_lock:
-                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values())):
+                if VT["running"] or any(s["running"] for s in list(BT.values()) + list(DS.values()) + list(SELLT.values()) + list(EM.values())):
                     return self.send(409, {"error": "A backtest is already running."})
                 sessions = max(60, min(int(body.get("sessions") or 500), 1200))
                 VT.update(running=True, error=None, done=0, total=0, step="Starting")

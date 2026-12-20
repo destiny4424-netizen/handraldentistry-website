@@ -105,6 +105,19 @@ At the bottom of the Backtest tab. It tests the NIFTY rules from Booming Bulls' 
 - **Results** per NIFTY futures lot after costs (₹20 an order, 0.02% STT on the sell, exchange, SEBI, GST, stamp, and
   1 point of slippage each way), by entry, by year, with the longest losing run. Option buying isn't modelled.
 
+## Instagram strategy test: the "5 EMA Short" (`ema5.py`)
+At the bottom of the Backtest tab, for the index chosen at the top. From strategic.trader_'s reel (182 F&O stocks, May 2024 –
+Jun 2026: +₹9,591 with the basic rules, +₹7,07,302 with "4 extra rules" it doesn't name, 39% winners). Tested on the index's
+own 5-minute candles from Dhan (the same cache as the day setup):
+- **Alert:** two or more green candles fully above the 5 EMA (carried on from day to day), then a red candle closing above it.
+- **Entry:** sell when one of the next two candles trades below the alert candle's low (at that low, or at the open on a gap).
+  Entries 9:20 to 14:55, one trade at a time, at most 5 a day.
+- **Stop-loss** the alert candle's high; **target** 2 × the risk (the reel gives none; 3 × also tested); out by 15:15. A
+  candle that reaches both, or an entry candle that reaches the stop, counts as the stop.
+- Two more rows are our own guess at a filter (shorts only when the close is under the day's average price), not the
+  reel's secret rules.
+- **Results** per futures lot after costs, and sized like the reel (₹2,000 risked a trade, after costs).
+
 ## Phone app and trade alerts
 - **Install it like the Trading Desk:** on iPhone, open the app's address in Safari, tap Share → **Add to Home Screen**.
   The gold bell-curve icon then sits beside the Handral Desk icon. The app opens full-screen from it.
@@ -371,6 +384,7 @@ Nothing is sent to Dhan.
 - `paper.py`: the paper trading accounts (index options, shares, stock options).
 - `livewatch.py`: live trade alerts (today's bars → the backtest's rules → entry/exit alerts).
 - `webpush.py`: phone notifications (a copy of `_trade/webpush.py`; needs python3-cryptography, which the installer adds).
+- `ema5.py`: the "5 EMA Short" from an Instagram reel, as a backtest on index candles.
 - `flowsweep.py`: the liquidity-sweep alert on the order flow (levels, rules, entry / stop-loss / 2R target, live desk).
 - `orderflow.py`: order flow / footprint (classification, candles, imbalances, profile, demo day); `stream.py`, `wsclient.py`: Dhan's live feed (copies from `_trade`).
 - `gex.py`: dealer gamma (a copy of `_scanner/gex.py`'s analysis, so this app stands alone).
