@@ -3,9 +3,11 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
@@ -238,6 +240,82 @@ class ServerSide(unittest.TestCase):
         finally:
             srv.shutdown()
             for k in ("OPT_DEMO", "OPT_CLAUDE_URL", "OPT_VN_SETTINGS"):
+                os.environ.pop(k, None)
+
+
+class FakeVideoNotes(BaseHTTPRequestHandler):
+    """The Video Notes app's answers: one playlist (guide + two videos, one failed) and one video on its own."""
+    PAGES = {
+        "/api/state": {"jobs": [
+            {"id": "v1", "status": "done", "title": "PDH breakout", "playlist": "p1", "n": 1, "created": "2026-12-20T10:00:01"},
+            {"id": "v2", "status": "error", "title": "Broken", "playlist": "p1", "n": 2, "created": "2026-12-20T10:00:02"},
+            {"id": "solo", "status": "done", "title": "5 EMA reel", "site": "Instagram", "created": "2026-12-19T09:00:00"},
+            {"id": "busy", "status": "working", "title": "Not yet", "created": "2026-12-21T09:00:00"}],
+            "playlists": [{"id": "p1", "status": "done", "title": "Breakout course", "done": 1, "created": "2026-12-20T10:00:00"}]},
+        "/api/playlists/p1": {"title": "Breakout course", "videos": [{"id": "v1", "n": 1, "status": "done"}, {"id": "v2", "n": 2, "status": "error"}]},
+        "/api/playlists/p1/text": "Breakout course\nSTEP BY STEP\n1. Buy above PDH.\n",
+        "/api/jobs/v1/text": "PDH breakout\nSUMMARY\nStop 30 points.\n",
+        "/api/jobs/solo/text": "5 EMA reel\nSUMMARY\nSell below the alert candle.\n",
+    }
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        page = self.PAGES.get(self.path)
+        if page is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        body = (json.dumps(page) if isinstance(page, dict) else page).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class FromVideoNotes(unittest.TestCase):
+    def test_list_and_read(self):
+        tmp = tempfile.mkdtemp()
+        claude, url = fakeclaude.start()
+        vn = ThreadingHTTPServer(("127.0.0.1", 0), FakeVideoNotes)
+        threading.Thread(target=vn.serve_forever, daemon=True).start()
+        os.environ.update(OPT_DATA_DIR=tmp, OPT_SHARED_SETTINGS=os.path.join(tmp, "none.json"), OPT_DEMO="1",
+                          OPT_CLAUDE_URL=url, OPT_VN_SETTINGS=os.path.join(tmp, "vn.json"),
+                          OPT_VIDEO_NOTES=f"http://127.0.0.1:{vn.server_address[1]}")
+        sys.modules.pop("server", None)
+        try:
+            import server as s
+            items = s.video_notes_list()
+            self.assertEqual([x["ref"] for x in items], ["job:v1", "playlist:p1", "job:solo"])   # newest first, done only
+            self.assertEqual(items[0]["what"], "🎬 V1 of Breakout course")
+            self.assertEqual(items[1]["what"], "📚 Guide from 1 videos")
+            title, text = s.video_notes_text("playlist:p1")
+            self.assertEqual(title, "Breakout course")
+            self.assertIn("Buy above PDH", text)
+            self.assertIn("=== VIDEO V1 ===", text)
+            self.assertNotIn("V2", text)                                       # the failed video has no notes
+            self.assertEqual(s.video_notes_text("job:solo")[0], "5 EMA reel")
+            for bad in ("job:../../etc", "file:x", "job:gone"):
+                with self.assertRaises(s.NotesError):
+                    s.video_notes_text(bad)
+            s.custom_change({"action": "key", "key": "good-key"}, "NIFTY")
+            s.READ.update(running=True)
+            s.read_job(None, "", "5 EMA reel", notes=s.video_notes_text("job:solo")[1], source="Video Notes: 5 EMA reel")
+            v = s.custom_view("NIFTY")
+            self.assertIsNone(v["reading"]["error"])
+            self.assertEqual(v["reading"]["result"]["spec"]["source"], "Video Notes: 5 EMA reel")
+            sent = fakeclaude.LAST["req"]["messages"][0]["content"]
+            self.assertIn("Sell below the alert candle", sent[0]["text"])
+            self.assertIn("video notes", sent[1]["text"])
+            s.VIDEO_NOTES = "http://127.0.0.1:9"                               # Video Notes not running
+            with self.assertRaises(s.NotesError) as e:
+                s.video_notes_list()
+            self.assertIn("Couldn't reach", str(e.exception))
+        finally:
+            claude.shutdown()
+            vn.shutdown()
+            for k in ("OPT_DEMO", "OPT_CLAUDE_URL", "OPT_VN_SETTINGS", "OPT_VIDEO_NOTES"):
                 os.environ.pop(k, None)
 
 

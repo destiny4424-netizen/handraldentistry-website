@@ -160,6 +160,13 @@ At the top of the Backtest tab, switch from **Built-in strategies** to **My stra
     (`claude-key.shared`, readable only by the app) and keeps it in step every 5 minutes; else `ANTHROPIC_API_KEY`. Anyone with the app's address
     can use the saved key to read PDFs (not see it).
   - The updater installs the `anthropic` package in `/opt/index-options/venv` by itself.
+- **🎬 From Video Notes** (same panel, `GET /api/videonotes`, `POST /api/custom/read {video}`): pick a video's notes or a
+  playlist's guide from the Video Notes app and Claude reads them like a PDF, with no PDF or copying. The server reads
+  them from Video Notes on the same droplet (`OPT_VIDEO_NOTES`, default `http://127.0.0.1:3100`). A playlist sends its guide
+  followed by each video's notes (up to 150,000 characters). If the notes teach more than one setup, Claude takes the one
+  taught most fully and names the others under "can't be tested". The **📈 Backtest** button in Video Notes opens this
+  app at `/?tab=bt&video=job:<id>` (or `playlist:<id>`), which goes to My strategies and starts the reading by itself.
+  The strategy's source shows "Video Notes: <title>".
 - Each strategy card: **Run** on the index chosen at the top, **✎ Edit** (saving changed rules clears the old results),
   **⧉ Copy**, **🗑 Delete**. Results per futures lot after costs (brokerage, STT, charges, 1 point of slippage each way):
   buys and sells apart, equity curve, by year, every trade with its best point on the way. A candle that reaches both the stop

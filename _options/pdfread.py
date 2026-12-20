@@ -102,8 +102,20 @@ def pdf_ok(data):
     return None
 
 
-def content(pdf=None, text="", filename=""):
+MAX_NOTES = 150_000
+
+
+def content(pdf=None, text="", filename="", notes=""):
     blocks = []
+    if notes.strip():                                         # written notes of trading videos, from Video Notes
+        blocks.append({"type": "text", "text": "Notes written from trading videos (from each video's transcript "
+                       "and pictures, by the Video Notes app):\n\n" + notes.strip()[:MAX_NOTES]})
+        ask = ("Turn the trading setup taught in these video notes into a strategy for the backtester. If they teach "
+               "more than one setup, take the one taught most fully and name the others in not_testable.")
+        if text.strip():
+            ask += "\n\nThe owner's notes:\n" + text.strip()[:20000]
+        blocks.append({"type": "text", "text": ask})
+        return blocks
     if pdf:
         blocks.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
                                                       "data": base64.b64encode(pdf).decode()},
@@ -131,20 +143,22 @@ def parse(text):
         raise ReadError("Claude's answer couldn't be read. Try again.") from None
 
 
-def result(obj, filename=""):
+def result(obj, filename="", source=""):
     """Claude's answer → {spec, problems, summary, assumptions, not_testable}, checked."""
     if not isinstance(obj, dict):
         raise ReadError("Claude's answer couldn't be read. Try again.")
     raw = obj.get("strategy") if isinstance(obj.get("strategy"), dict) else obj
     spec, problems = custom.clean(raw)
-    if filename and not spec["source"]:
+    if source and not spec["source"]:
+        spec["source"] = source[:160]
+    elif filename and not spec["source"]:
         spec["source"] = "PDF: " + filename[:120]
     lst = lambda k: [str(x).strip()[:400] for x in (obj.get(k) or []) if str(x).strip()][:20]   # noqa: E731
     return {"spec": spec, "problems": problems, "summary": str(obj.get("summary") or "").strip()[:2000],
             "assumptions": lst("assumptions"), "not_testable": lst("not_testable"), "rules": custom.describe(spec)}
 
 
-def read(key, pdf=None, text="", filename="", base_url=None, model=MODEL):
+def read(key, pdf=None, text="", filename="", base_url=None, model=MODEL, notes="", source=""):
     if not key:
         raise ReadError("Add a Claude API key first (the 🔑 button above).")
     anthropic = _sdk()
@@ -154,7 +168,7 @@ def read(key, pdf=None, text="", filename="", base_url=None, model=MODEL):
             model=model,
             max_tokens=MAX_TOKENS,
             system=SYSTEM,
-            messages=[{"role": "user", "content": content(pdf, text, filename)}],
+            messages=[{"role": "user", "content": content(pdf, text, filename, notes)}],
             output_config={"effort": "high"},
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",                              # if a safety check declines, another model answers
@@ -182,6 +196,6 @@ def read(key, pdf=None, text="", filename="", base_url=None, model=MODEL):
     if msg.stop_reason == "max_tokens":
         raise ReadError("Claude's answer was too long to finish. Try a shorter document.")
     text_out = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
-    out = result(parse(text_out), filename)
+    out = result(parse(text_out), filename, source)
     out["by"] = f"Claude · {getattr(msg, 'model', model)}"
     return out

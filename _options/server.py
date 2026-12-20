@@ -729,6 +729,64 @@ READ = {"running": False, "step": "", "error": None, "result": None, "file": Non
 CLAUDE_URL = os.environ.get("OPT_CLAUDE_URL") or None
 VN_SETTINGS = Path(os.environ.get("OPT_VN_SETTINGS") or "/var/lib/video-notes/settings.json")
 MAX_STRATEGIES = 40
+VIDEO_NOTES = (os.environ.get("OPT_VIDEO_NOTES") or "http://127.0.0.1:3100").rstrip("/")   # Video Notes, same droplet
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class NotesError(Exception):
+    pass
+
+
+def vn_get(path, as_json=True):
+    """GET from the Video Notes app on this droplet."""
+    try:
+        with _LOCAL.open(VIDEO_NOTES + path, timeout=10) as r:
+            data = r.read()
+    except urllib.error.HTTPError as e:
+        raise NotesError("Video Notes doesn't have those notes any more." if e.code == 404 else
+                         f"Video Notes answered {e.code}.") from None
+    except (urllib.error.URLError, OSError):
+        raise NotesError("Couldn't reach the Video Notes app on this server.") from None
+    try:
+        return json.loads(data) if as_json else data.decode("utf-8", "replace")
+    except ValueError:
+        raise NotesError("Video Notes gave an answer that couldn't be read.") from None
+
+
+def video_notes_list():
+    """The finished notes and playlist guides in Video Notes, newest first: [{ref, title, what, created}]."""
+    st = vn_get("/api/state")
+    pls = {p["id"]: p for p in st.get("playlists") or []}
+    out = [{"ref": f"playlist:{p['id']}", "title": p.get("title") or "Playlist", "created": p.get("created") or "",
+            "what": f"📚 Guide from {p.get('done')} videos"} for p in pls.values() if p.get("status") == "done"]
+    for j in st.get("jobs") or []:
+        if j.get("status") != "done":
+            continue
+        pl = pls.get(j.get("playlist"))
+        what = f"🎬 V{j.get('n')} of {pl.get('title')}" if pl else "🎬 " + (j.get("site") or "Video")
+        out.append({"ref": f"job:{j['id']}", "title": j.get("title") or j.get("url") or "Video",
+                    "created": j.get("created") or "", "what": what})
+    return sorted(out, key=lambda x: x["created"], reverse=True)[:200]
+
+
+def video_notes_text(ref):
+    """(title, text) of one video's notes, or of a playlist's guide followed by each video's notes."""
+    kind, _, vid = str(ref).partition(":")
+    if kind not in ("job", "playlist") or not vid or not all(c.isalnum() or c in "-_" for c in vid):
+        raise NotesError("Unknown notes.")
+    if kind == "job":
+        text = vn_get(f"/api/jobs/{vid}/text", False)
+        return text.split("\n", 1)[0].strip() or "Video", text
+    pl = vn_get(f"/api/playlists/{vid}")
+    parts = ["=== THE GUIDE (all the videos together) ===\n" + vn_get(f"/api/playlists/{vid}/text", False)]
+    size = len(parts[0])
+    for v in pl.get("videos") or []:
+        if v.get("status") != "done" or size > pdfread.MAX_NOTES:
+            continue
+        t = f"=== VIDEO V{v.get('n')} ===\n" + vn_get(f"/api/jobs/{v['id']}/text", False)
+        parts.append(t)
+        size += len(t)
+    return pl.get("title") or "Playlist", "\n\n".join(parts)
 
 
 def any_running():
@@ -886,11 +944,12 @@ def custom_job(sid, name, spec, sessions):
         st.update(running=False, step="")
 
 
-def read_job(pdf, text, filename):
+def read_job(pdf, text, filename, notes="", source=""):
     try:
         key, _ = claude_key()
-        READ["step"] = "Claude is reading the document" if pdf else "Claude is reading the description"
-        READ["result"] = pdfread.read(key, pdf, text, filename, CLAUDE_URL)
+        READ["step"] = ("Claude is reading the video notes" if notes else
+                        "Claude is reading the document" if pdf else "Claude is reading the description")
+        READ["result"] = pdfread.read(key, pdf, text, filename, CLAUDE_URL, notes=notes, source=source)
     except pdfread.ReadError as e:
         READ["error"] = str(e)
     except Exception as e:                                    # noqa: BLE001
@@ -1891,6 +1950,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, ema5_state(name))
         elif url.path == "/api/custom":
             self.send(200, custom_view(name))
+        elif url.path == "/api/videonotes":
+            try:
+                self.send(200, {"available": True, "items": video_notes_list()})
+            except NotesError as e:
+                self.send(200, {"available": False, "error": str(e), "items": []})
         elif url.path == "/api/signals":
             st = WATCH[name].state()
             st.update(live=not demo(), market=market_now(), alerts_on=name in alert_indices(),
@@ -2005,8 +2069,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/custom/read":
             text = str(body.get("text") or "")[:20000]
             filename = os.path.basename(str(body.get("filename") or ""))[:120]
-            pdf = None
-            if body.get("pdf"):
+            pdf, notes, source = None, "", ""
+            if body.get("video"):                             # notes from the Video Notes app
+                try:
+                    title, notes = video_notes_text(body["video"])
+                except NotesError as e:
+                    return self.send(400, {"error": str(e)})
+                filename, source = title[:120], "Video Notes: " + title
+            elif body.get("pdf"):
                 try:
                     pdf = base64.b64decode(str(body["pdf"]), validate=False)
                 except ValueError:
@@ -2022,7 +2092,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(409, {"error": "Claude is already reading a document."})
             READ.update(running=True, step="Sending to Claude", error=None, result=None, file=filename or None,
                         started=time.time())
-            threading.Thread(target=read_job, args=(pdf, text, filename), daemon=True).start()
+            threading.Thread(target=read_job, args=(pdf, text, filename, notes, source), daemon=True).start()
             return self.send(200, {"ok": True})
         if path == "/api/ema5":
             name = str(body.get("index") or "NIFTY").upper()

@@ -58,6 +58,21 @@ class Restart(unittest.TestCase):
         finally:
             pipeline.memory_mb = orig
 
+    def test_backtest_address(self):
+        """The Backtest button goes to the Index Options Lab, at the address its installer would have chosen."""
+        orig = server.socket.gethostbyname
+        try:
+            server._BT.clear()
+            server.socket.gethostbyname = lambda h: "1.2.3.4"
+            self.assertEqual(server.backtest_url("video.1-2-3-4.sslip.io"), "https://options.handraldentistry.com")
+            self.assertEqual(server.backtest_url("video.5-6-7-8.sslip.io"), "https://options.5-6-7-8.sslip.io")
+            self.assertEqual(server.backtest_url("localhost:3100"), "")
+            server.save_settings(backtest_url="https://lab.example.com")
+            self.assertEqual(server.state("localhost")["settings"]["backtest_auto"], "https://lab.example.com")
+        finally:
+            server.socket.gethostbyname = orig
+            server.save_settings(backtest_url=None)
+
 
 @unittest.skipUnless(READY, "needs ffmpeg, yt-dlp and anthropic")
 class App(unittest.TestCase):
@@ -100,6 +115,10 @@ class App(unittest.TestCase):
         st, s = self.call("/api/state")
         self.assertFalse(s["settings"]["has_key"])
         self.assertEqual(self.call("/api/jobs", {"url": "nope"})[0], 400)
+        self.assertEqual(self.call("/api/settings", {"backtest_url": "javascript:alert(1)"})[0], 400)
+        self.assertEqual(self.call("/api/settings", {"backtest_url": "https://lab.example.com/"})[0], 200)
+        self.assertEqual(self.call("/api/state")[1]["settings"]["backtest_url"], "https://lab.example.com")
+        self.call("/api/settings", {"backtest_url": ""})
 
         # No key: the plain report
         st, j = self.call("/api/jobs", {"url": self.video_url})

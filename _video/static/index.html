@@ -80,6 +80,7 @@ textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace
       <a class="btn ghost" id="dlBtn" href="#">Download</a>
       <button class="ghost" id="printBtn">Print / PDF</button>
       <button class="ghost" id="copyBtn">Copy text</button>
+      <a class="btn ghost" id="btBtn" href="#" target="_blank" rel="noopener" title="Open the Index Options Lab and have Claude turn this strategy into a backtest">📈 Backtest</a>
       <button class="ghost" id="againBtn" title="Write the notes again (after changing the language or key)">Write again</button>
       <button class="ghost" id="renBtn">Rename</button>
       <button class="danger" id="delBtn">Delete</button>
@@ -93,6 +94,7 @@ textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace
       <a class="btn ghost" id="plDl" href="#">Download</a>
       <button class="ghost" id="plPrint">Print / PDF</button>
       <button class="ghost" id="plCopy">Copy text</button>
+      <a class="btn ghost" id="plBt" href="#" target="_blank" rel="noopener" title="Open the Index Options Lab and have Claude turn the playlist's strategy into a backtest">📈 Backtest</a>
       <button class="ghost" id="plAgain" title="Write the guide again (after changing the language or key)">Write guide again</button>
       <button class="ghost" id="plRen">Rename</button>
       <button class="danger" id="plDel">Delete</button>
@@ -116,6 +118,9 @@ textarea{min-height:90px;font-size:12px;font-family:ui-monospace,Menlo,monospace
         <div><label for="maxMin">Longest video (minutes)</label><input id="maxMin" type="number" min="1" max="300"></div>
         <div><label for="daily">Videos a day, at most</label><input id="daily" type="number" min="1" max="500"></div>
       </div>
+      <label for="btUrl">Backtest app (Index Options Lab) address</label>
+      <input id="btUrl" type="text" inputmode="url" autocomplete="off">
+      <p class="hint" id="btHint"></p>
       <label for="whisper">Speech-to-text accuracy</label>
       <select id="whisper">
         <option value="tiny">Fastest, rough (tiny)</option>
@@ -202,6 +207,7 @@ async function renderPl() {
   $("#plVideos").innerHTML = `<h2 style="margin-top:0;font-size:1.1em">The videos (${vids.length})</h2>` + vids.map(j => jobRow(j, false)).join("");
   const done = c.status === "done";
   for (const b of ["#plDl", "#plPrint", "#plCopy"]) $(b).hidden = !done;
+  setBacktest("#plBt", done && "playlist:" + c.id);
   $("#plAgain").hidden = c.status === "working";
   $("#plAgain").textContent = c.errors ? "Try failed videos again" : c.status === "error" ? "Try again" : "Write guide again";
   if (!done) {
@@ -227,6 +233,7 @@ async function renderJob() {
   if (!j) { body.innerHTML = `<p class="empty">That report is gone.</p>`; return; }
   const done = j.status === "done";
   for (const b of ["#dlBtn", "#printBtn", "#copyBtn"]) $(b).hidden = !done;
+  setBacktest("#btBtn", done && "job:" + j.id);
   $("#againBtn").hidden = !(done || j.status === "error");
   $("#againBtn").textContent = done ? "Write again" : "Try again";
   if (!done) {
@@ -243,6 +250,13 @@ async function renderJob() {
     body.innerHTML = await api(`api/jobs/${j.id}/report`);
     $("#dlBtn").href = `api/jobs/${j.id}/download`;
   } catch (e) { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; shownReport = null; }
+}
+
+function backtestBase() { return S && (S.settings.backtest_url || S.settings.backtest_auto); }
+function setBacktest(sel, ref) {
+  const base = backtestBase();
+  $(sel).hidden = !(ref && base);
+  if (ref && base) $(sel).href = `${base}/?tab=bt&video=${encodeURIComponent(ref)}`;
 }
 
 function show(view) {
@@ -264,6 +278,9 @@ function fillSettings() {
   $("#lang").innerHTML = S.languages.map(l => `<option${l === s.report_language ? " selected" : ""}>${esc(l)}</option>`).join("");
   $("#model").value = s.model; $("#maxMin").value = s.max_minutes; $("#daily").value = s.daily_limit;
   $("#whisper").value = s.whisper_model; $("#key").value = ""; $("#cookies").value = "";
+  $("#btUrl").value = s.backtest_url; $("#btUrl").placeholder = s.backtest_auto || "https://options.example.com";
+  $("#btHint").textContent = "📈 Backtest on a note or guide opens this app, and Claude there turns the strategy into a backtest to check and run." +
+    (s.backtest_url ? "" : s.backtest_auto ? " Leave empty to use " + s.backtest_auto + "." : " Not set: the Backtest button is hidden.");
   $("#keyHint").textContent = s.has_key ? "A key is saved (it is never shown again)." : "No key yet: the notes are only the transcript cut at the pictures. Get a key at console.anthropic.com → API keys.";
   const gb = S.memory_mb ? ` This server has ${(S.memory_mb / 1024).toFixed(1)} GB of memory, shared with the other apps${S.memory_mb < 3000 ? ": keep Fast or Fastest" : ""}.` : "";
   $("#sttHint").textContent = S.speech_to_text ? "Used when the site has no subtitles. Runs on the server." + gb : "Speech-to-text isn't installed on the server, so only videos with subtitles get a transcript.";
@@ -391,7 +408,7 @@ async function saveSettings(body) {
 $("#setForm").addEventListener("submit", e => {
   e.preventDefault();
   const b = { report_language: $("#lang").value, model: $("#model").value.trim(), max_minutes: $("#maxMin").value,
-              daily_limit: $("#daily").value, whisper_model: $("#whisper").value };
+              daily_limit: $("#daily").value, whisper_model: $("#whisper").value, backtest_url: $("#btUrl").value.trim() };
   if ($("#key").value.trim()) b.anthropic_key = $("#key").value.trim();
   if ($("#cookies").value.trim()) b.cookies = $("#cookies").value;
   saveSettings(b);

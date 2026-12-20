@@ -42,6 +42,17 @@ points, one after another.
 Cost: each video costs what it would on its own, plus about $0.30–2 for the guide, depending on the
 playlist's length.
 
+## 📈 Backtest a strategy from the notes
+A video's notes and a playlist's guide have a **📈 Backtest** button. It opens the Index Options Lab (`_options/`, on the
+same droplet) at Backtest → My strategies, and Claude there reads the notes (for a playlist, the guide and every video's
+notes) and fills in the strategy builder. Check it, **Save**, then **Run** the backtest on NIFTY or BANK NIFTY. The notes
+go straight from this app to the Options Lab on the droplet, so there's nothing to copy, paste or turn into a PDF. The
+Options Lab's panel "📄 From a PDF or video notes" also lists every finished note and guide to pick from.
+
+The button needs the Options Lab's address. It is worked out the way its installer picks it
+(`https://options.handraldentistry.com` if that points at this droplet, else `https://options.<ip>.sslip.io`), and can be
+set in Settings (**Backtest app address**).
+
 ## How it works
 1. **Download** (`pipeline.py`, yt-dlp): the video at 720p or less, and the site's own subtitles in the
    spoken language if it has any.
