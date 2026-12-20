@@ -87,3 +87,48 @@ class Plain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+VIDEOS = [{"n": 1, "title": "Entry rules", "duration": 300, "frames": [{"id": "F1", "t": 3, "file": "f001.jpg"}],
+           "report": {"summary": "Buy the retest.", "key_points": ["Wait for the close."],
+                      "sections": [{"start": 0, "heading": "Setup", "text": "Mark the level.",
+                                    "frames": [{"id": "F1", "caption": "The level"}]}], "on_screen_text": ["RSI 14"]}},
+          {"n": 2, "title": "Exits", "duration": 200, "frames": [],
+           "report": {"summary": "Exit at 2R.", "key_points": [], "sections": [], "on_screen_text": []}}]
+
+
+class Guide(unittest.TestCase):
+    def test_content(self):
+        text = analyse.guide_content("Course", VIDEOS)[0]["text"]
+        for want in ("Playlist: Course", "=== V1: Entry rules (5:00) ===", "Pictures: V1-F1: The level",
+                     "Text on screen: RSI 14", "=== V2: Exits", "Summary: Exit at 2R."):
+            self.assertIn(want, text)
+        short = analyse.guide_content("Course", VIDEOS, limit=150)[0]["text"]
+        self.assertNotIn("Mark the level", short)                 # too long: summaries only
+        self.assertIn("Buy the retest", short)
+
+    def test_clean(self):
+        g = {"sections": [{"heading": "a", "text": "", "videos": [1, 7],
+                           "frames": [{"ref": "v1:f1", "caption": "x"}, {"ref": "V1-F1", "caption": "again"},
+                                      {"ref": "V3-F1", "caption": "made up"}]}]}
+        s = analyse.clean_guide(g, {"V1-F1"}, {1, 2})["sections"][0]
+        self.assertEqual((s["videos"], s["frames"]), ([1], [{"ref": "V1-F1", "caption": "x"}]))
+
+    def test_plain(self):
+        g = analyse.plain_guide("Course", VIDEOS)
+        self.assertEqual([s["heading"] for s in g["sections"]], ["V1: Entry rules", "V2: Exits"])
+        self.assertIn("• Wait for the close.", g["sections"][0]["text"])
+
+    @unittest.skipUnless(HAVE_SDK, "needs the anthropic package")
+    def test_with_claude(self):
+        srv, url = fakeclaude.start()
+        try:
+            g = analyse.guide_with_claude("good-key", "Course", VIDEOS, language="Hindi", base_url=url)
+        finally:
+            srv.shutdown()
+        req = fakeclaude.LAST["req"]
+        self.assertIn("Hindi", req["system"])
+        self.assertEqual(req["max_tokens"], analyse.GUIDE_MAX_TOKENS)
+        self.assertEqual(g["sections"][0]["frames"], [{"ref": "V1-F1", "caption": "Picture V1-F1"}])
+        self.assertEqual(g["sections"][0]["videos"], [1, 2])
+        self.assertTrue(g["by"].startswith("Claude"))

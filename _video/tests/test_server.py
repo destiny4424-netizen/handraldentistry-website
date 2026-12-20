@@ -164,6 +164,69 @@ class App(unittest.TestCase):
         self.assertFalse((Path(TMP) / "jobs" / j["id"]).exists())
         self.assertEqual(self.call(f"/api/jobs/{j['id']}")[0], 404)
 
+    def wait_pl(self, cid):
+        for _ in range(480):
+            st, c = self.call(f"/api/playlists/{cid}")
+            if c["status"] in ("done", "error"):
+                return c
+            time.sleep(0.5)
+        self.fail("playlist never finished")
+
+    def test_playlist(self):
+        """A page with two videos: notes for each, then one guide from both (runs after test_flow)."""
+        pl_url = self.video_url.replace("test.mp4", "playlist.html")
+        self.call("/api/settings", {"daily_limit": 1, "anthropic_key": "good-key", "report_language": "English"})
+        st, peek = self.call("/api/peek", {"url": "Watch " + pl_url})
+        self.assertEqual(st, 200)
+        self.assertEqual((peek["url"], peek["playlist"]["count"], peek["playlist"]["single"]), (pl_url, 2, False))
+        self.assertEqual(peek["playlist"]["title"], "Colour strategy course")
+        self.assertIsNone(self.call("/api/peek", {"url": self.video_url})[1]["playlist"])   # one video: no question
+        st, err = self.call("/api/jobs", {"url": pl_url, "playlist": True})
+        self.assertEqual(st, 429)
+        self.assertIn("Videos a day", err["error"])
+        self.call("/api/settings", {"daily_limit": 50})
+
+        st, c = self.call("/api/jobs", {"url": pl_url, "playlist": True})
+        self.assertEqual((st, c["kind"], c["count"]), (202, "playlist", 2))
+        c = self.wait_pl(c["id"])
+        self.assertEqual((c["status"], c["done"]), ("done", 2), c.get("error"))
+        self.assertIn("playlist", fakeclaude.LAST["req"]["system"])
+        sent = fakeclaude.LAST["req"]["messages"][0]["content"][0]["text"]
+        self.assertIn("=== V2:", sent)
+        self.assertIn("V1-F1", sent)
+        st, full = self.call(f"/api/playlists/{c['id']}")
+        self.assertEqual([v["n"] for v in full["videos"]], [1, 2])
+        self.assertTrue(all(v["playlist"] == c["id"] for v in full["videos"]))
+        st, s = self.call("/api/state")
+        self.assertEqual([p["id"] for p in s["playlists"]], [c["id"]])
+
+        st, page = self.call(f"/api/playlists/{c['id']}/guide", raw=True)
+        self.assertIn("Colour strategy guide", page)
+        self.assertIn("Step by step", page)
+        self.assertIn("Where the videos differ", page)
+        self.assertEqual(page.count("<img"), 2)                              # made-up pictures left out
+        self.assertNotIn("made up", page)
+        self.assertIn(f'href="#/job/{full["videos"][1]["id"]}"', page)         # V2 opens its notes
+        st, text = self.call(f"/api/playlists/{c['id']}/text", raw=True)
+        self.assertIn("STEP BY STEP\n1. Wait for red.", text)
+        st, dl = self.call(f"/api/playlists/{c['id']}/download", raw=True)
+        self.assertIn("data:image/jpeg;base64,", dl)
+        self.assertNotIn("#/job/", dl)                                       # the download links to the videos
+        st, r = self.call(f"/api/playlists/{c['id']}/rename", {"title": "My strategy"})
+        self.assertEqual(r["title"], "My strategy")
+
+        # write the guide again; then delete one video, then the whole playlist
+        self.assertEqual(self.call(f"/api/playlists/{c['id']}/guide", {})[0], 202)
+        self.assertEqual(self.wait_pl(c["id"])["status"], "done")
+        v1, v2 = full["videos"]
+        self.assertEqual(self.call(f"/api/jobs/{v1['id']}/delete", {})[0], 200)
+        self.assertEqual(self.call(f"/api/playlists/{c['id']}")[1]["count"], 1)
+        self.assertEqual(self.call(f"/api/playlists/{c['id']}/delete", {})[0], 200)
+        self.assertEqual(self.call(f"/api/playlists/{c['id']}")[0], 404)
+        self.assertEqual(self.call(f"/api/jobs/{v2['id']}")[0], 404)
+        self.assertFalse((Path(TMP) / "jobs" / v2["id"]).exists())
+        self.assertFalse((Path(TMP) / "playlists" / c["id"]).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 MAX_FRAMES = 36
 RETRY_WAIT = 20             # seconds before trying a link a second time
@@ -148,6 +148,49 @@ def _extract(url, opts, download):
             if attempt == 2 or not _retryable(msg):
                 raise VideoError(msg) from None
             time.sleep(RETRY_WAIT)
+
+
+MAX_PLAYLIST = 200
+
+
+def looks_like_playlist(url):
+    """A link that names a list of videos (YouTube's list=..., a /playlist page)."""
+    return bool(re.search(r"[?&]list=[\w-]+|/playlists?(/|\?|\.|$)", url or ""))
+
+
+def playlist(url, cookies=None, allow_local=False):
+    """The videos in a playlist, without downloading anything:
+    {title, url, videos: [{url, title, duration}], single: is one video named in the link too}.
+    Returns None when the link isn't a list of more than one video."""
+    q = parse_qs(urlparse(url).query)
+    single = bool(q.get("v")) or "youtu.be/" in url
+    target = url
+    if q.get("list") and re.search(r"(youtube\.com|youtu\.be)/", url):
+        target = f"https://www.youtube.com/playlist?list={q['list'][0]}"
+    opts = _ydl_opts("/tmp", cookies)
+    opts.update(noplaylist=False, extract_flat="in_playlist", playlistend=MAX_PLAYLIST, skip_download=True)
+    opts.pop("playlist_items", None)
+    info = _extract(target, opts, False)
+    if info.get("_type") != "playlist":
+        return None
+    videos = []
+    for e in info.get("entries") or []:
+        if not e or len(videos) >= MAX_PLAYLIST:
+            continue
+        link = e.get("url") or e.get("webpage_url") or ""
+        if e.get("ie_key") == "Youtube" and e.get("id") and not link.startswith("http"):
+            link = f"https://www.youtube.com/watch?v={e['id']}"
+        if (e.get("title") or "") in ("[Private video]", "[Deleted video]"):
+            continue
+        try:
+            link = check_url(link, allow_local)
+        except VideoError:
+            continue
+        videos.append({"url": link, "title": e.get("title") or "", "duration": e.get("duration")})
+    if len(videos) < 2:                             # one video: just make its notes
+        return None
+    return {"title": info.get("title") or "Playlist", "url": info.get("webpage_url") or target,
+            "videos": videos, "single": single}
 
 
 def pick_subtitles(info):

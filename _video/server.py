@@ -3,7 +3,8 @@ notes with pictures from the video, in English (or another language chosen in Se
 
     python3 server.py             http://localhost:3100
 
-Each link is one job, done one at a time in the background:
+Each link is one job, done one at a time in the background (a playlist link gives a job per video, then a guide
+that brings their notes together):
   1. pipeline.fetch       yt-dlp downloads the video (720p or less) and the site's subtitles, if any
   2. pipeline.frames      ffmpeg takes a picture at each scene change, and at least every so often
   3. pipeline.transcript  the subtitles, else speech-to-text on this machine (faster-whisper, any language)
@@ -29,6 +30,7 @@ import secrets
 import shutil
 import sys
 import threading
+import time
 import traceback
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +48,7 @@ DATA = Path(os.environ.get("VN_DATA_DIR") or Path.home() / ".video-notes")
 ALLOW_LOCAL = os.environ.get("VN_ALLOW_LOCAL") == "1"
 BASE_URL = os.environ.get("VN_BASE_URL") or None
 JOBS_DIR = DATA / "jobs"
+COLLS_DIR = DATA / "playlists"
 SETTINGS_FILE = DATA / "settings.json"
 COOKIES = DATA / "cookies.txt"
 DEFAULTS = {"model": analyse.DEFAULT_MODEL, "report_language": "English", "max_minutes": 90, "daily_limit": 30,
@@ -55,8 +58,11 @@ LANGUAGES = ["English", "Hindi", "Kannada", "Tamil", "Telugu", "Malayalam", "Mar
              "Japanese", "Korean", "Indonesian", "Turkish", "Italian"]
 
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
+COLLS_DIR.mkdir(parents=True, exist_ok=True)
 LOCK = threading.Lock()
 JOBS = {}
+COLLS = {}                                          # playlists: their videos are jobs, plus a guide
+PEEKS = {}                                          # playlist link -> (when read, what was read)
 WORK = queue.Queue()
 
 
@@ -113,7 +119,8 @@ def update(job, **kw):
 
 def job_title(j):
     """The name the person gave the notes, else the report's title, else the video's."""
-    return j.get("title") or (j.get("report") or {}).get("title") or (j.get("info") or {}).get("title") or ""
+    return (j.get("title") or (j.get("report") or {}).get("title") or (j.get("info") or {}).get("title")
+            or j.get("hint") or "")
 
 
 def load_jobs():
@@ -144,19 +151,161 @@ def summary(j):
     thumb = j["frames"][0]["file"] if j.get("frames") else None
     return {"id": j["id"], "url": j["url"], "created": j.get("created"), "status": j["status"],
             "stage": j.get("stage"), "error": j.get("error"), "title": job_title(j),
-            "site": info.get("extractor_key"), "duration": info.get("duration"), "thumb": thumb}
+            "site": info.get("extractor_key"), "duration": info.get("duration"), "thumb": thumb,
+            "playlist": j.get("collection"), "n": j.get("n")}
 
 
-def new_job(url):
-    jid = datetime.now().strftime("%y%m%d-%H%M%S-") + secrets.token_hex(3)
+def new_id():
+    return datetime.now().strftime("%y%m%d-%H%M%S-") + secrets.token_hex(3)
+
+
+def new_job(url, start=True, **extra):
+    jid = new_id()
     job_dir(jid).mkdir(parents=True)
     j = {"id": jid, "url": url, "created": datetime.now().isoformat(timespec="seconds"), "status": "queued",
-         "stage": "Waiting"}
+         "stage": "Waiting", **extra}
     with LOCK:
         JOBS[jid] = j
         save_job(j)
-    WORK.put(jid)
+    if start:
+        WORK.put(jid)
     return j
+
+
+def drop_job(j):
+    """Deletes a job (stopping it if it is being worked on) and takes it out of its playlist."""
+    with LOCK:
+        j["status"] = "deleted"
+        JOBS.pop(j["id"], None)
+        c = COLLS.get(j.get("collection"))
+        if c and j["id"] in c["jobs"]:
+            c["jobs"].remove(j["id"])
+            save_coll(c)
+    shutil.rmtree(job_dir(j["id"]), ignore_errors=True)
+    if c:
+        check_coll(c)
+
+
+# ── Playlists ────────────────────────────────────────────────────────────────────────────────
+def coll_dir(cid):
+    return COLLS_DIR / cid
+
+
+def save_coll(c):
+    save_json(coll_dir(c["id"]) / "playlist.json", c)
+
+
+def update_coll(c, **kw):
+    with LOCK:
+        if c.get("status") == "deleted":
+            raise Deleted()
+        c.update(kw)
+        save_coll(c)
+
+
+def coll_title(c):
+    return c.get("name") or (c.get("guide") or {}).get("title") or c.get("title") or "Playlist"
+
+
+def members(c):
+    return [JOBS[jid] for jid in c["jobs"] if jid in JOBS]
+
+
+def pending(ms):
+    return [m for m in ms if m["status"] in ("queued", "working")]
+
+
+def coll_summary(c):
+    ms = members(c)
+    done = sum(m["status"] == "done" for m in ms)
+    errors = sum(m["status"] == "error" for m in ms)
+    left = pending(ms)
+    status, stage, error = "working", None, None
+    if left:
+        now = next((m for m in left if m["status"] == "working"), left[0])
+        stage = f"Video {now.get('n')} of {len(ms)}: {now.get('stage') or 'Waiting'}"
+    elif c.get("writing"):
+        stage = "Claude is writing the guide"
+    elif c.get("guide_error"):
+        status, error = "error", c["guide_error"]
+    elif c.get("guide"):
+        status = "done"
+    else:
+        stage = "Waiting to write the guide"
+    thumb = next((f"api/jobs/{m['id']}/frames/{m['frames'][0]['file']}" for m in ms if m.get("frames")), None)
+    return {"id": c["id"], "kind": "playlist", "url": c["url"], "created": c["created"], "title": coll_title(c),
+            "count": len(ms), "done": done, "errors": errors, "status": status, "stage": stage, "error": error,
+            "thumb": thumb, "has_guide": bool(c.get("guide")), "finished": c.get("finished")}
+
+
+def new_coll(pl):
+    """A playlist: a job for each of its videos (numbered V1, V2, ... in the playlist's order); the guide is
+    written once they are all done."""
+    cid = new_id()
+    coll_dir(cid).mkdir(parents=True)
+    c = {"id": cid, "url": pl["url"], "title": pl["title"], "created": datetime.now().isoformat(timespec="seconds"),
+         "jobs": [], "want_guide": True}
+    for n, v in enumerate(pl["videos"], 1):
+        c["jobs"].append(new_job(v["url"], start=False, collection=cid, n=n, hint=v.get("title"))["id"])
+    with LOCK:
+        COLLS[cid] = c
+        save_coll(c)
+    for jid in c["jobs"]:
+        WORK.put(jid)
+    return c
+
+
+def check_coll(c):
+    """Once none of its videos is left to do, the guide is written (if it is wanted)."""
+    with LOCK:
+        if c.get("status") == "deleted" or not c.get("want_guide") or pending(members(c)):
+            return
+        c["want_guide"] = False
+        save_coll(c)
+    WORK.put("guide:" + c["id"])
+
+
+def write_guide(c):
+    s = settings()
+    videos = [{"n": m["n"], "title": job_title(m), "duration": (m.get("info") or {}).get("duration"),
+               "report": m["report"], "frames": m.get("frames") or []} for m in members(c) if m.get("report")]
+    if not videos:
+        update_coll(c, guide_error="None of the videos could be read, so there is no guide. Open a video to see why.",
+                    writing=False)
+        return
+    update_coll(c, writing=True, guide_error=None)
+    try:
+        if s["key"]:
+            guide = analyse.guide_with_claude(s["key"], c["title"], videos, s["model"], s["report_language"],
+                                              BASE_URL)
+        else:
+            guide = analyse.plain_guide(c["title"], videos)
+        update_coll(c, guide=guide, writing=False, finished=datetime.now().isoformat(timespec="seconds"))
+    except analyse.AnalyseError as e:
+        update_coll(c, guide_error=str(e), writing=False)
+
+
+def delete_coll(c):
+    with LOCK:
+        c["status"] = "deleted"
+        COLLS.pop(c["id"], None)
+        for jid in c["jobs"]:
+            j = JOBS.pop(jid, None)
+            if j:
+                j["status"] = "deleted"
+            shutil.rmtree(job_dir(jid), ignore_errors=True)
+    shutil.rmtree(coll_dir(c["id"]), ignore_errors=True)
+
+
+def load_colls():
+    for d in COLLS_DIR.iterdir():
+        c = load_json(d / "playlist.json", None)
+        if not isinstance(c, dict) or "id" not in c:
+            continue
+        if c.pop("writing", False):                 # the server stopped while the guide was being written
+            c["want_guide"] = True
+        COLLS[c["id"]] = c
+        check_coll(c)
 
 
 def run_job(j):
@@ -194,6 +343,20 @@ def analyse_job(j, s=None):
 def worker():
     while True:
         jid = WORK.get()
+        if jid.startswith("guide:"):
+            c = COLLS.get(jid[6:])
+            if c:
+                try:
+                    write_guide(c)
+                except Deleted:
+                    shutil.rmtree(coll_dir(c["id"]), ignore_errors=True)
+                except Exception as e:  # noqa: BLE001
+                    traceback.print_exc()
+                    try:
+                        update_coll(c, guide_error=f"Something went wrong: {e}"[:400], writing=False)
+                    except (Deleted, OSError):
+                        pass
+            continue
         j = JOBS.get(jid)
         if not j or j.get("status") == "deleted":
             continue
@@ -210,6 +373,9 @@ def worker():
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             fail(j, f"Something went wrong: {e}"[:400])
+        c = COLLS.get(j.get("collection"))
+        if c:
+            check_coll(c)
 
 
 def fail(j, error):
@@ -328,17 +494,114 @@ def report_text(j):
     return "\n".join(lines).strip() + "\n"
 
 
+def guide_html(c, inline=False):
+    """The playlist's guide. In the app, video numbers open that video's notes; in the downloaded page,
+    the video itself."""
+    g, e = c.get("guide") or {}, html.escape
+    ms = {m["n"]: m for m in members(c)}
+
+    def vlink(n, text=None):
+        m = ms.get(n)
+        if not m:
+            return e(text or f"V{n}")
+        href = ((m.get("info") or {}).get("webpage_url") or m["url"]) if inline else f"#/job/{m['id']}"
+        attrs = ' target="_blank" rel="noopener"' if inline else ""
+        return f'<a href="{e(href)}"{attrs}>{e(text or f"V{n}")}</a>'
+
+    def figure(ref, caption):
+        mt = re.fullmatch(r"V(\d+)-(F\d+)", ref)
+        m = ms.get(int(mt.group(1))) if mt else None
+        f = next((f for f in (m or {}).get("frames") or [] if f["id"] == mt.group(2)), None) if m else None
+        if not f:
+            return ""
+        if inline:
+            src = "data:image/jpeg;base64," + base64.b64encode(
+                (job_dir(m["id"]) / "frames" / f["file"]).read_bytes()).decode()
+        else:
+            src = f"api/jobs/{m['id']}/frames/{f['file']}"
+        url = (m.get("info") or {}).get("webpage_url") or m["url"]
+        return (f'<figure><img src="{src}" alt="{e(caption)}" loading="lazy"><figcaption>'
+                f'{vlink(m["n"])} · <a href="{e(time_link(url, f["t"]))}" target="_blank" rel="noopener">'
+                f'{fmt_time(f["t"])}</a> · {e(caption)}</figcaption></figure>')
+
+    done = [m for m in ms.values() if m.get("report")]
+    meta = [f"Guide from {len(done)} of {len(ms)} videos" if len(done) < len(ms) else f"Guide from {len(ms)} videos"]
+    out = [f'<article class="vn-report"><h1>{e(coll_title(c))}</h1>',
+           f'<div class="meta">{e(meta[0])}<br><a href="{e(c["url"])}" target="_blank" rel="noopener">'
+           f'{e(c["url"])}</a></div>']
+    if g.get("summary"):
+        out.append(f"<h2>Summary</h2><p>{e(g['summary'])}</p>")
+    if g.get("checklist"):
+        out.append("<h2>Step by step</h2><ol>" + "".join(f"<li>{e(x)}</li>" for x in g["checklist"]) + "</ol>")
+    if g.get("key_points"):
+        out.append("<h2>Key points</h2><ul>" + "".join(f"<li>{e(x)}</li>" for x in g["key_points"]) + "</ul>")
+    if g.get("sections"):
+        out.append("<h2>The guide</h2>")
+    for sec in g.get("sections", []):
+        out.append(f"<h3>{e(sec.get('heading', ''))}</h3>")
+        if sec.get("videos"):
+            out.append('<div class="meta">From ' + ", ".join(vlink(n) for n in sec["videos"]) + "</div>")
+        figs = [x for x in (figure(f["ref"], f.get("caption", "")) for f in sec.get("frames", [])) if x]
+        if figs:
+            out.append(f'<div class="pics">{"".join(figs)}</div>' if len(figs) > 1 else figs[0])
+        out.append("".join(f"<p>{e(p)}</p>" for p in re.split(r"\n\s*\n|\n", sec.get("text", "")) if p.strip()))
+    if g.get("differences"):
+        out.append("<h2>Where the videos differ</h2><ul>" +
+                   "".join(f"<li>{e(x)}</li>" for x in g["differences"]) + "</ul>")
+    out.append("<h2>The videos</h2><ol>")
+    for n in sorted(ms):
+        m = ms[n]
+        note = "" if m.get("report") else f' <span class="meta">({e(m.get("error") or m.get("stage") or "")})</span>'
+        out.append(f'<li value="{n}">{vlink(n, job_title(m) or m["url"])}{note}</li>')
+    out.append("</ol>")
+    out.append(f'<div class="by">Guide by {e(g.get("by", ""))} · {e((c.get("finished") or "")[:16].replace("T", " "))}'
+               "</div></article>")
+    return "".join(out)
+
+
+def guide_page(c):
+    title = html.escape(coll_title(c))
+    return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,'
+            f'initial-scale=1"><title>{title}</title><style>body{{margin:24px 16px;background:#fff}}{REPORT_CSS}'
+            f'</style></head><body>{guide_html(c, inline=True)}</body></html>')
+
+
+def guide_text(c):
+    g = c.get("guide") or {}
+    lines = [coll_title(c), c["url"], ""]
+    if g.get("summary"):
+        lines += ["SUMMARY", g["summary"], ""]
+    if g.get("checklist"):
+        lines += ["STEP BY STEP"] + [f"{i}. {x}" for i, x in enumerate(g["checklist"], 1)] + [""]
+    if g.get("key_points"):
+        lines += ["KEY POINTS"] + [f"- {x}" for x in g["key_points"]] + [""]
+    for sec in g.get("sections", []):
+        src = f" (videos {', '.join(map(str, sec['videos']))})" if sec.get("videos") else ""
+        lines += [sec.get("heading", "") + src, sec.get("text", ""), ""]
+    if g.get("differences"):
+        lines += ["WHERE THE VIDEOS DIFFER"] + [f"- {x}" for x in g["differences"]] + [""]
+    lines += ["THE VIDEOS"] + [f"{m['n']}. {job_title(m) or m['url']} {(m.get('info') or {}).get('webpage_url') or m['url']}"
+                               for m in members(c)]
+    return "\n".join(lines).strip() + "\n"
+
+
+def file_name(title, default):
+    return re.sub(r"[^\w\- ]+", "", title or default)[:60].strip() or default
+
+
 # ── Web ──────────────────────────────────────────────────────────────────────────────────────
 def state():
     s = settings()
     with LOCK:
         jobs = sorted((summary(j) for j in JOBS.values()), key=lambda j: j["created"], reverse=True)
+        colls = list(COLLS.values())
+    playlists = sorted((coll_summary(c) for c in colls), key=lambda c: c["created"], reverse=True)
     return {"settings": {"has_key": bool(s["key"]), "model": s["model"], "report_language": s["report_language"],
                          "max_minutes": s["max_minutes"], "daily_limit": s["daily_limit"],
                          "has_cookies": COOKIES.exists(), "whisper_model": s["whisper_model"]},
             "speech_to_text": pipeline.whisper_available(), "languages": LANGUAGES,
             "memory_mb": pipeline.memory_mb(),
-            "today": today_count(), "jobs": jobs}
+            "today": today_count(), "jobs": jobs, "playlists": playlists}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -385,6 +648,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, REPORT_CSS, "text/css; charset=utf-8")
         if path == "/api/state":
             return self.send(200, state())
+        m = re.fullmatch(r"/api/playlists/([\w-]+)(?:/(guide|download|text))?", path)
+        if m:
+            return self.get_coll(m.group(1), m.group(2))
         m = re.fullmatch(r"/api/jobs/([\w-]+)(?:/(report|download|text|frames/(f\d{3}\.jpg)))?", path)
         if not m:
             return self.send(404, {"error": "not found"})
@@ -403,11 +669,43 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(409, {"error": "The report isn't ready yet."})
         if what == "report":
             return self.send(200, report_html(j), "text/html; charset=utf-8")
-        name = re.sub(r"[^\w\- ]+", "", job_title(j) or "video notes")[:60].strip() or "video notes"
+        name = file_name(job_title(j), "video notes")
         if what == "text":
             return self.send(200, report_text(j), "text/plain; charset=utf-8")
         return self.send(200, report_page(j), "text/html; charset=utf-8",
                          {"Content-Disposition": f'attachment; filename="{name}.html"'})
+
+    def coll(self, cid):
+        c = COLLS.get(cid)
+        if not c:
+            self.send(404, {"error": "That playlist is gone."})
+        return c
+
+    def get_coll(self, cid, what):
+        c = self.coll(cid)
+        if not c:
+            return None
+        if what is None:
+            return self.send(200, {**coll_summary(c), "videos": [summary(m) for m in members(c)]})
+        if not c.get("guide"):
+            return self.send(409, {"error": "The guide isn't ready yet."})
+        if what == "guide":
+            return self.send(200, guide_html(c), "text/html; charset=utf-8")
+        if what == "text":
+            return self.send(200, guide_text(c), "text/plain; charset=utf-8")
+        return self.send(200, guide_page(c), "text/html; charset=utf-8",
+                         {"Content-Disposition": f'attachment; filename="{file_name(coll_title(c), "playlist guide")}.html"'})
+
+    def read_playlist(self, url):
+        """The playlist at url (read once, then remembered for 10 minutes), or None if it isn't one."""
+        if not pipeline.looks_like_playlist(url):
+            return None
+        hit = PEEKS.get(url)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        pl = pipeline.playlist(url, COOKIES, ALLOW_LOCAL)
+        PEEKS[url] = (time.time(), pl)
+        return pl
 
     def do_POST(self):
         path = urlparse(self.path).path
@@ -419,16 +717,36 @@ class Handler(BaseHTTPRequestHandler):
         d = self.json_body()
         if d is None:
             return self.send(400, {"error": "Bad request."})
-        if path == "/api/jobs":
-            s = settings()
-            if today_count() >= int(s["daily_limit"]):
-                return self.send(429, {"error": f"That's {s['daily_limit']} videos today, the daily limit "
-                                                "(change it in Settings)."})
+        if path == "/api/peek":                      # is the link a playlist? (asked before making notes)
             try:
                 url = pipeline.check_url(str(d.get("url") or "")[:2000], ALLOW_LOCAL)
+                pl = self.read_playlist(url)
             except pipeline.VideoError as e:
                 return self.send(400, {"error": str(e)})
+            return self.send(200, {"url": url, "playlist": pl and {
+                "title": pl["title"], "count": len(pl["videos"]), "single": pl["single"],
+                "minutes": round(sum(v.get("duration") or 0 for v in pl["videos"]) / 60)}})
+        if path == "/api/jobs":
+            s = settings()
+            try:
+                url = pipeline.check_url(str(d.get("url") or "")[:2000], ALLOW_LOCAL)
+                pl = self.read_playlist(url) if d.get("playlist") else None
+            except pipeline.VideoError as e:
+                return self.send(400, {"error": str(e)})
+            n, left = len(pl["videos"]) if pl else 1, int(s["daily_limit"]) - today_count()
+            if n > left:
+                if not pl:
+                    return self.send(429, {"error": f"That's {s['daily_limit']} videos today, the daily limit "
+                                                    "(change it in Settings)."})
+                return self.send(429, {"error": f"This playlist has {n} videos, but only {max(left, 0)} more are "
+                                                f"allowed today. Raise 'Videos a day' in Settings (up to 500) and "
+                                                "try again."})
+            if pl:
+                return self.send(202, coll_summary(new_coll(pl)))
             return self.send(202, summary(new_job(url)))
+        m = re.fullmatch(r"/api/playlists/([\w-]+)/(delete|rename|guide|retry)", path)
+        if m:
+            return self.post_coll(m.group(1), m.group(2), d)
         m = re.fullmatch(r"/api/jobs/([\w-]+)/(retry|reanalyse|delete|rename)", path)
         if not m:
             return self.send(404, {"error": "not found"})
@@ -436,10 +754,7 @@ class Handler(BaseHTTPRequestHandler):
         if not j:
             return None
         if m.group(2) == "delete":
-            with LOCK:
-                j["status"] = "deleted"
-                JOBS.pop(j["id"], None)
-            shutil.rmtree(job_dir(j["id"]), ignore_errors=True)
+            drop_job(j)
             return self.send(200, {"ok": True})
         if m.group(2) == "rename":
             title = " ".join(str(d.get("title") or "").split())[:200]
@@ -456,8 +771,36 @@ class Handler(BaseHTTPRequestHandler):
             update(j, status="queued", stage="Waiting", error=None, reanalyse=True, tries=0)
         else:
             update(j, status="queued", stage="Waiting", error=None, frames_done=False, reanalyse=False, tries=0)
+        c = COLLS.get(j.get("collection"))
+        if c:                                        # its playlist's guide is written again afterwards
+            update_coll(c, want_guide=True)
         WORK.put(j["id"])
         return self.send(202, summary(j))
+
+    def post_coll(self, cid, what, d):
+        c = self.coll(cid)
+        if not c:
+            return None
+        if what == "delete":
+            delete_coll(c)
+            return self.send(200, {"ok": True})
+        if what == "rename":
+            update_coll(c, name=" ".join(str(d.get("title") or "").split())[:200] or None)
+            return self.send(200, coll_summary(c))
+        if c.get("writing") or pending(members(c)):
+            return self.send(409, {"error": "It's still being worked on."})
+        if what == "retry":                          # the videos that failed, then the guide again
+            failed = [m for m in members(c) if m["status"] == "error"]
+            for m in failed:
+                update(m, status="queued", stage="Waiting", error=None, frames_done=False, reanalyse=False, tries=0)
+            update_coll(c, want_guide=True, guide_error=None)
+            for m in failed:
+                WORK.put(m["id"])
+            check_coll(c)
+        else:                                        # the guide again (after changing the language or key)
+            update_coll(c, want_guide=True, guide_error=None)
+            check_coll(c)
+        return self.send(202, coll_summary(c))
 
     def post_settings(self, d):
         changes = {}
@@ -490,6 +833,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     load_jobs()
+    load_colls()
     threading.Thread(target=worker, daemon=True).start()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"Video Notes on http://{HOST}:{PORT}", flush=True)
