@@ -294,6 +294,23 @@
       <div class="bar" id="vtBar" style="margin-top:10px;display:none"><span style="width:0;background:var(--gold)"></span></div>
       <div id="vtOut"></div>
     </div>
+    <div class="panel" style="margin-top:14px" id="emPanel">
+      <h2>Instagram strategy test: the "5 EMA Short"</h2>
+      <p class="sub">From strategic.trader_'s reel (182 F&amp;O stocks, May 2024 – Jun 2026: +₹9,591 with the basic rules, +₹7,07,302
+        with "4 extra rules" it doesn't name). Tested here on <b class="keep-ix">this index's</b> own 5-minute candles from Dhan. Rules: two or more
+        green candles fully above the 5 EMA, then a red candle closing above it; <b>sell</b> when a later candle (within two) breaks its low,
+        <b>stop-loss</b> at its high, <b>target</b> 2× the risk (the reel gives none; 3× also tested), out by 15:15, at most 5 trades a day.
+        Two extra rows are our own guess at a filter (shorts only below the day's average price), not the reel's secret rules.
+        Results per futures lot after brokerage, STT, charges and 1 point of slippage each way, and sized like the reel (₹2,000 risked a trade).
+        It never places orders.</p>
+      <div class="row">
+        <label class="field" style="flex:0 1 160px">Trading sessions<input type="number" id="emN" min="60" max="1200" step="20" value="500"></label>
+        <button id="emRun">Run test</button>
+        <span class="mut" id="emStatus" style="font-size:13px"></span>
+      </div>
+      <div class="bar" id="emBar" style="margin-top:10px;display:none"><span style="width:0;background:var(--gold)"></span></div>
+      <div id="emOut"></div>
+    </div>
   </section>
 
   <!-- PAPER ACCOUNT -->
@@ -1202,7 +1219,7 @@ $("ixSwitch").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b || b.dataset.ix === IX) return;
   IX = b.dataset.ix; store.set("index", IX); D = null; BT = null; seeded = false; legs = [];
   $("expiry").innerHTML = ""; $("btOut").innerHTML = "";
-  relabel(); load(); btLoad(); dsLoad(); ssLoad(); OF = null; $("ofChart").innerHTML = ""; if ($("p-flow").classList.contains("on")) loadFlow();
+  relabel(); load(); btLoad(); dsLoad(); ssLoad(); emLoad(); OF = null; $("ofChart").innerHTML = ""; if ($("p-flow").classList.contains("on")) loadFlow();
 });
 async function status() {
   try { const r = await fetch("/api/status", {credentials: "same-origin"}); if (!r.ok) return; const d = await r.json();
@@ -1276,6 +1293,55 @@ function vtRender() {
 }
 $("vtRun").onclick = vtRun;
 vtLoad();
+// ── The "5 EMA Short" (Instagram reel) ───────────────────────────────────────────────────────
+let EMR = null, emPoll = null;
+async function emLoad() {
+  try {
+    const ix = IX, r = await fetch(`/api/ema5?index=${ix}`, {credentials: "same-origin"}); if (!r.ok || ix !== IX) return;
+    const d = await r.json(), bar = $("emBar");
+    $("emRun").disabled = d.running;
+    bar.style.display = d.running ? "flex" : "none";
+    bar.firstElementChild.style.width = (d.total ? d.done / d.total * 100 : 3) + "%";
+    $("emStatus").textContent = d.running ? `${d.step || "Working"}…` : (d.error || "");
+    $("emStatus").className = d.error && !d.running ? "neg" : "mut";
+    if (!d.report) { EMR = null; $("emOut").innerHTML = `<p class="mut" style="margin-top:10px">Not tested yet on ${IX === "NIFTY" ? "NIFTY" : "BANK NIFTY"}: press Run test.</p>`; }
+    else if (!EMR || EMR.at !== d.report.at || EMR.index !== d.report.index) { EMR = d.report; emRender(); }
+    clearTimeout(emPoll); if (d.running) emPoll = setTimeout(emLoad, 1500);
+  } catch {}
+}
+async function emRun() {
+  $("emRun").disabled = true;
+  const r = await fetch("/api/ema5", {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({index: IX, sessions: +$("emN").value || 500})});
+  if (!r.ok) { const d = await r.json().catch(() => ({})); $("emStatus").textContent = d.error || "Couldn't start"; $("emRun").disabled = false; return; }
+  emLoad();
+}
+function emRender() {
+  const R = EMR;
+  $("emOut").innerHTML = `
+    <h2 style="margin-top:16px">Result: <span class="keep-ix">${esc(R.index)}</span> ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h2>
+    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. Lot ${R.lot}. Run ${esc(R.at)}.</p>
+    <ul class="summary">${R.verdict.map(l => `<li class="keep-ix">${esc(l)}</li>`).join("")}</ul>
+    <div class="tbl"><table><tr><th style="text-align:left">Rules</th><th>Trades</th><th>Win %</th><th>Targets</th><th>Stops</th><th>Avg stop (pts)</th>
+      <th>Avg R</th><th>Profit factor</th><th>Net / lot</th><th>At ₹2,000 risk a trade</th><th>Max drawdown</th><th>Losers in a row</th></tr>` +
+      R.rows.map(r => `<tr style="${r.key === "basic" ? "font-weight:700" : ""}"><td style="text-align:left">${esc(r.name)}</td><td>${r.trades}</td>
+      <td>${r.win_rate ?? "–"}</td><td>${r.targets}</td><td>${r.stops}</td><td>${r.risk_pts ?? "–"}</td><td class="${cls(r.avg_r)}">${r.avg_r ?? "–"}</td>
+      <td>${r.pf ?? "–"}</td><td class="${cls(r.net)}">${rs(r.net)}</td><td class="${cls(r.at_2000)}">${rs(r.at_2000)}</td><td class="neg">${rs(r.max_dd)}</td>
+      <td>${r.losing_streak}</td></tr>`).join("") + `</table></div>
+    <div id="emEq" style="margin-top:12px"></div>
+    <h2 style="margin-top:16px">By year (basic rules)</h2>
+    <div class="tbl"><table><tr><th style="text-align:left">Year</th><th>Trades</th><th>Win %</th><th>Net / lot</th></tr>` +
+      R.years.map(y => `<tr><td style="text-align:left">${y.year}</td><td>${y.trades}</td><td>${y.win_rate}</td><td class="${cls(y.net)}">${rs(y.net)}</td></tr>`).join("") + `</table></div>
+    <h2 style="margin-top:16px">Trades (basic rules, newest first)</h2>
+    <div class="tbl" style="max-height:460px"><table><tr><th style="text-align:left">Date</th><th>In → out</th><th>Sell → cover</th><th>Stop</th><th>Target</th>
+      <th style="text-align:left">Exit</th><th>Points</th><th>Net / lot</th></tr>` +
+      R.trades.slice().reverse().map(t => `<tr><td style="text-align:left">${t.date}</td><td>${t.in} → ${t.out}</td><td>${fmt(t.entry, 1)} → ${fmt(t.exit, 1)}</td>
+      <td>${fmt(t.stop, 1)}</td><td>${fmt(t.target, 1)}</td><td style="text-align:left">${esc(t.why)}</td>
+      <td class="${cls(t.pts)}">${fmt(t.pts, 1)}</td><td class="${cls(t.net)}">${rs(t.net)}</td></tr>`).join("") + `</table></div>`;
+  btCurve($("emEq"), R.rows);
+}
+$("emRun").onclick = emRun;
+emLoad();
 // ── The index day setup ───────────────────────────────────────────────────────────────────────
 let DSR = null, dsPoll = null;
 async function dsLoad() {
