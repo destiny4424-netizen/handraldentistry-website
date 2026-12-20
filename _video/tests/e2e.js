@@ -53,6 +53,7 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
   assert(await p.locator("#jobBody figure").count() === 4, "each part has its picture");
   assert(txt.includes("Picture F1"), "captions shown");
   assert((await p.getAttribute("#dlBtn", "href")).endsWith("/download"), "download link");
+  assert(!(await p.isVisible("#btBtn")), "no Backtest button until the Options Lab address is known");
   if (shots) await p.screenshot({ path: `${shots}/report-390.png`, fullPage: true });
 
   // list
@@ -118,6 +119,15 @@ const assert = (ok, msg) => { if (!ok) { console.error("FAIL:", msg); process.ex
   assert(await p.locator("#plBody figure img").evaluateAll(i => i.length === 2 && i.every(x => x.complete && x.naturalWidth > 0)), "guide pictures load");
   assert(await p.locator("#plVideos .job").count() === 2, "both videos listed under the guide");
   assert((await p.getAttribute("#plDl", "href")).endsWith("/download"), "guide download link");
+  await p.click("#setBtn");
+  await p.waitForSelector("#setView:not([hidden])");
+  await p.fill("#btUrl", "https://options.example.com");
+  await p.click("#setForm button[type=submit]");
+  await p.waitForFunction(() => document.querySelector("#toast").textContent === "Saved");
+  await p.goBack();
+  await p.waitForSelector("#plBt:not([hidden])");
+  const bt = await p.getAttribute("#plBt", "href");
+  assert(/^https:\/\/options\.example\.com\/\?tab=bt&video=playlist%3A[\w-]+$/.test(bt), "Backtest button opens the Options Lab with this guide: " + bt);
   if (shots) await p.screenshot({ path: `${shots}/guide-1280.png`, fullPage: true });
   await p.click("#plBody .meta a[href^='#/job/']");
   await p.waitForSelector("#jobBody .vn-report");

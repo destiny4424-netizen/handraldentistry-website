@@ -28,6 +28,7 @@ import queue
 import re
 import secrets
 import shutil
+import socket
 import sys
 import threading
 import time
@@ -589,8 +590,31 @@ def file_name(title, default):
     return re.sub(r"[^\w\- ]+", "", title or default)[:60].strip() or default
 
 
+# ── The Backtest button: the Index Options Lab on the same droplet reads the notes from here ───────
+_BT = {}
+
+
+def backtest_url(host):
+    """The Index Options Lab's address. Saved in Settings, else worked out the way its installer chooses it:
+    options.handraldentistry.com if that points at this droplet, else options.<ip>.sslip.io."""
+    saved = settings().get("backtest_url")
+    if saved:
+        return saved
+    m = re.fullmatch(r"video\.(\d+-\d+-\d+-\d+)\.sslip\.io(?::\d+)?", host or "")
+    if not m:
+        return ""
+    ip = m.group(1).replace("-", ".")
+    if ip not in _BT:
+        try:
+            ok = socket.gethostbyname("options.handraldentistry.com") == ip
+        except OSError:
+            ok = False
+        _BT[ip] = "https://options.handraldentistry.com" if ok else f"https://options.{m.group(1)}.sslip.io"
+    return _BT[ip]
+
+
 # ── Web ──────────────────────────────────────────────────────────────────────────────────────
-def state():
+def state(host=""):
     s = settings()
     with LOCK:
         jobs = sorted((summary(j) for j in JOBS.values()), key=lambda j: j["created"], reverse=True)
@@ -598,7 +622,8 @@ def state():
     playlists = sorted((coll_summary(c) for c in colls), key=lambda c: c["created"], reverse=True)
     return {"settings": {"has_key": bool(s["key"]), "model": s["model"], "report_language": s["report_language"],
                          "max_minutes": s["max_minutes"], "daily_limit": s["daily_limit"],
-                         "has_cookies": COOKIES.exists(), "whisper_model": s["whisper_model"]},
+                         "has_cookies": COOKIES.exists(), "whisper_model": s["whisper_model"],
+                         "backtest_url": s.get("backtest_url") or "", "backtest_auto": backtest_url(host)},
             "speech_to_text": pipeline.whisper_available(), "languages": LANGUAGES,
             "memory_mb": pipeline.memory_mb(),
             "today": today_count(), "jobs": jobs, "playlists": playlists}
@@ -647,7 +672,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/report.css":
             return self.send(200, REPORT_CSS, "text/css; charset=utf-8")
         if path == "/api/state":
-            return self.send(200, state())
+            return self.send(200, state(self.headers.get("Host", "")))
         m = re.fullmatch(r"/api/playlists/([\w-]+)(?:/(guide|download|text))?", path)
         if m:
             return self.get_coll(m.group(1), m.group(2))
@@ -816,6 +841,11 @@ class Handler(BaseHTTPRequestHandler):
                     changes[k] = max(lo, min(hi, int(d[k])))
                 except (TypeError, ValueError):
                     return self.send(400, {"error": f"{k} must be a number."})
+        if "backtest_url" in d:
+            u = str(d["backtest_url"] or "").strip().rstrip("/")[:200]
+            if u and not re.fullmatch(r"https?://[\w.\-]+(:\d+)?", u):
+                return self.send(400, {"error": "The backtest app's address should look like https://options.example.com"})
+            changes["backtest_url"] = u or None
         if d.get("whisper_model") in ("tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"):
             changes["whisper_model"] = d["whisper_model"]
         if "cookies" in d:

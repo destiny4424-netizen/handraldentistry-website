@@ -263,12 +263,20 @@
           is counted. Tests only: it never places orders or sends alerts.</p>
         <div class="row" style="gap:8px">
           <button id="cuNew">＋ New strategy</button>
-          <button class="ghost" id="cuPdfBtn">📄 From a PDF</button>
+          <button class="ghost" id="cuPdfBtn">📄 From a PDF or video notes</button>
           <button class="ghost sm" id="cuKeyBtn">🔑 Claude key</button>
           <label class="field" style="flex:0 1 150px">Trading sessions<input type="number" id="cuN" min="20" max="1200" step="20" value="250"></label>
         </div>
         <div id="cuPdf" hidden style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px">
-          <h3 style="margin-top:0">Read a strategy from a PDF</h3>
+          <h3 style="margin-top:0">From Video Notes</h3>
+          <p class="sub">Notes Claude made from a YouTube or Instagram video in the Video Notes app, or a playlist's guide (with all its
+            videos' notes). No PDF or copying needed: pick one and Claude turns the strategy into the building blocks below.</p>
+          <div class="row" style="gap:8px;align-items:end">
+            <label class="field" style="flex:1 1 260px">Notes<select id="cuVideo"><option value="">Loading…</option></select></label>
+            <button id="cuVideoRead">Read with Claude</button>
+          </div>
+          <p class="mut" id="cuVideoStatus" style="font-size:13px;margin:6px 0 14px"></p>
+          <h3>Or read a strategy from a PDF</h3>
           <p class="sub">Claude reads the PDF (text, charts and tables) and turns its trading setup into the building blocks below. You check
             it before saving. It also lists what it had to guess and what can't be tested on the index (volume, open interest, news).</p>
           <div class="row" style="gap:8px;align-items:end">
@@ -666,9 +674,11 @@ let D = null, timer = null, IX = store.get("index", "NIFTY");
 const IXN = {NIFTY: "NIFTY", BANKNIFTY: "BANK NIFTY"};
 // A tapped notification opens /?index=…&tab=… (otherwise the app opens on Positions)
 let OPEN_TAB = "pos";
+let FROM_VIDEO = null;            // ?video=job:<id> or playlist:<id>: the Backtest button in Video Notes
 (() => { const q = new URLSearchParams(location.search), ix = (q.get("index") || "").toUpperCase(), tab = q.get("tab");
   if (IXN[ix]) { IX = ix; store.set("index", IX); }
   if (tab) OPEN_TAB = tab;
+  if (/^(job|playlist):[\w-]+$/.test(q.get("video") || "")) { FROM_VIDEO = q.get("video"); OPEN_TAB = "bt"; }
   if (q.toString()) history.replaceState(null, "", "/"); })();
 // The page's wording is written for NIFTY; on BANK NIFTY the text nodes are relabelled (originals kept).
 const ORIG = new WeakMap();
@@ -1627,12 +1637,31 @@ $("cuSave").onclick = async () => {
 };
 $("cuCancel").onclick = () => $("cuDlg").close();
 $("cuNew").onclick = () => CUV && cuEdit(null);
-$("cuPdfBtn").onclick = () => { $("cuPdf").hidden = !$("cuPdf").hidden; };
+$("cuPdfBtn").onclick = () => { $("cuPdf").hidden = !$("cuPdf").hidden; if (!$("cuPdf").hidden) cuVideoList(); };
 $("cuKeyBtn").onclick = () => { $("cuKeyBox").hidden = !$("cuKeyBox").hidden; };
 $("cuKeySave").onclick = async () => {
   try { CUV = await cuPost("/api/custom", {index: IX, action: "key", key: $("cuKey").value}); $("cuKey").value = ""; $("cuKeyBox").hidden = true; cuRender(); }
   catch (err) { $("cuKeySrc").textContent = err.message; }
 };
+async function cuVideoList() {
+  try {
+    const d = await (await fetch("/api/videonotes", {credentials: "same-origin"})).json();
+    const sel = $("cuVideo"), keep = sel.value;
+    sel.innerHTML = d.items.length ? `<option value="">Choose notes…</option>` + d.items.map(x =>
+      `<option value="${esc(x.ref)}">${esc(x.what)} · ${esc(x.title)}</option>`).join("") : `<option value="">${d.available ? "No finished notes in Video Notes yet" : "Video Notes isn't reachable"}</option>`;
+    if (keep) sel.value = keep;
+    $("cuVideoStatus").textContent = d.available ? "" : d.error || "";
+  } catch {}
+}
+async function cuReadVideo(ref) {
+  $("cuVideoStatus").className = "mut";
+  if (!ref) { $("cuVideoStatus").textContent = "Choose notes first."; return; }
+  $("cuVideoRead").disabled = true; $("cuVideoStatus").textContent = "Sending…";
+  try { await cuPost("/api/custom/read", {video: ref}); $("cuVideoStatus").textContent = ""; cuLoad(); }
+  catch (err) { $("cuVideoStatus").className = "neg"; $("cuVideoStatus").textContent = err.message; }
+  $("cuVideoRead").disabled = false;
+}
+$("cuVideoRead").onclick = () => cuReadVideo($("cuVideo").value);
 $("cuRead").onclick = async () => {
   const file = $("cuFile").files[0], text = $("cuText").value;
   $("cuReadStatus").className = "mut";
@@ -1883,6 +1912,11 @@ relabel();
 ["wS", "wH", "wV", "wL"].forEach(id => $(id).addEventListener("input", whatIf));
 $("addLeg").onclick = () => { if (!D) return; const k = D.vol.atm; legs.push({side: -1, k, kind: "CE", lots: 1, px: chainPx(k, "CE")}); renderBuilder(); };
 go(document.getElementById("p-" + OPEN_TAB) ? OPEN_TAB : "pos");
+if (FROM_VIDEO) {                 // sent from Video Notes: open My strategies and have Claude read those notes
+  $("btSeg").querySelector('[data-v="mine"]').click();
+  $("cuPdf").hidden = false;
+  cuVideoList().then(() => { $("cuVideo").value = FROM_VIDEO; cuReadVideo(FROM_VIDEO); $("cuPdf").scrollIntoView({block: "start"}); });
+}
 load(); loadPaper(); loadPositions();
 timer = setInterval(() => { if (!document.hidden) { load(); loadPaper(); } }, 60000);
 </script>
