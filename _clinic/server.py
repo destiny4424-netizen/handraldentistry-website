@@ -17,6 +17,14 @@ The app at https://handraldentistry.com/clinic/ talks to it with:
   GET/POST /api/ai-key       set the Anthropic key (admin; never sent back)
   POST /api/ai/read          read a photo of a register page with Claude
   POST /api/public/request   appointment request from the public website (no login)
+
+Patient assistant (assistant.py): answers patients on WhatsApp and Instagram, books, reminds,
+offers cancelled slots to the waiting list:
+  GET/POST /api/meta/webhook  Meta's webhook (verify token / signed messages; no login)
+  GET  /api/assistant         what is connected (+ webhook verify token for the doctor)
+  POST /api/assistant/keys    save the WhatsApp / Instagram / Meta app keys (doctor; never sent back)
+  POST /api/assistant/try     practice conversation (nothing booked or sent)
+  POST /api/assistant/reply   staff reply to a patient's conversation
   GET  /healthz
 
 Ortho Assess (https://destiny4424-netizen.github.io/ortho-assess/) syncs its cases with the
@@ -56,6 +64,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import assistant  # noqa: E402
+
 DB_PATH = os.environ.get("CLINIC_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "clinic.db"))
 HOST = os.environ.get("CLINIC_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CLINIC_PORT", "3030"))
@@ -65,13 +76,15 @@ ORIGINS = {o.strip().rstrip("/") for o in os.environ.get(
 COLLECTIONS = {
     "patients", "appointments", "invoices", "payments", "transactions", "attendance",
     "staff", "consultants", "consultcases", "photos", "settings", "requests",
+    "chats", "waitlist",
 }
+CHAT_FIELDS = ("paused", "needsStaff", "staffReason", "unread", "name", "updatedAt", "updatedBy")
 MAX_BODY = 25 * 1024 * 1024
 MAX_FILE = 15 * 1024 * 1024
 SESSION_DAYS = 120
 AI_MODEL = os.environ.get("CLINIC_AI_MODEL", "claude-sonnet-5-5")
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _fails = {}  # ip -> [timestamps of failed logins]
 _bookings = {}  # ip -> [timestamps of website booking requests]
 
@@ -324,6 +337,7 @@ def save(h, con, q):
         raise ApiError(400, "Bad changes")
     now = time.time()
     saved = []
+    changed_appts = []
     with _lock:
         cur = con.execute("SELECT COALESCE(MAX(rev),0) FROM docs").fetchone()[0]
         for c in items:
@@ -338,6 +352,17 @@ def save(h, con, q):
                 raise ApiError(400, "Bad record")
             if data is not None:
                 data["id"] = did
+            if col == "appointments":
+                r = con.execute("SELECT data FROM docs WHERE col='appointments' AND id=? AND deleted=0", (did,)).fetchone()
+                changed_appts.append((json.loads(r[0]) if r else None, data))
+            if col == "chats" and data is not None:
+                # The messages belong to the server (patients can write at any moment); the app
+                # only changes these fields, so a stale copy from a device never loses a message.
+                r = con.execute("SELECT data FROM docs WHERE col='chats' AND id=? AND deleted=0", (did,)).fetchone()
+                if r:
+                    cur_chat = json.loads(r[0])
+                    cur_chat.update({k: data[k] for k in CHAT_FIELDS if k in data})
+                    data = cur_chat
             cur += 1
             js = None if data is None else json.dumps(data, separators=(",", ":"))
             con.execute(
@@ -349,6 +374,11 @@ def save(h, con, q):
                         (cur, col, did, js, int(deleted), now, u["name"]))
             saved.append({"col": col, "id": did, "rev": cur})
         con.commit()
+    for old, new in changed_appts:
+        try:
+            assistant.appointment_changed(old, new)
+        except Exception as e:  # never let the assistant break saving
+            sys.stderr.write("assistant hook: %r\n" % (e,))
     h.send_json(200, {"saved": saved, "rev": cur})
 
 
@@ -896,8 +926,91 @@ def ortho_blob_delete(h, con, q):
     h.send_json(200, {"ok": True})
 
 
+
+# ── Patient assistant (WhatsApp / Instagram) ────────────────────────────────
+def meta_webhook_get(h, con, q):
+    """Meta checks the webhook address once with the verify token shown in the app."""
+    want = meta_get(con, "meta_verify") or ""
+    if q.get("hub.mode") != "subscribe" or not want or not hmac.compare_digest(q.get("hub.verify_token", ""), want):
+        raise ApiError(403, "Wrong verify token")
+    body = q.get("hub.challenge", "").encode()[:200]
+    h.send_response(200)
+    h.send_header("Content-Type", "text/plain")
+    h.send_header("Content-Length", str(len(body)))
+    h.end_headers()
+    h.wfile.write(body)
+
+
+def meta_webhook_post(h, con, q):
+    raw = h.read_body(2 * 1024 * 1024)
+    if not assistant.verify_signature(con, raw, h.headers.get("X-Hub-Signature-256")):
+        raise ApiError(401, "Bad signature")
+    try:
+        body = json.loads(raw or b"{}")
+    except ValueError:
+        raise ApiError(400, "Bad JSON")
+    for item in assistant.parse_webhook(body):
+        threading.Thread(target=assistant.handle_incoming, args=item, daemon=True).start()
+    h.send_json(200, {"ok": True})
+
+
+def assistant_get(h, con, q):
+    u = h.auth(con)
+    out = {"keys": assistant.secrets_set(con), "ai": bool(meta_get(con, "anthropic_key")), "model": assistant.MODEL}
+    if u["role"] == "admin":
+        out["verifyToken"] = meta_get(con, "meta_verify")
+    h.send_json(200, out)
+
+
+def assistant_keys(h, con, q):
+    h.auth(con, admin=True)
+    b = h.read_json()
+    for k in assistant.SECRET_KEYS:
+        v = b.get(k)
+        if isinstance(v, str) and v.strip():
+            v = v.strip()
+            if len(v) > 2000 or re.search(r"\s", v):
+                raise ApiError(400, "That key doesn't look right: " + k)
+            meta_set(con, k, v)
+    for k in b.get("clear") or []:
+        if k in assistant.SECRET_KEYS:
+            meta_set(con, k, "")
+    con.commit()
+    h.send_json(200, {"keys": assistant.secrets_set(con)})
+
+
+def assistant_try(h, con, q):
+    h.auth(con)
+    msgs = h.read_json().get("messages")
+    if not isinstance(msgs, list) or not msgs:
+        raise ApiError(400, "Write a message first")
+    try:
+        h.send_json(200, assistant.try_out(con, msgs))
+    except RuntimeError as e:
+        raise ApiError(502, str(e))
+
+
+def assistant_reply(h, con, q):
+    u = h.auth(con)
+    b = h.read_json()
+    text = re.sub(r"[\x00-\x08\x0b-\x1f]", " ", str(b.get("text") or "")).strip()[:2000]
+    if not text:
+        raise ApiError(400, "Write the reply first")
+    try:
+        assistant.staff_reply(con, str(b.get("chat") or ""), text, u["name"])
+    except RuntimeError as e:
+        raise ApiError(400, str(e))
+    h.send_json(200, {"ok": True})
+
+
 ROUTES = {
     ("POST", "/api/public/request"): public_request,
+    ("GET", "/api/meta/webhook"): meta_webhook_get,
+    ("POST", "/api/meta/webhook"): meta_webhook_post,
+    ("GET", "/api/assistant"): assistant_get,
+    ("POST", "/api/assistant/keys"): assistant_keys,
+    ("POST", "/api/assistant/try"): assistant_try,
+    ("POST", "/api/assistant/reply"): assistant_reply,
     ("POST", "/api/login"): login,
     ("POST", "/api/logout"): logout,
     ("GET", "/api/me"): me,
@@ -943,6 +1056,8 @@ def main():
         return
     init_db()
     init_ortho_db()
+    assistant.setup(db, _lock, meta_get, meta_set)
+    assistant.start()
     global MAIL
     try:
         import ortho_mail
