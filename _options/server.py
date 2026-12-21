@@ -1915,6 +1915,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("JSON only")                     # other sites can't post JSON without asking first
         n = int(self.headers.get("Content-Length", 0))
         if n > limit:
+            left = min(n, 40_000_000)                         # read it anyway (up to 40 MB) so the phone gets the
+            while left > 0:                                   # message instead of a dropped connection
+                chunk = self.rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                left -= len(chunk)
             raise ValueError("too big")
         body = json.loads(self.rfile.read(n) or b"{}")
         if not isinstance(body, dict):

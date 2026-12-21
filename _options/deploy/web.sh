@@ -33,7 +33,7 @@ main() {
 $DOMAIN {
 	encode gzip
 	request_body {
-		max_size 1MB
+		max_size 25MB
 	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
