@@ -224,7 +224,17 @@ class ServerPath(unittest.TestCase):
         s.sweep_step("NIFTY", day, 15 * 60 + 10, ["2026-12-09"], None, 26130.0)      # later: its exit
         self.assertEqual([p for p in s.PAPER.report()["open"] if p["setup"] == "osw"], [])
         self.assertTrue(any(c["setup"] == "osw" for c in s.PAPER.report()["closed"]))
-        v = s.orderflow_view("NIFTY", 5, None, None)                                 # (demo() patched: the live path)
+        real = s.datetime
+
+        class After(real):                                                          # the live path reads the clock:
+            @classmethod                                                            # pretend the session has closed
+            def now(cls, tz=None):
+                return real(2026, 12, 4, 15, 35, tzinfo=tz)
+        s.datetime = After
+        try:
+            v = s.orderflow_view("NIFTY", 5, None, None)                             # (demo() patched: the live path)
+        finally:
+            s.datetime = real
         self.assertEqual(v["sweeps"][0]["in"], "09:35")
 
 
