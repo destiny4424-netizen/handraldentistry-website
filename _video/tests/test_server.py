@@ -45,6 +45,32 @@ class Restart(unittest.TestCase):
             server.JOBS.pop(jid)
             shutil.rmtree(Path(TMP) / "jobs" / jid)
 
+    def test_guide_waiting_when_the_server_stopped(self):
+        """A playlist whose guide was queued (or never written) when the server stopped gets it written after."""
+        import queue
+        cases = {"pl-old": {"want_guide": False},                     # from before guide_due existed
+                 "pl-due": {"want_guide": False, "guide_due": True, "guide": {"title": "older guide"}},
+                 "pl-writing": {"writing": True, "guide": {"title": "older guide"}},
+                 "pl-done": {"guide": {"title": "Guide"}},
+                 "pl-failed": {"guide_error": "Claude declined"}}
+        orig, server.WORK = server.WORK, queue.Queue()
+        try:
+            for cid, extra in cases.items():
+                d = Path(TMP) / "playlists" / cid
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "playlist.json").write_text(json.dumps({"id": cid, "url": "https://youtube.com/playlist?list=x",
+                                                             "title": cid, "created": "2000-01-01", "jobs": [], **extra}))
+            server.load_colls()
+            queued = sorted(server.WORK.get_nowait() for _ in range(server.WORK.qsize()))
+            self.assertEqual(queued, ["guide:pl-due", "guide:pl-old", "guide:pl-writing"])
+            self.assertTrue(server.COLLS["pl-old"]["guide_due"])                  # remembered on disk this time
+            self.assertTrue(json.loads((Path(TMP) / "playlists" / "pl-old" / "playlist.json").read_text())["guide_due"])
+        finally:
+            server.WORK = orig
+            for cid in cases:
+                server.COLLS.pop(cid, None)
+                shutil.rmtree(Path(TMP) / "playlists" / cid)
+
     def test_speech_to_text_default(self):
         import pipeline
         mb = pipeline.memory_mb()
