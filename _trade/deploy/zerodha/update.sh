@@ -43,7 +43,7 @@ keep_imports() {
 
 healthy() {
   local i
-  for i in $(seq 1 20); do
+  for i in $(seq 1 60); do        # 60 s: a busy market morning can be slow (21 Dec 2026)
     [ "$(curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" 2>/dev/null)" = "ok" ] && return 0
     sleep 1
   done
