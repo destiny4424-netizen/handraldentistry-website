@@ -252,9 +252,46 @@ class Bot(unittest.TestCase):
             oid = str(len(self.sent))
             self.D.orders[oid] = {"orderStatus": "TRADED", "averageTradedPrice": 2.1}
             return 200, {"ok": True, "orders": [{"orderId": oid}]}
+        self.alerts = []
         self.bot = klbauto.KlbAuto(tempfile.mkdtemp(), self.D, FakeInst(), {}, self.clock, FakeMovers(pct),
-                                   demo=demo, place_fn=place, net_fn=lambda k: 500)
+                                   demo=demo, place_fn=place, net_fn=lambda k: 500,
+                                   notify_fn=lambda title, body, sym: self.alerts.append((title, body, sym)))
         return self.bot
+
+    def test_phone_alerts_entry_cost_exit(self):
+        """Owner, 22 Dec 2026: "give alert after these parameters meet": one when the trade is taken, one at 1:1, one out."""
+        b = self.make()
+        b.tick()
+        self.assertEqual(len(self.alerts), 1)
+        title, body, sym = self.alerts[0]
+        self.assertIn("HTF-KLB (paper)", title)
+        self.assertIn("LONG", title)
+        for want in ("NIFTY +0.70%", "leading sector", "green above the green line", "Entry 101.30", "SL 100.80 (candle low)",
+                     "Target 102.30 (1:2)", "At 1:1 (101.80) the stop moves to cost", "×500"):
+            self.assertIn(want, body)
+        b.tick()
+        self.assertEqual(len(self.alerts), 1)              # once
+        self.clock.t += timedelta(minutes=5)
+        self.D.prices.update({"NSE_FNO:9": 101.85, "NSE_FNO:13": 2.3})
+        b.tick()
+        self.assertEqual(self.alerts[1][0], f"HTF-KLB {sym}: 1:1 reached, stop to cost")
+        self.assertIn("stop now 101.30 (cost)", self.alerts[1][1])
+        self.clock.t += timedelta(minutes=5)
+        self.D.prices.update({"NSE_FNO:9": 102.4, "NSE_FNO:13": 2.6})
+        b.tick()
+        self.assertEqual(self.alerts[2][0], f"HTF-KLB {sym}: out, target 1:2")
+        self.assertIn("Paper SELL", self.alerts[2][1])
+        self.assertEqual(len(self.alerts), 3)
+
+    def test_alert_problem_never_stops_the_bot(self):
+        b = self.make()
+        b.notify_fn = lambda *a: 1 / 0
+        b.tick()
+        self.assertEqual(len(b.s["positions"]), 1)
+
+    def test_alert_kind_listed(self):
+        import alerts
+        self.assertIn("klbbot", alerts.KINDS)
 
     def test_paper_trade_to_cost_then_target(self):
         b = self.make()

@@ -334,6 +334,11 @@ setting `only_klb` false brings it back). Its card is at the top of the Auto tab
   sector, and every trade: setup and entry candles, line, entry, stop, target, exit, R, and the option result as an
   estimate (half the stock's points × lot, less ₹40). A candle touching both stop and target counts as the stop.
   The result is kept in `klbauto-backtest.json`.
+- **Phone alerts** (kind `klbbot`, owner 22 Dec 2026: "give alert after these parameters meet"), on paper and live alike:
+  - when a trade is taken: the option and lot, NIFTY, the sector, the candle and line, entry, SL, 1:2 target, and the 1:1 price;
+  - when a setup met every rule but wasn't taken (no option, no price, already past the stop);
+  - at 1:1 (stop to cost), and when it's out (why, R on the stock, rupees after costs).
+  - The alerts come from the bot's own scan, so the bot must be running (not paused); taps open the Auto tab.
 - State: `klbauto.json` in the data folder. Tests: `tests/test_klbauto.py`.
 
 ## Auto-trader (the Auto tab): the old swing bot

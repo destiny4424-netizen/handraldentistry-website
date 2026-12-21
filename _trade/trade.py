@@ -54,7 +54,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "21 Dec 2026 · Automatic Dhan login (fast start)"
+VERSION = "22 Dec 2026 · HTF-KLB bot phone alerts"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -3529,7 +3529,8 @@ def main():
     threading.Thread(target=MOVERS.loop, args=(lambda: D.ready and bool(INST.by_key),), daemon=True).start()
     global KLB
     KLB = KlbAuto(str(DATA), D, INST, QUOTES, now, MOVERS, audit, demo=DEMO,
-                  place_fn=lambda b: place(b, internal=True), net_fn=position_net)
+                  place_fn=lambda b: place(b, internal=True), net_fn=position_net,
+                  notify_fn=lambda title, body, sym: ALERTS and ALERTS.notify("klbbot", title, body, url="/#auto"))
     if KITE:
         STREAM = kitestream.KiteStream("ws://127.0.0.1:3094/" if DEMO else KITE_FEED,
                                        lambda: (D.api_key, D.token) if D.ready else None, on_stream,

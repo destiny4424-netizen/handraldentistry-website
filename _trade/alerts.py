@@ -26,6 +26,7 @@ KINDS = {"orders": "Orders filled or rejected", "pnl": "Loss steps and the daily
          "retest": "Breakouts / golden crosses confirmed by a retest (15m), and stocks in the news after their retest holds",
          "sector": "Sector surges: a whole group (e.g. defence) moving together on heavy volume",
          "index": "NIFTY / BANK NIFTY setups confirmed with good or ok odds",
+         "klbbot": "HTF-KLB bot (your stock-selection setup): each setup it takes or skips, 1:1 (stop to cost), and the exit",
          "opening": "2-day-high opening breakouts at 9:25 (the 9:15 and 9:20 candles past the previous 2 days' high or low)",
          "price": "Price alerts you set on a chart (🔔)",
          "updates": "Trade updates: buy price, price now and P&L of each open trade, every few minutes",

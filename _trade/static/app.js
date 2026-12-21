@@ -2399,6 +2399,7 @@ function renderRadar(el) {
     <div class="muted small sc-day">News score: order wins, strong results, upgrades, buybacks add; weak results, SEBI or USFDA action, downgrades, promoter selling take off. Full for a day, half for two more. ★ Best adds it to a setup the same way, or takes it off one against it. Size: an order or deal against the company's value (3%+ big, 1–3% medium, under 1% too small to trade). Trade: from 9:30 the first 15-minute candle's high (low for bad news) must break, be retested and hold, like the Retest tab; only then the levels and the alert.</div>`;
 }
 function renderScreener() {
+  queueMicrotask(keepFocus);
   const v = S.sc, seg = S.scSeg, el = $('#scBody');
   $$('#scSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === seg));
   if (seg === 'best') { if (!S.best) loadBest(); renderBest(el); return addBt(el, 'best'); }
@@ -2744,7 +2745,12 @@ function applyFocus(where) {                                // called once fresh
   if (!el) return toast(`${f.id}: not on this list any more`, '', 4000);
   el.classList.add('focus');
   el.scrollIntoView({block: 'center', behavior: 'smooth'});
-  setTimeout(() => el.classList.remove('focus'), 8000);
+  S.hl = {sel, until: Date.now() + 8000};                   // a list refresh redraws the card: keepFocus puts it back
+  setTimeout(() => { $$('.focus').forEach(x => x.classList.remove('focus')); S.hl = null; }, 8000);
+}
+function keepFocus() {
+  const h = S.hl; if (!h || Date.now() > h.until) return;
+  const el = $(h.sel); if (el) el.classList.add('focus');
 }
 window.addEventListener('hashchange', () => route(location.hash));
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {   // alert tapped, app already open
