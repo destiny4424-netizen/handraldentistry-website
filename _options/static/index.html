@@ -1445,31 +1445,56 @@ $("p-bt").addEventListener("click", async e => {
 });
 btCfgLoad();
 // ── My strategies: build or read from a PDF, then backtest ──────────────────────────────────
-let CUV = null, cuPoll = null, cuEditing = null, cuOpen = {};
+let CUV = null, cuPoll = null, cuEditing = null, cuOpen = {}, cuStk = {};
 const CU_WORDS = {up: "up", down: "down", above: "above", below: "below", close: "close", low: "candle low", high: "candle high",
   cross: "fresh break (this candle)", beyond: "already past it", green: "green", red: "red", any: "any", long: "Buy only", short: "Sell only",
-  both: "Buy and sell (sells mirror the rules)", break: "when a later candle breaks it"};
+  both: "Buy and sell (sells mirror the rules)", break: "when a later candle breaks it", ema: "EMA", sma: "SMA",
+  side: "is above / below it", bounce: "touches it and closes back", hold: "holds past it", zone: "0.5–0.618 golden zone",
+  cross_up: "%K crosses above %D", cross_down: "%K crosses below %D", trend: "is up / down", flip: "turns (flips)",
+  breakout: "closes outside the band", middle: "closes past the middle band", squeeze: "squeeze (bands narrowest)",
+  zero: "line above / below zero", zero_cross: "line crosses zero", hist: "histogram rising / falling",
+  any: "any", "0.236": "0.236", "0.382": "0.382", "0.5": "0.5", "0.618": "0.618", "0.786": "0.786"};
+const CU_MODEWORD = {vwap: {cross: "crosses it (this candle)"}, macd: {cross: "line crosses signal line", above: "line above / below signal"},
+  adx: {up: "+DI above −DI (buyers)", down: "−DI above +DI (sellers)", any: "either"}};
+const CU_MA = ["ma", "Average", "sel", ["ema", "sma"]];
 const CU_FIELDS = {
-  price_ema: [["op", "Price", "sel", ["above", "below"]], ["period", "EMA", "int"], ["price", "Using", "sel", ["close", "low", "high"]]],
-  ema_cross: [["fast", "Fast EMA", "int"], ["dir", "Crosses", "sel", ["up", "down"]], ["slow", "Slow EMA", "int"], ["within", "Within (candles)", "int"]],
-  ema_order: [["periods", "EMAs (e.g. 9, 21, 50)", "text"], ["dir", "Order", "sel", ["up", "down"]]],
-  ema_slope: [["period", "EMA", "int"], ["dir", "Going", "sel", ["up", "down"]], ["bars", "Over (candles)", "int"]],
+  price_ema: [["op", "Price", "sel", ["above", "below"]], CU_MA, ["period", "Period", "int"], ["price", "Using", "sel", ["close", "low", "high"]]],
+  ema_cross: [CU_MA, ["fast", "Fast", "int"], ["dir", "Crosses", "sel", ["up", "down"]], ["slow", "Slow", "int"], ["within", "Within (candles)", "int"]],
+  ema_order: [CU_MA, ["periods", "Periods (e.g. 9, 21, 50)", "text"], ["dir", "Order", "sel", ["up", "down"]]],
+  ema_slope: [CU_MA, ["period", "Period", "int"], ["dir", "Going", "sel", ["up", "down"]], ["bars", "Over (candles)", "int"]],
+  fib: [["dir", "Move", "sel", ["up", "down"]], ["ratio", "Level", "sel", ["0.236", "0.382", "0.5", "0.618", "0.786", "zone"]],
+    ["swing", "Swing", "fibsw"], ["mode", "Price", "sel", ["bounce", "hold"]], ["n", "N candles (last N swing)", "int"]],
+  macd: [["mode", "Rule", "sel", ["cross", "above", "zero", "zero_cross", "hist"]], ["dir", "Direction", "sel", ["up", "down"]],
+    ["fast", "Fast", "int"], ["slow", "Slow", "int"], ["signal", "Signal", "int"], ["within", "Within (candles)", "int"]],
+  supertrend: [["mode", "Supertrend", "sel", ["trend", "flip"]], ["dir", "Direction", "sel", ["up", "down"]], ["period", "ATR period", "int"],
+    ["mult", "Multiplier", "num"], ["within", "Flip within (candles)", "int"]],
+  bollinger: [["mode", "Rule", "sel", ["breakout", "bounce", "middle", "squeeze"]], ["dir", "Side", "sel", ["up", "down"]],
+    ["period", "Period", "int"], ["std", "Std dev", "num"], ["n", "Squeeze: last N candles", "int"]],
+  stoch: [["op", "Rule", "sel", ["cross_up", "cross_down", "above", "below"]], ["value", "Level (0 = anywhere for a cross)", "num"],
+    ["k", "%K", "int"], ["d", "%D", "int"], ["smooth", "Smooth", "int"]],
+  adx: [["period", "Period", "int"], ["op", "ADX is", "sel", ["above", "below"]], ["value", "Value", "num"], ["di", "And", "sel", ["up", "down", "any"]]],
+  volume: [["mult", "At least × average", "num"], ["n", "Average of last N candles", "int"]],
+  pattern: [["name", "Pattern", "pat"], ["dir", "Kind", "sel", ["up", "down"]]],
+  chart: [["name", "Pattern", "chart"], ["dir", "Kind", "sel", ["up", "down"]], ["n", "Look back (candles)", "int"], ["tol", "Tolerance %", "num"]],
   breakout: [["level", "Level", "level"], ["dir", "Closes", "sel", ["up", "down"]], ["mode", "Break", "sel", ["cross", "beyond"]],
     ["buffer", "By (points)", "num"], ["n", "N candles (last N)", "int"], ["minutes", "Opening range (min)", "int"]],
   rsi: [["period", "RSI period", "int"], ["op", "Is", "sel", ["above", "below"]], ["value", "Value", "num"]],
-  vwap: [["op", "Close is", "sel", ["above", "below"]]],
+  vwap: [["op", "Side", "sel", ["above", "below"]], ["mode", "Candle", "sel", ["side", "cross", "bounce"]]],
   candle: [["color", "Colour", "sel", ["green", "red", "any"]], ["body_pct", "Body at least (% of range)", "num"]],
   streak: [["count", "How many", "int"], ["color", "Colour", "sel", ["green", "red"]]],
   gap: [["dir", "Gap", "sel", ["up", "down"]], ["pct", "At least %", "num"]],
 };
 const CU_DIRWORD = {ema_cross: {up: "above", down: "below"}, breakout: {up: "above", down: "below"}, ema_slope: {up: "rising", down: "falling"},
+  fib: {up: "pullback in an up move (buy)", down: "rally in a down move (sell)"}, macd: {up: "up (bullish)", down: "down (bearish)"},
+  supertrend: {up: "up (buy)", down: "down (sell)"}, bollinger: {up: "upper / up (buy)", down: "lower / down (sell)"},
+  pattern: {up: "bullish", down: "bearish"}, chart: {up: "bullish", down: "bearish"},
   ema_order: {up: "shortest on top (uptrend)", down: "shortest at bottom (downtrend)"}, gap: {up: "up", down: "down"}};
 async function cuLoad() {
   try {
     const ix = IX, r = await fetch(`/api/custom?index=${ix}`, {credentials: "same-origin"}); if (!r.ok || ix !== IX) return;
     CUV = await r.json(); cuRender();
     clearTimeout(cuPoll);
-    if (CUV.reading.running || CUV.strategies.some(s => s.test.running)) cuPoll = setTimeout(cuLoad, 1500);
+    if (CUV.reading.running || CUV.strategies.some(s => s.test.running || s.stock_test.running)) cuPoll = setTimeout(cuLoad, 1500);
   } catch {}
 }
 async function cuPost(path, body) {
@@ -1506,64 +1531,95 @@ function cuRender() {
   if (!CUV.strategies.length) { box.innerHTML = `<div class="panel" style="margin-top:14px"><p class="mut" style="margin:0">No strategies yet. Press
     “＋ New strategy” to build one, or “📄 From a PDF” to have Claude read one.</p></div>`; return; }
   box.innerHTML = CUV.strategies.map(s => {
-    const t = s.test, R = t.report, sp = s.spec;
-    let res = "";
-    if (t.running) res = `<div class="bar" style="margin-top:10px"><span style="width:${t.total ? t.done / t.total * 100 : 3}%;background:var(--gold)"></span></div>
-      <p class="mut" style="font-size:13px">${esc(t.step || "Working")}…</p>`;
-    else if (t.error) res = `<p class="neg">${esc(t.error)}</p>`;
-    if (R && !t.running) res += `
-      <h3 style="margin-top:14px">Result: ${esc(R.index)} ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h3>
-      <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. ${R.tf}-minute candles. Lot ${R.lot}. Run ${esc(R.at)}.</p>
-      <ul class="summary">${R.verdict.map(l => `<li class="keep-ix">${esc(l)}</li>`).join("")}</ul>
-      <div class="tbl"><table><tr><th style="text-align:left">Trades</th><th>Count</th><th>Win %</th><th>Targets</th><th>Stops</th><th>Avg stop (pts)</th>
-        <th>Avg R</th><th>Profit factor</th><th>Points</th><th>Net / lot</th><th>Max drawdown</th><th>Losers in a row</th></tr>` +
-        R.rows.map((r, i) => `<tr style="${i ? "" : "font-weight:700"}"><td style="text-align:left">${esc(r.name)}</td><td>${r.trades}</td><td>${r.win_rate ?? "–"}</td>
-        <td>${r.targets}</td><td>${r.stops}</td><td>${r.risk_pts ?? "–"}</td><td class="${cls(r.avg_r)}">${r.avg_r ?? "–"}</td><td>${r.pf ?? "–"}</td>
-        <td class="${cls(r.pts)}">${fmt(r.pts)}</td><td class="${cls(r.net)}">${rs(r.net)}</td><td class="neg">${rs(r.max_dd)}</td><td>${r.losing_streak}</td></tr>`).join("") +
-      `</table></div><div id="cuEq-${s.id}" style="margin-top:12px"></div>
-      <details style="margin-top:10px"${cuOpen[s.id] ? " open" : ""} data-cuopen="${s.id}"><summary class="mut" style="cursor:pointer">By year and trades</summary>
-      <div class="tbl"><table><tr><th style="text-align:left">Year</th><th>Trades</th><th>Win %</th><th>Net / lot</th></tr>` +
-        R.years.map(y => `<tr><td style="text-align:left">${y.year}</td><td>${y.trades}</td><td>${y.win_rate}</td><td class="${cls(y.net)}">${rs(y.net)}</td></tr>`).join("") + `</table></div>
-      <div class="tbl" style="max-height:460px;margin-top:10px"><table><tr><th style="text-align:left">Date</th><th style="text-align:left">Side</th><th>In → out</th>
-        <th>Entry → exit</th><th>Stop</th><th>Target</th><th style="text-align:left">Exit</th><th>Best on the way</th><th>R</th><th>Net / lot</th></tr>` +
-        R.trades.slice().reverse().map(x => `<tr><td style="text-align:left">${x.date}</td><td style="text-align:left">${x.side}</td><td>${x.time} → ${x.out}</td>
-        <td>${fmt(x.entry, 1)} → ${fmt(x.exit, 1)}</td><td>${fmt(x.stop, 1)}</td><td>${x.target == null ? "–" : fmt(x.target, 1)}</td><td style="text-align:left">${esc(x.why)}</td>
-        <td>${x.best_r}R</td><td class="${cls(x.r)}">${x.r}</td><td class="${cls(x.net)}">${rs(x.net)}</td></tr>`).join("") + `</table></div></details>`;
-    else if (!t.running && !t.error) res += `<p class="mut" style="margin:10px 0 0">Not tested yet on ${ixName}.</p>`;
+    const t = s.test, sp = s.spec, k = s.stock_test, inp = cuStk[s.id] || (cuStk[s.id] = {syms: CUV.stocks.symbols, cap: CUV.stocks.capital});
+    const busy = CUV.busy || t.running || k.running;
     return `<div class="panel" style="margin-top:14px" data-cu="${s.id}">
       <h2>${esc(sp.name)}</h2>
       <p class="sub" style="margin-bottom:6px">${sp.source ? esc(sp.source) + " · " : ""}saved ${esc(s.updated || "")}</p>
       <div class="row" style="gap:8px;margin:0 0 8px">
-        <button class="sm" data-curun="${s.id}"${t.running || CUV.busy ? " disabled" : ""}>Run on <span class="keep-ix">${ixName}</span></button>
+        <button class="sm" data-curun="${s.id}"${busy ? " disabled" : ""}>Run on <span class="keep-ix">${ixName}</span></button>
         <button class="ghost sm" data-cuedit="${s.id}">✎ Edit</button><button class="ghost sm" data-cucopy="${s.id}">⧉ Copy</button>
         <button class="ghost sm" data-cudel="${s.id}">🗑 Delete</button></div>
       <ul class="summary" style="margin:0">${s.rules.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
       ${sp.notes ? `<details style="margin-top:6px"><summary class="mut" style="cursor:pointer">Notes</summary><p class="sub" style="white-space:pre-wrap;margin:6px 0 0">${esc(sp.notes)}</p></details>` : ""}
-      ${res}</div>`;
+      ${cuResult(t, s.id, "ix", `Not tested yet on ${ixName}.`)}
+      <fieldset class="cufs" style="margin-top:14px"><legend>On stocks (intraday shares)</legend>
+        <div class="row" style="gap:8px;align-items:end">
+          <label class="field" style="flex:3 1 220px">Stocks (NSE symbols, up to ${CUV.stocks.max})<input data-cusyms="${s.id}" value="${esc(inp.syms)}" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+          <label class="field" style="flex:1 1 110px">₹ a trade<input data-cucap="${s.id}" type="number" inputmode="numeric" step="1000" min="1000" value="${esc(inp.cap)}"></label>
+          <button class="sm" data-curunstk="${s.id}"${busy ? " disabled" : ""}>Run on stocks</button></div>
+        <p class="sub" style="margin:6px 0 0">Each stock's own 5-minute candles from Dhan. Every trade buys (or shorts) as many shares as the
+          ₹ amount buys, with the Stocks tab's intraday costs. Sizes in points are ₹ a share on a stock: % or × ATR suit a list of stocks better.</p>
+        ${cuResult(k, s.id, "stk", "")}</fieldset>
+      </div>`;
   }).join("");
-  CUV.strategies.forEach(s => { if (s.test.report && !s.test.running) btCurve($(`cuEq-${s.id}`), s.test.report.rows); });
+  CUV.strategies.forEach(s => {
+    if (s.test.report && !s.test.running) btCurve($(`cuEq-${s.id}-ix`), s.test.report.rows);
+    if (s.stock_test.report && !s.stock_test.running) btCurve($(`cuEq-${s.id}-stk`), s.stock_test.report.rows.filter(r => !r.key.startsWith("s:")));
+  });
+}
+function cuResult(t, id, tag, none) {
+  const R = t.report, stk = tag === "stk";
+  let res = "";
+  if (t.running) res = `<div class="bar" style="margin-top:10px"><span style="width:${t.total ? t.done / t.total * 100 : 3}%;background:var(--gold)"></span></div>
+    <p class="mut" style="font-size:13px">${esc(t.step || "Working")}…</p>`;
+  else if (t.error) res = `<p class="neg">${esc(t.error)}</p>`;
+  if (!R || t.running) return res + (!t.running && !t.error && none ? `<p class="mut" style="margin:10px 0 0">${none}</p>` : "");
+  const net = stk ? "Net ₹" : "Net / lot", key = id + "-" + tag;
+  return res + `
+    <h3 style="margin-top:14px">Result: ${esc(R.index)} ${R.demo ? '<span class="chip demo">Demo data: made-up prices, not a real result</span>' : ""}</h3>
+    <p class="sub">${R.sessions} sessions, ${R.from} to ${R.to}. ${R.tf}-minute candles. ${stk ? `${rs(R.capital)} of shares a trade` : `Lot ${R.lot}`}. Run ${esc(R.at)}.</p>
+    <ul class="summary">${R.verdict.map(l => `<li class="keep-ix">${esc(l)}</li>`).join("")}</ul>
+    <div class="tbl"><table><tr><th style="text-align:left">Trades</th><th>Count</th><th>Win %</th><th>Targets</th><th>Stops</th><th>Avg stop (${stk ? "₹/share" : "pts"})</th>
+      <th>Avg R</th><th>Profit factor</th>${stk ? "" : "<th>Points</th>"}<th>${net}</th><th>Max drawdown</th><th>Losers in a row</th></tr>` +
+      R.rows.map((r, i) => `<tr style="${i ? "" : "font-weight:700"}"><td style="text-align:left">${esc(r.name)}</td><td>${r.trades}</td><td>${r.win_rate ?? "–"}</td>
+      <td>${r.targets}</td><td>${r.stops}</td><td>${r.risk_pts ?? "–"}</td><td class="${cls(r.avg_r)}">${r.avg_r ?? "–"}</td><td>${r.pf ?? "–"}</td>
+      ${stk ? "" : `<td class="${cls(r.pts)}">${fmt(r.pts)}</td>`}<td class="${cls(r.net)}">${rs(r.net)}</td><td class="neg">${rs(r.max_dd)}</td><td>${r.losing_streak}</td></tr>`).join("") +
+    `</table></div><div id="cuEq-${key}" style="margin-top:12px"></div>
+    <details style="margin-top:10px"${cuOpen[key] ? " open" : ""} data-cuopen="${key}"><summary class="mut" style="cursor:pointer">By year and trades</summary>
+    <div class="tbl"><table><tr><th style="text-align:left">Year</th><th>Trades</th><th>Win %</th><th>${net}</th></tr>` +
+      R.years.map(y => `<tr><td style="text-align:left">${y.year}</td><td>${y.trades}</td><td>${y.win_rate}</td><td class="${cls(y.net)}">${rs(y.net)}</td></tr>`).join("") + `</table></div>
+    <div class="tbl" style="max-height:460px;margin-top:10px"><table><tr><th style="text-align:left">Date</th>${stk ? '<th style="text-align:left">Stock</th><th>Shares</th>' : ""}<th style="text-align:left">Side</th><th>In → out</th>
+      <th>Entry → exit</th><th>Stop</th><th>Target</th><th style="text-align:left">Exit</th><th>Best on the way</th><th>R</th><th>${net}</th></tr>` +
+      R.trades.slice().reverse().map(x => `<tr><td style="text-align:left">${x.date}</td>${stk ? `<td style="text-align:left">${esc(x.sym)}</td><td>${x.qty}</td>` : ""}<td style="text-align:left">${x.side}</td><td>${x.time} → ${x.out}</td>
+      <td>${fmt(x.entry, 1)} → ${fmt(x.exit, 1)}</td><td>${fmt(x.stop, 1)}</td><td>${x.target == null ? "–" : fmt(x.target, 1)}</td><td style="text-align:left">${esc(x.why)}</td>
+      <td>${x.best_r}R</td><td class="${cls(x.r)}">${x.r}</td><td class="${cls(x.net)}">${rs(x.net)}</td></tr>`).join("") + `</table></div></details>`;
 }
 function cuOpt(vals, cur, words = CU_WORDS) { return vals.map(v => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${esc(words[v] || v)}</option>`).join(""); }
 function cuCondHtml(c, i) {
   const kinds = Object.keys(CUV.kinds);
   const f = CU_FIELDS[c.kind].map(([k, label, type, vals]) => {
     let inp;
-    if (type === "sel") inp = `<select data-k="${k}">${cuOpt(vals, c[k], k === "dir" && CU_DIRWORD[c.kind] ? Object.assign({}, CU_WORDS, CU_DIRWORD[c.kind]) : CU_WORDS)}</select>`;
+    if (type === "sel") inp = `<select data-k="${k}">${cuOpt(vals, c[k], Object.assign({}, CU_WORDS, k === "dir" ? CU_DIRWORD[c.kind] : null, CU_MODEWORD[c.kind]))}</select>`;
+    else if (type === "pat") inp = `<select data-k="${k}">${cuOpt(Object.keys(CUV.patterns), c[k], CUV.patterns)}</select>`;
+    else if (type === "chart") inp = `<select data-k="${k}">${cuOpt(Object.keys(CUV.charts), c[k], CUV.charts)}</select>`;
+    else if (type === "fibsw") inp = `<select data-k="${k}">${cuOpt(Object.keys(CUV.fib_swings), c[k], CUV.fib_swings)}</select>`;
     else if (type === "level") inp = `<select data-k="${k}">${cuOpt(Object.keys(CUV.levels), c[k], CUV.levels)}</select>`;
     else if (type === "text") inp = `<input data-k="${k}" value="${esc(Array.isArray(c[k]) ? c[k].join(", ") : (c[k] || ""))}">`;
     else inp = `<input data-k="${k}" type="number" inputmode="decimal" step="${type === "int" ? 1 : "any"}" value="${c[k] ?? ""}">`;
-    const hide = c.kind === "breakout" && ((k === "n" && !/^n(high|low)$/.test(c.level)) || (k === "minutes" && !/^or[hl]$/.test(c.level)));
+    const hide = (c.kind === "breakout" && ((k === "n" && !/^n(high|low)$/.test(c.level)) || (k === "minutes" && !/^or[hl]$/.test(c.level))))
+      || (c.kind === "fib" && k === "n" && c.swing !== "nswing") || (c.kind === "fib" && k === "mode" && c.ratio === "zone")
+      || (c.kind === "bollinger" && ((k === "n") !== (c.mode === "squeeze")) && (k === "n" || k === "dir"))
+      || (c.kind === "macd" && k === "within" && !/cross/.test(c.mode)) || (c.kind === "supertrend" && k === "within" && c.mode !== "flip")
+      || (c.kind === "chart" && k === "tol" && !/double_bottom|range_breakout/.test(c.name)) || (c.kind === "pattern" && k === "dir" && c.name === "doji");
     return `<label class="field"${hide ? " hidden" : ""}>${esc(label)}${inp}</label>`;
   }).join("");
   return `<div class="cucond" data-ci="${i}"><div class="row" style="gap:8px;align-items:end">
-    <label class="field" style="flex:1 1 200px">Rule ${i + 1}<select data-kind>${cuOpt(kinds, c.kind, CUV.kinds)}</select></label>
+    <label class="field" style="flex:1 1 200px">Rule ${i + 1}<select data-kind>${(CUV.groups || [["", kinds]]).map(([g, ks]) =>
+      `<optgroup label="${esc(g)}">${cuOpt(ks, c.kind, CUV.kinds)}</optgroup>`).join("")}</select></label>
     <button class="ghost sm" type="button" data-cdel="${i}" aria-label="Remove rule ${i + 1}">✕</button></div>
     <div class="cugrid" style="margin-top:8px">${f}</div></div>`;
 }
-const CU_DEFAULTS = {price_ema: {period: 20, op: "above", price: "close"}, ema_cross: {fast: 9, slow: 21, dir: "up", within: 1},
-  ema_order: {periods: [9, 21, 50], dir: "up"}, ema_slope: {period: 20, dir: "up", bars: 3},
+const CU_DEFAULTS = {price_ema: {period: 20, op: "above", price: "close", ma: "ema"}, ema_cross: {fast: 9, slow: 21, dir: "up", within: 1, ma: "ema"},
+  ema_order: {periods: [9, 21, 50], dir: "up", ma: "ema"}, ema_slope: {period: 20, dir: "up", bars: 3, ma: "ema"},
+  fib: {dir: "up", ratio: "0.618", swing: "pdr", mode: "bounce", n: 30},
+  macd: {fast: 12, slow: 26, signal: 9, dir: "up", mode: "cross", within: 1},
+  supertrend: {period: 10, mult: 3, dir: "up", mode: "trend", within: 1},
+  bollinger: {period: 20, std: 2, dir: "up", mode: "breakout", n: 20},
+  stoch: {k: 14, d: 3, smooth: 3, op: "cross_up", value: 20}, adx: {period: 14, op: "above", value: 25, di: "up"},
+  volume: {mult: 1.5, n: 20}, pattern: {name: "engulfing", dir: "up"}, chart: {name: "double_bottom", dir: "up", n: 30, tol: 0.5},
   breakout: {level: "pdh", dir: "up", mode: "cross", n: 10, minutes: 15, buffer: 0}, rsi: {period: 14, op: "above", value: 60},
-  vwap: {op: "above"}, candle: {color: "green", body_pct: 50}, streak: {color: "green", count: 2}, gap: {dir: "up", pct: 0.3}};
+  vwap: {op: "above", mode: "side"}, candle: {color: "green", body_pct: 50}, streak: {color: "green", count: 2}, gap: {dir: "up", pct: 0.3}};
 let cuSpec = null;
 function cuFormHtml() {
   const s = cuSpec, n = (k, v, label, step = "any", extra = "") => `<label class="field">${label}<input type="number" inputmode="decimal" step="${step}" data-f="${k}" value="${v ?? ""}"${extra}></label>`;
@@ -1621,7 +1677,7 @@ $("cuForm").addEventListener("change", e => {
   const t = e.target;
   if (t.matches("[data-kind]")) { cuRead(); const i = +t.closest("[data-ci]").dataset.ci;
     cuSpec.conditions[i] = Object.assign({kind: t.value}, JSON.parse(JSON.stringify(CU_DEFAULTS[t.value]))); cuFormHtml(); return; }
-  if (t.matches('[data-f="side"],[data-f="entry.mode"],[data-f="stop.type"],[data-f="target.type"],[data-f="manage.trail"],[data-k="level"]')) { cuRead(); cuFormHtml(); }
+  if (t.matches('[data-f="side"],[data-f="entry.mode"],[data-f="stop.type"],[data-f="target.type"],[data-f="manage.trail"],[data-k="level"],[data-k="mode"],[data-k="swing"],[data-k="ratio"],[data-k="name"]')) { cuRead(); cuFormHtml(); }
 });
 $("cuForm").addEventListener("click", e => {
   const d = e.target.closest("[data-cdel]");
@@ -1697,9 +1753,14 @@ $("cuRead").onclick = async () => {
       : err.message;
   }
 };
+$("cuList").addEventListener("input", e => {          // typed stocks / amount survive the page refreshing itself
+  const x = e.target;
+  if (x.dataset.cusyms) (cuStk[x.dataset.cusyms] ||= {}).syms = x.value;
+  if (x.dataset.cucap) (cuStk[x.dataset.cucap] ||= {}).cap = x.value;
+});
 $("cuList").addEventListener("toggle", e => { const d = e.target.closest && e.target.closest("[data-cuopen]"); if (d) cuOpen[d.dataset.cuopen] = d.open; }, true);
 $("cuList").addEventListener("click", async e => {
-  const b = e.target.closest("[data-curun],[data-cuedit],[data-cucopy],[data-cudel]"); if (!b || !CUV) return;
+  const b = e.target.closest("[data-curun],[data-curunstk],[data-cuedit],[data-cucopy],[data-cudel]"); if (!b || !CUV) return;
   if (b.dataset.cuedit) return cuEdit(b.dataset.cuedit);
   if (b.dataset.cucopy) { const s = CUV.strategies.find(x => x.id === b.dataset.cucopy).spec; return cuEdit(null, Object.assign({}, s, {name: (s.name + " (copy)").slice(0, 80)})); }
   try {
@@ -1709,7 +1770,11 @@ $("cuList").addEventListener("click", async e => {
       CUV = await cuPost("/api/custom", {index: IX, action: "delete", id: s.id}); cuRender(); return;
     }
     b.disabled = true;
-    await cuPost("/api/custom", {index: IX, action: "run", id: b.dataset.curun, sessions: +$("cuN").value || 250});
+    if (b.dataset.curunstk) {
+      const v = cuStk[b.dataset.curunstk];
+      await cuPost("/api/custom", {index: IX, action: "run_stocks", id: b.dataset.curunstk, symbols: v.syms, capital: +v.cap || 0,
+                                   sessions: +$("cuN").value || 250});
+    } else await cuPost("/api/custom", {index: IX, action: "run", id: b.dataset.curun, sessions: +$("cuN").value || 250});
     cuLoad();
   } catch (err) { b.disabled = false; alert(err.message); }
 });

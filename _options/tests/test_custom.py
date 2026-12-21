@@ -340,3 +340,72 @@ class FromVideoNotes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OnStocks(unittest.TestCase):
+    def test_shares_sized_by_money_and_costs(self):
+        path = [105] * 20 + [108, 111, 112, 113, 114, 116, 118, 120, 125] + [125] * 46
+        days = Engine.pdh_days(None, path)                             # yesterday's high 109.5
+        s = spec(tf=5, side="long", conditions=[{"kind": "breakout", "level": "pdh", "dir": "up", "mode": "cross"}],
+                 stop={"type": "pct", "value": 4.5}, target={"type": "r", "value": 2},
+                 entry={"mode": "close", "from": "09:15", "until": "15:00"})
+        rep = custom.run_stocks(s, {"AAA": days, "BBB": days}, 100000, sessions=1)
+        self.assertEqual(rep["kind"], "stocks")
+        self.assertEqual(rep["symbols"], ["AAA", "BBB"])
+        self.assertEqual([r["key"] for r in rep["rows"]], ["all", "s:AAA", "s:BBB"])
+        t = rep["trades"]
+        self.assertEqual(len(t), 2)
+        self.assertEqual({x["sym"] for x in t}, {"AAA", "BBB"})
+        x = t[0]
+        self.assertEqual(x["qty"], int(100000 // x["entry"]))
+        self.assertGreater(x["cost"], 0)
+        self.assertEqual(x["net"], round(x["pts"] * x["qty"] - x["cost"]))
+        self.assertEqual((x["entry"], x["why"]), (111, "target"))
+        self.assertIn("on ₹100,000 of shares a trade", rep["verdict"][0])
+
+    def test_short_costs_use_exit_as_buy(self):
+        import stocks
+        days = videotest.demo_days(60, seed=3, spot=500.0, wick=0.2)
+        rep = custom.run_stocks(dict(custom.TEMPLATE, side="short"), {"CCC": days}, 50000, sessions=30)
+        for x in rep["trades"]:
+            self.assertEqual(x["side"], "sell")
+            self.assertEqual(x["cost"], stocks.equity_costs(x["exit"], x["entry"], x["qty"]))
+
+    def test_points_warning(self):
+        days = videotest.demo_days(60, seed=4, spot=300.0, wick=0.1)
+        rep = custom.run_stocks(custom.TEMPLATE, {"DDD": days}, 100000, sessions=40)   # the template's 5-point buffer
+        self.assertTrue(rep["verdict"][0].startswith("Careful"))
+        s = dict(custom.TEMPLATE, stop={"type": "atr", "value": 1})
+        rep = custom.run_stocks(s, {"DDD": days}, 100000, sessions=40)
+        self.assertFalse(rep["verdict"][0].startswith("Careful"))
+
+
+class StocksServer(unittest.TestCase):
+    def test_symbols_and_job(self):
+        tmp = tempfile.mkdtemp()
+        os.environ.update(OPT_DATA_DIR=tmp, OPT_SHARED_SETTINGS=os.path.join(tmp, "none.json"), OPT_DEMO="1")
+        sys.modules.pop("server", None)
+        import server as s
+        self.assertEqual(s.clean_symbols("reliance, tcs ,RELIANCE")[0], ["RELIANCE", "TCS"])
+        self.assertIn("Not an NSE stock", s.clean_symbols("RELIANCE, NOPE")[1])
+        self.assertIn("at least one", s.clean_symbols(" , ")[1])
+        self.assertIn("At most", s.clean_symbols(",".join(sorted(s.DEMO_STOCKS)[:11]))[1])
+        s.EQ_IDS.update({"ZEN": "123"})                                         # Dhan's list, once loaded, decides
+        self.assertEqual(s.clean_symbols("zen")[0], ["ZEN"])
+        self.assertIn("NOPE", s.clean_symbols("NOPE")[1])
+        s.EQ_IDS.clear()
+        sid = s.custom_change({"action": "save", "spec": custom.TEMPLATE}, "NIFTY")[1]["saved"]
+        s.CU[(sid, s.STOCKS_KEY)] = {"running": True, "step": "", "done": 0, "total": 0, "error": None, "report": None}
+        self.assertTrue(s.any_running())
+        s.custom_stock_job(sid, custom.clean(dict(custom.TEMPLATE, stop={"type": "atr", "value": 1}))[0], ["TCS", "SBIN"], 100000, 40)
+        v = s.custom_view("NIFTY")["strategies"][0]
+        st = v["stock_test"]
+        self.assertIsNone(st["error"])
+        self.assertEqual((st["report"]["symbols"], st["report"]["sessions"]), (["TCS", "SBIN"], 40))
+        self.assertTrue(st["report"]["demo"])
+        self.assertIsNone(v["test"]["report"])                                  # the index result is separate
+        self.assertTrue(s.cu_file(sid, s.STOCKS_KEY).exists())
+        s.custom_change({"action": "save", "id": sid, "spec": dict(custom.TEMPLATE, name="Edited")}, "NIFTY")
+        self.assertFalse(s.cu_file(sid, s.STOCKS_KEY).exists())                 # new rules: old results go
+        s.custom_change({"action": "delete", "id": sid}, "NIFTY")
+        self.assertEqual(s.strategies(), [])

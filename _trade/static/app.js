@@ -1809,7 +1809,7 @@ function renderAuto(a) {
       ${bt.rows.map(r => `<tr${r.score === bt.score ? ' style="font-weight:700"' : ''}><td>${r.score || 'any'}${r.score === bt.score ? ' ★' : ''}</td><td class="r">${r.all.trades}</td><td class="r">${r.all.win_rate}%</td>
         <td class="r ${cls(r.all.net)}">${inrShort(r.all.net)}</td><td class="r ${cls(r.late.net)}">${inrShort(r.late.net)}</td><td class="r">${r.late.t_stat}</td></tr>`).join('')}</table>` : '';
   const dis = a.locked ? 'disabled' : '';
-  $('#auto').innerHTML = `
+  const swing = `
     <div class="pnl-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div><span class="pill ${live ? 'bad' : 'warn'}" style="font-size:13px">${live ? 'LIVE · real orders' : 'PAPER · no real orders'}</span> ${status}</div>
@@ -1850,6 +1850,11 @@ function renderAuto(a) {
       <button class="ghost" id="auSave" ${dis}>Save settings</button></div>
     <div class="section-title">Bot log</div>
     <div class="box small" style="max-height:300px;overflow:auto">${a.log.map(l => `<div class="kv"><span>${esc(l.at)}</span><span class="${l.kind === 'error' ? 'down' : l.kind === 'warn' ? '' : ''}" style="text-align:right;max-width:75%">${esc(l.msg)}</span></div>`).join('') || '<span class="muted">Nothing yet.</span>'}</div>`;
+  $('#auto').innerHTML = (a.klb ? klbHtml(a.klb) : '') + (c.only_klb
+    ? `<details class="card" id="auSwing"${S.auSwingOpen ? ' open' : ''}><summary><b>Old swing bot</b> <span class="muted small">· switched off: takes no new trades (any open positions are still looked after)</span></summary>${swing}</details>`
+    : swing);
+  if (a.klb) klbBind(a.klb);
+  const sw = $('#auSwing'); if (sw) sw.ontoggle = () => { S.auSwingOpen = sw.open; };
   const on = (id, f) => { const el = $('#' + id); if (el) el.onclick = f; };
   on('auStart', () => autoAct('arm', {on: true}));
   on('auPause', () => autoAct('arm', {on: false}));
@@ -1862,7 +1867,83 @@ function renderAuto(a) {
     $$('[data-set]').forEach(i => { b[i.dataset.set] = i.value.trim() === '' ? (i.dataset.set === 'min_score' ? null : undefined) : +i.value; });
     autoAct('settings', b).then(ok => ok && toast('Settings saved', 'ok'));
   });
-  if (a.job.running) setTimeout(() => S.tab === 'auto' && loadAuto(), 2500);
+  if (a.job.running || (a.klb && a.klb.job.running)) setTimeout(() => S.tab === 'auto' && loadAuto(), 2500);
+}
+
+// ---- HTF-KLB intraday bot (klbauto.py): the auto-trader's only setup --------------------------------------
+const KLB_SIDE = s => s === 'long' ? '<span class="pill ok">LONG · calls</span>' : s === 'short' ? '<span class="pill bad">SHORT · puts</span>' : '<span class="pill">waiting</span>';
+function klbHtml(k) {
+  const live = k.mode === 'live', td = k.today || {}, r = k.rules;
+  const pos = k.positions.map(p => {
+    const pl = (p.prem - p.prem_in) * p.qty;
+    return `<div class="item" style="cursor:default;align-items:flex-start"><div class="grow">
+      <div class="name">${esc(p.opt_name)} <span class="tag">${p.mode.toUpperCase()}</span>${p.status === 'buying' ? '<span class="tag">order sent</span>' : ''}</div>
+      <div class="sub">${esc(p.sym)} ${p.side} from ${px(p.entry)} · now ${px(p.ltp)} · ×${p.qty} bought @ ₹${px(p.prem_in)}, now ₹${px(p.prem)}</div>
+      <div class="sub">Stop ${px(p.sl)}${p.cost ? ' (at cost)' : ''} · 1:1 ${px(p.t1)}${p.cost ? ' ✓' : ''} · target ${px(p.target)} · ${esc(p.sector)}</div>
+    </div><div class="right"><div class="ltp ${cls(pl)}">${inr(pl, 2)}</div></div></div>`;
+  }).join('');
+  const closed = k.closed.slice(0, 20).map(t => `<div class="item" style="cursor:default;padding:8px 14px"><div class="grow">
+      <div class="name">${esc(t.opt_name)} <span class="tag">${t.mode.toUpperCase()}</span></div>
+      <div class="sub">${esc(t.opened)} → ${esc(t.closed.slice(11))} · ${esc(t.sym)} ${px(t.entry)} → ${px(t.exit)} · ₹${px(t.prem_in)} → ₹${px(t.prem_out)} · ${esc(t.why)}</div></div>
+      <div class="right"><div class="${cls(t.net)}">${inr(t.net)}</div><div class="small muted">${t.r}R</div></div></div>`).join('');
+  const watch = (td.watch || []).map(w => `<div class="kv"><span>${esc(w.sym)} ${pctSpan(w.pct)}</span><span class="muted" style="text-align:right;max-width:65%">${esc(w.why)}</span></div>`).join('');
+  return `
+    <div class="pnl-card" id="klbCard">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div><b>HTF-KLB intraday</b> <span class="pill ${live ? 'bad' : 'warn'}">${live ? 'LIVE · real orders' : 'PAPER · no real orders'}</span>
+          ${k.armed ? '<span class="pill ok">RUNNING</span>' : '<span class="pill">PAUSED</span>'}</div>
+        <div class="ord-actions" style="margin:0">${k.armed ? '<button id="kbPause">Pause</button>' : '<button id="kbStart" class="primary" style="padding:6px 14px">Start</button>'}</div></div>
+      <div class="kpis" style="margin:12px 0 0">
+        <div class="kpi"><div class="l">Today</div><div class="v">${KLB_SIDE(td.side)}</div><div class="s">NIFTY ${td.nifty === null || td.nifty === undefined ? '—' : (td.nifty > 0 ? '+' : '') + td.nifty + '%'} · ${td.trades || 0} of ${r.max_trades} trades${td.sector ? ' · ' + esc(td.sector.name) + ' ' + td.sector.pct + '%' : ''}</div></div>
+        <div class="kpi"><div class="l">${live ? 'Live' : 'Paper'} result</div><div class="v ${cls(k.summary.net)}">${inrShort(k.summary.net)}</div><div class="s">${k.summary.trades} trades · ${k.summary.win_rate}% won</div></div></div>
+    </div>
+    <div class="card"><h3>The setup (the only one the auto-trader takes)</h3><p class="muted small" style="margin:0">
+      From ${r.start} (10 min after the open): NIFTY up ${r.nifty}% or more → longs on the <b>top gainers</b>; down ${r.nifty}% or more → shorts on the <b>top losers</b>; in between it keeps checking.
+      Good-volume F&amp;O stocks only, in the <b>sector moving most</b> that way. A stock just below or just above the <b>green line</b> (previous hourly high; <b>red line</b> = hourly low for shorts) on 5-minute candles;
+      the <b>next 5-minute candle must close green</b> above the line (red below it for shorts). Buys <b>1 lot of the ATM call</b> (put for shorts). Stop = that candle's low (high);
+      target <b>1:2</b>; at <b>1:1</b> the stop moves to cost. At most ${r.max_trades} trades a day, none after ${r.last_entry}, all out at ${r.square_off}. Stop and target are read on the stock's futures price.</p></div>
+    ${watch ? `<div class="section-title">Last check ${esc(td.checked || '')}</div><div class="box small">${watch}</div>` : ''}
+    <div class="section-title">HTF-KLB open trades</div><div class="list">${pos || '<div class="item muted">None.</div>'}</div>
+    ${k.positions.length ? '<div class="row-end"><button id="kbClose" class="danger ghost">Close all HTF-KLB trades</button></div>' : ''}
+    <div class="section-title">HTF-KLB finished trades</div><div class="list">${closed || '<div class="item muted">None yet.</div>'}</div>
+    ${klbBtHtml(k)}
+    <div class="card"><h3>Paper or live</h3>
+      ${live ? '<p class="small">Live: real option orders on your Dhan account.</p><div class="ord-actions"><button id="kbPaper" ' + (k.locked ? 'disabled' : '') + '>Back to paper</button></div>'
+        : `<p class="small" style="margin:0">Paper: trades are recorded at live option prices; nothing is sent to Dhan. ${k.demo ? 'Live isn’t possible on the demo account.' : 'Switch to live after 3:30 PM once you’re happy with the paper trades.'}</p>
+          <div class="ord-actions"><button id="kbLive" class="danger" ${k.locked || k.demo ? 'disabled' : ''}>Go live (real orders)</button></div>`}</div>
+    <div class="section-title">HTF-KLB log</div>
+    <div class="box small" style="max-height:240px;overflow:auto">${k.log.map(l => `<div class="kv"><span>${esc(l.at)}</span><span class="${l.kind === 'error' ? 'down' : ''}" style="text-align:right;max-width:75%">${esc(l.msg)}</span></div>`).join('') || '<span class="muted">Nothing yet.</span>'}</div>`;
+}
+function klbBtHtml(k) {
+  const bt = k.backtest, job = k.job || {};
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  const days = bt ? bt.days.map(d => `<div class="box kb-day" style="margin-bottom:8px">
+      <div class="kv"><b>${esc(d.day)}</b><span>${KLB_SIDE(d.side)} <span class="muted small">NIFTY ${d.nifty === null ? '—' : (d.nifty > 0 ? '+' : '') + d.nifty + '%'}${d.side_at ? ' at ' + esc(d.side_at) : ''}</span></span></div>
+      ${d.trades.map(t => `<div class="kb-trade" style="border-top:1px solid var(--line);padding-top:6px;margin-top:6px">
+        <div class="kv"><span><b>${esc(t.sym)}</b> ${t.side === 'long' ? 'buy ATM CE' : 'buy ATM PE'} <span class="muted">· ${esc(t.sector)}${t.sector_pct !== null ? ' ' + t.sector_pct + '%' : ''} · stock ${pctSpan(t.stock_pct)}</span></span><b class="${cls(t.r)}">${t.r > 0 ? '+' : ''}${t.r}R</b></div>
+        <div class="small muted">Line ${px(t.line)} · setup ${esc(t.setup)}, entry candle ${esc(t.candle)} → in at ${esc(t.at)} @ ${px(t.entry)} · stop ${px(t.stop)} · target ${px(t.side === 'long' ? t.entry + 2 * t.risk : t.entry - 2 * t.risk)}</div>
+        <div class="small">Out ${esc(t.exit_at)} @ ${px(t.exit)} · ${esc(t.why)}${t.cost ? ' (stop had moved to cost)' : ''} · ${t.points > 0 ? '+' : ''}${t.points} pts${t.lot ? ` · 1 lot (${t.lot}) about <b class="${cls(t.option_est)}">${inr(t.option_est)}</b>` : ''}</div></div>`).join('')}
+      ${(d.notes || []).map(n => `<div class="small muted">${esc(n)}</div>`).join('')}</div>`).join('') : '';
+  const s = bt && bt.summary;
+  return `<div class="card" id="kbBt"><h3>Day-wise backtest</h3>
+    <p class="muted small" style="margin:0 0 8px">Replays this exact setup on past 5-minute candles of every F&amp;O stock: NIFTY's side, the leading sector and top movers as they stood at each candle, then the trades it would have given that day.
+      Option rupees are an estimate (an ATM option moves about half the stock's points, less ₹40 charges).</p>
+    <div class="formrow"><div class="field"><label>Day</label><input type="date" id="kbDay" max="${today}" value="${esc(S.kbDay || '')}"></div>
+      <div class="field"><label>or the last</label><select id="kbLast">${[1, 5, 10, 20].map(n => `<option value="${n}"${n === 5 ? ' selected' : ''}>${n} session${n > 1 ? 's' : ''}</option>`).join('')}</select></div></div>
+    <div class="ord-actions"><button id="kbBtDay" ${job.running ? 'disabled' : ''}>Show that day</button><button id="kbBtLast" ${job.running ? 'disabled' : ''}>Run last sessions</button></div>
+    ${job.running ? `<div class="small muted" id="kbJob">Running… ${esc(job.msg)}</div>` : job.msg ? `<div class="small down">${esc(job.msg)}</div>` : ''}
+    ${s ? `<div class="small" style="margin:8px 0"><b>${s.trades}</b> trades in ${s.days} session${s.days > 1 ? 's' : ''} · ${s.won} won · <b class="${cls(s.r)}">${s.r > 0 ? '+' : ''}${s.r}R</b> · options about <b class="${cls(s.option_est)}">${inr(s.option_est)}</b> <span class="muted">· ${bt.stocks} stocks · ran ${esc(bt.ran_at)}</span></div>` : ''}
+    <div id="kbDays">${days}</div></div>`;
+}
+function klbBind(k) {
+  const on = (id, f) => { const el = $('#' + id); if (el) el.onclick = f; };
+  on('kbStart', () => autoAct('klb-arm', {on: true}));
+  on('kbPause', () => autoAct('klb-arm', {on: false}));
+  on('kbPaper', () => autoAct('klb-mode', {mode: 'paper'}));
+  on('kbLive', () => { const v = prompt('The HTF-KLB bot will buy REAL options (1 lot) on your Dhan account.\nType LIVE to confirm.'); if (v === 'LIVE') autoAct('klb-mode', {mode: 'live', confirm: 'LIVE'}); });
+  on('kbClose', () => { const v = prompt('Sell every HTF-KLB option now?\nType CLOSE to confirm.'); if (v === 'CLOSE') autoAct('klb-close', {confirm: 'CLOSE'}); });
+  on('kbBtDay', () => { const d = $('#kbDay').value; if (!d) return toast('Pick a day first', 'bad'); S.kbDay = d; autoAct('klb-backtest', {day: d}).then(ok => ok && setTimeout(loadAuto, 1500)); });
+  on('kbBtLast', () => autoAct('klb-backtest', {last: +$('#kbLast').value}).then(ok => ok && setTimeout(loadAuto, 1500)));
 }
 
 

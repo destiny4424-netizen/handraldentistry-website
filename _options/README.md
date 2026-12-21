@@ -133,24 +133,31 @@ At the top of the Backtest tab, switch from **Built-in strategies** to **My stra
   - **Candle size** 5, 10, 15, 30 or 60 minutes (made from the index's 5-minute candles), and **trades**: buy only, sell
     only, or both. With both, the rules are written for the buy and sells use the mirror image (above ↔ below, high ↔ low,
     green ↔ red, crosses up ↔ down, RSI 60 ↔ 40).
-  - **Entry rules**, all of which must hold on the closed signal candle (up to 12):
-    - price vs an EMA (close, or the whole candle);
-    - EMA crosses EMA (on this candle or within the last N);
-    - EMAs lined up (e.g. 9 > 21 > 50);
-    - EMA rising / falling;
-    - breakout of the previous day's high / low / close, the opening range (any number of minutes), the day's high / low so
-      far, or the last N candles' high / low (a fresh break, or already past it, with a buffer in points);
-    - RSI above / below a value;
-    - close above / below the day's average price (a VWAP stand-in: the index has no volume);
-    - candle colour and body size;
-    - N candles of one colour in a row;
-    - gap up / down at the open.
+  - **Entry rules**, all of which must hold on the closed signal candle (up to 12), picked from four groups:
+    - **Moving averages** (EMA or SMA): price vs an average (close, or the whole candle); one crossing another (on this
+      candle or within the last N); averages lined up (e.g. 9 > 21 > 50); an average rising / falling.
+    - **Levels:** breakout of the previous day's high / low / close, the previous week's high / low, classic pivots
+      (P, R1, R2, S1, S2) and the CPR (top / bottom) from the previous day, the opening range (any number of minutes),
+      the day's high / low so far, or the last N candles' high / low (a fresh break, or already past it, with a buffer);
+      **Fibonacci** retracement (0.236 to 0.786, or the 0.5–0.618 golden zone) of the previous day's range, the day's
+      range so far or the last N candles' swing (the leg must run the right way), bouncing off it or holding past it;
+      **VWAP** (closes above / below, crosses it, or touches it and closes back); gap up / down at the open.
+    - **Indicators:** RSI; MACD (line vs signal, crossing it, vs zero, crossing zero, histogram rising); Supertrend (up /
+      down, or just flipped); Bollinger Bands (close outside a band, touch a band and close back inside, past the
+      middle band, squeeze); Stochastic (%K vs a level, or crossing %D, optionally from below 20 / above 80); ADX (above /
+      below a value, with +DI vs −DI); volume spike (× the average of the last N candles).
+    - **Patterns:** candlesticks (engulfing, hammer / pin bar / shooting star, morning / evening star, piercing line /
+      dark cloud, three soldiers / crows, inside bar breakout, marubozu, tweezer bottom / top, doji); chart patterns
+      (double bottom / top with a close past the neckline, range (box) breakout, triangle breakout, flag breakout,
+      higher highs and higher lows); candle colour and body size; N candles of one colour in a row.
+    Chart patterns use confirmed swing points (two candles each side). The index has no volume, so there VWAP is the
+    day's average typical price and volume rules are skipped (the verdict says so); on stocks both use Dhan's volume.
   - **Entry** at the signal candle's close, or when one of the next N candles breaks its high (low for a sell); the time
     window for signals.
   - **Stop-loss** in points, % of price, × ATR 14, past the signal candle, past the last N candles' swing, or past an EMA
     (with a buffer); trades whose risk is under / over a size can be skipped.
-  - **Target** × risk, points, % or none; stop to entry once some R up; a trailing exit (a close back across an EMA, or a stop
-    that follows the previous candle); square-off time; trades a day (one at a time).
+  - **Target** × risk, points, % or none; stop to entry once some R up; a trailing exit (a close back across an EMA, a stop
+    that follows the previous candle, or Supertrend (10, 3) turning against the trade); square-off time; trades a day (one at a time).
 - **📄 From a PDF:** choose a PDF (up to 15 MB) and/or describe the setup in words, then **Read with Claude**. Claude reads the
   text, charts and tables and answers with the setup in the builder's blocks, a short summary, what it had to assume, and
   what can't be tested on the index (volume, open interest, news, stock picking). Its answer is checked, then opens in the
@@ -173,6 +180,14 @@ At the top of the Backtest tab, switch from **Built-in strategies** to **My stra
   **⧉ Copy**, **🗑 Delete**. Results per futures lot after costs (brokerage, STT, charges, 1 point of slippage each way):
   buys and sells apart, equity curve, by year, every trade with its best point on the way. A candle that reaches both the stop
   and the target counts as the stop. Indicators carry on from day to day.
+- **On stocks (intraday shares):** each card also runs the same rules on up to 10 NSE stocks (`POST /api/custom
+  {action: "run_stocks", id, symbols: "RELIANCE, TCS", capital, sessions}`), on each stock's own 5-minute candles from Dhan
+  (`NSE_EQ`, cached in `history/<SYMBOL>-eq/`). Every trade buys (or shorts) as many shares as the ₹ amount a trade buys,
+  with the Stocks tab's MIS costs (`stocks.equity_costs`). The result shows all trades, buys and sells, each stock apart,
+  the curve, by year and every trade with its stock and shares. It is kept apart from the index result. The last stocks
+  and amount are remembered. Symbols are checked against Dhan's instrument list (a few well-known names in demo mode).
+  Sizes in points (stop, buffer, target, risk limits) mean ₹ a share on a stock, so the verdict warns when a strategy
+  uses them: % or × ATR suit a list of stocks better.
 - Saved in `strategies.json` in the data folder; results in `custom-<id>-<index>.json`. Tests only: no orders, no alerts.
 
 ## Phone app and trade alerts

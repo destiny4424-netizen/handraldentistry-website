@@ -897,8 +897,13 @@ def custom_view(name):
     if READ["running"] and READ["started"]:
         rd["seconds"] = round(time.time() - READ["started"])
     return {"strategies": [{"id": x["id"], "spec": custom.clean(x)[0], "rules": custom.describe(custom.clean(x)[0]),
-                            "updated": x.get("updated"), "test": cu_state(x["id"], name)} for x in strategies()],
-            "template": custom.TEMPLATE, "kinds": custom.KINDS, "levels": custom.LEVELS, "stops": custom.STOPS,
+                            "updated": x.get("updated"), "test": cu_state(x["id"], name),
+                            "stock_test": cu_state(x["id"], STOCKS_KEY)} for x in strategies()],
+            "stocks": {"symbols": load_settings().get("cu_stocks") or "RELIANCE, HDFCBANK, ICICIBANK, INFY, TCS",
+                       "capital": load_settings().get("cu_capital") or 100000, "max": MAX_STOCKS},
+            "template": custom.TEMPLATE, "kinds": custom.KINDS, "groups": custom.KIND_GROUPS, "levels": custom.LEVELS,
+            "patterns": custom.PATTERN_LABELS, "charts": custom.CHART_LABELS,
+            "fib_swings": custom.FIB_SWINGS, "stops": custom.STOPS,
             "targets": custom.TARGETS, "trails": custom.TRAILS, "key": {"has": bool(src), "from": src},
             "reading": rd, "busy": any_running()}
 
@@ -925,7 +930,7 @@ def custom_change(body, name):
             row.clear()
             row.update(spec, id=sid, updated=datetime.now(IST).strftime("%d %b %Y %H:%M"))
             if old:                                           # old results no longer match the rules
-                for n in INDICES:
+                for n in list(INDICES) + [STOCKS_KEY]:
                     CU.pop((sid, n), None)
                     try:
                         cu_file(sid, n).unlink()
@@ -937,10 +942,10 @@ def custom_change(body, name):
             sid = str(body.get("id") or "")
             if not any(x["id"] == sid for x in items):
                 return 400, {"error": "Unknown strategy."}
-            if any(CU.get((sid, n), {}).get("running") for n in INDICES):
+            if any(CU.get((sid, n), {}).get("running") for n in list(INDICES) + [STOCKS_KEY]):
                 return 409, {"error": "Its backtest is running: wait for it to finish."}
             save_strategies([x for x in items if x["id"] != sid])
-            for n in INDICES:
+            for n in list(INDICES) + [STOCKS_KEY]:
                 CU.pop((sid, n), None)
                 try:
                     cu_file(sid, n).unlink()
@@ -983,6 +988,83 @@ def custom_job(sid, name, spec, sessions):
         st["report"] = rep
         try:
             cu_file(sid, name).write_text(json.dumps(rep))
+        except OSError as e:
+            print("Strategy test save:", e, flush=True)
+    except Exception as e:                                    # noqa: BLE001
+        st["error"] = f"Test stopped: {e}"
+    finally:
+        st.update(running=False, step="")
+
+
+# My strategies on stocks: the same rules on each stock's own 5-minute candles, traded as intraday shares.
+STOCKS_KEY = "STOCKS"                                         # CU / file key for a strategy's stock result
+DEMO_STOCKS = {"RELIANCE": 1400, "HDFCBANK": 1700, "ICICIBANK": 1300, "INFY": 1600, "TCS": 3500, "SBIN": 800,
+               "TATAMOTORS": 700, "ITC": 420, "LT": 3600, "AXISBANK": 1150, "BHARTIARTL": 1900, "KOTAKBANK": 2000}
+MAX_STOCKS = 10
+
+
+def stock_symbols():
+    """Every NSE stock Dhan lists (from its instrument list), or a few well-known names in demo mode."""
+    if EQ_IDS:
+        return sorted(EQ_IDS)
+    return sorted(DEMO_STOCKS) if demo() else []
+
+
+def clean_symbols(raw):
+    """(symbols, problem). Typed as 'RELIANCE, HDFCBANK' or a list; at most MAX_STOCKS, each one Dhan knows."""
+    items = raw if isinstance(raw, list) else re.split(r"[\s,;]+", str(raw or ""))
+    syms = []
+    for x in items:
+        x = str(x).strip().upper()
+        if x and x not in syms:
+            syms.append(x)
+    if not syms:
+        return [], "Type at least one stock, e.g. RELIANCE."
+    if len(syms) > MAX_STOCKS:
+        return [], f"At most {MAX_STOCKS} stocks at a time."
+    bad = [x for x in syms if not re.fullmatch(r"[A-Z0-9&_-]{1,20}", x)]
+    known = set(stock_symbols())
+    if not known:
+        return [], "Dhan's list of stocks isn't loaded yet; try again in a minute."
+    bad += [x for x in syms if x not in known and x not in bad]
+    if bad:
+        return [], "Not an NSE stock Dhan knows: " + ", ".join(bad[:5]) + ". Use the NSE symbol, e.g. TATAMOTORS."
+    return syms, None
+
+
+def custom_stock_job(sid, spec, syms, capital, sessions):
+    st = CU[(sid, STOCKS_KEY)]
+
+    def prog(i, n, step):
+        st.update(done=i, total=n, step=step)
+    try:
+        warm = 30 if spec["tf"] <= 15 else 60
+        by_sym = {}
+        for k, sym in enumerate(syms):
+            if demo():
+                st.update(step=f"Making demo candles for {sym}", done=k, total=len(syms))
+                px = DEMO_STOCKS.get(sym, 1000)
+                by_sym[sym] = videotest.demo_days(sessions + warm, seed=sum(map(ord, sym)), spot=float(px), wick=px * 0.0004,
+                                                  volume=True)
+                continue
+
+            def post(body):
+                time.sleep(0.3)
+                return dhan_post("/charts/intraday", body)
+
+            def p2(i, n, step, k=k):
+                st.update(done=k * 100 + round(i / max(n, 1) * 100), total=len(syms) * 100,
+                          step=f"{step} ({k + 1} of {len(syms)})")
+            days = videotest.fetch(post, EQ_IDS[sym], sessions + warm, datetime.now(IST).date(),
+                                   DATA / "history" / f"{sym}-eq", p2, sym, "NSE_EQ", "EQUITY", vol=True)
+            if len(days) < 40:
+                raise ValueError(f"Dhan returned only {len(days)} days of {sym} candles.")
+            by_sym[sym] = days
+        rep = custom.run_stocks(spec, by_sym, capital, sessions, prog)
+        rep.update(demo=demo(), at=datetime.now(IST).strftime("%d %b %Y %H:%M"))
+        st["report"] = rep
+        try:
+            cu_file(sid, STOCKS_KEY).write_text(json.dumps(rep))
         except OSError as e:
             print("Strategy test save:", e, flush=True)
     except Exception as e:                                    # noqa: BLE001
@@ -2115,6 +2197,30 @@ class Handler(BaseHTTPRequestHandler):
             name = str(body.get("index") or "NIFTY").upper()
             if name not in INDICES:
                 return self.send(400, {"error": "Unknown index."})
+            if body.get("action") == "run_stocks":
+                sid = str(body.get("id") or "")
+                row = next((x for x in strategies() if x["id"] == sid), None)
+                if not row:
+                    return self.send(400, {"error": "Unknown strategy."})
+                syms, err = clean_symbols(body.get("symbols"))
+                if err:
+                    return self.send(400, {"error": err})
+                try:
+                    capital = float(body.get("capital") or 100000)
+                except (TypeError, ValueError):
+                    capital = 0
+                if not 1000 <= capital <= 1e8:
+                    return self.send(400, {"error": "Money a trade: between ₹1,000 and ₹10 crore."})
+                with _bt_lock:
+                    if any_running():
+                        return self.send(409, {"error": "A backtest is already running."})
+                    sessions = max(20, min(int(body.get("sessions") or 250), 1200))
+                    CU[(sid, STOCKS_KEY)] = {"running": True, "step": "Starting", "done": 0, "total": 0, "error": None,
+                                             "report": None}
+                save_settings(cu_stocks=", ".join(syms), cu_capital=round(capital))
+                threading.Thread(target=custom_stock_job, args=(sid, custom.clean(row)[0], syms, round(capital), sessions),
+                                 daemon=True).start()
+                return self.send(200, {"ok": True})
             if body.get("action") == "run":
                 sid = str(body.get("id") or "")
                 row = next((x for x in strategies() if x["id"] == sid), None)

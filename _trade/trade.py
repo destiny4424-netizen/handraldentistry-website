@@ -29,6 +29,7 @@ import kite as kitelib                                  # noqa: E402
 import kitestream                                       # noqa: E402
 import insights                                         # noqa: E402
 from autotrader import AutoTrader                       # noqa: E402
+from klbauto import KlbAuto                             # noqa: E402
 from rules import Rules                                 # noqa: E402
 import mcx                                              # noqa: E402
 from webpush import Push                                # noqa: E402
@@ -922,7 +923,7 @@ def place(b, internal=False, level=None):
     if loss_lim and pnl <= -loss_lim and opening:
         return 400, {"error": f"Today's P&L is {insights.rupees(pnl)}, past your daily loss limit of "
                               f"{insights.rupees(loss_lim)}. Only orders that close a position are allowed today."}
-    if BOT and BOT.hands_off() and opening:
+    if BOT and BOT.hands_off() and opening and b.get("bot") != "klb":
         return 400, {"error": "Hands off: the auto-trader is on, so by hand you can only close positions. "
                               "Pause the bot (or turn Hands off off after the market closes) to trade yourself."}
     if RULES and opening and RULES.cfg()["on"]:          # Rules mode is switched off for good (owner's choice)
@@ -2657,6 +2658,13 @@ def rules_loop():
 
 # ---- auto-trader ------------------------------------------------------------------------------
 BOT = None
+KLB = None                                               # the HTF-KLB intraday bot (klbauto.py): the auto-trader's only setup
+
+
+def auto_view():
+    v = BOT.view()
+    v["klb"] = KLB.view() if KLB else None
+    return v
 
 
 def bot_loop():
@@ -2666,6 +2674,9 @@ def bot_loop():
             if D.ready and INST.by_key:
                 want([p["key"] for p in BOT.s["positions"]] + [x["key"] for x in BOT.s["setups"]])
                 BOT.tick()
+                if KLB:
+                    want(KLB.watch_keys())
+                    KLB.tick()
         except Exception:
             traceback.print_exc()
         time.sleep(20)
@@ -3076,7 +3087,7 @@ class Handler(BaseHTTPRequestHandler):
                    else D.login_url())          # Kite's plain login link: nothing extra for Zerodha to drop or refuse
             return self.send(200, {"url": url})
         if path == "/api/auto":
-            return self.send(200, BOT.view())
+            return self.send(200, auto_view())
         if path == "/api/pin":
             return self.send(200, {"set": pin_set(), "hours": PIN_HOURS})
         if path.startswith("/api/bt/") and path[8:] in BT_NAMES + ("best",):
@@ -3486,7 +3497,15 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/auto/"):
             act = path[len("/api/auto/"):]
             err = ""
-            if act == "arm":
+            if act == "klb-arm":
+                err = KLB.arm(bool(b.get("on")))
+            elif act == "klb-mode":
+                err = KLB.set_mode(str(b.get("mode")), str(b.get("confirm") or ""))
+            elif act == "klb-backtest":
+                err = KLB.start_backtest(day=str(b.get("day") or "") or None, last=b.get("last"))
+            elif act == "klb-close":
+                err = "Type CLOSE to confirm." if b.get("confirm") != "CLOSE" else KLB.close_all()
+            elif act == "arm":
                 err = BOT.arm(bool(b.get("on")))
             elif act == "mode":
                 err = BOT.set_mode(str(b.get("mode")), str(b.get("confirm") or ""))
@@ -3507,7 +3526,7 @@ class Handler(BaseHTTPRequestHandler):
             if err:
                 return self.send(400, {"error": err})
             audit("auto_action", action=act, body={k: v for k, v in b.items() if k != "confirm"})
-            return self.send(200, {"ok": True, "auto": BOT.view()})
+            return self.send(200, {"ok": True, "auto": auto_view()})
         if path == "/api/insights/sync":
             threading.Thread(target=sync, kwargs={"full": bool(b.get("full"))}, daemon=True).start()
             return self.send(200, {"ok": True})
@@ -3641,6 +3660,9 @@ def main():
                     klb_opts_fn=lambda: SETTINGS.get("klb") or {}, on_klb=klb_alert, on_retest=retest_alert,
                     on_surge=surge_alert)
     threading.Thread(target=MOVERS.loop, args=(lambda: D.ready and bool(INST.by_key),), daemon=True).start()
+    global KLB
+    KLB = KlbAuto(str(DATA), D, INST, QUOTES, now, MOVERS, audit, demo=DEMO,
+                  place_fn=lambda b: place(b, internal=True), net_fn=position_net)
     if KITE:
         STREAM = kitestream.KiteStream("ws://127.0.0.1:3094/" if DEMO else KITE_FEED,
                                        lambda: (D.api_key, D.token) if D.ready else None, on_stream,

@@ -41,13 +41,14 @@ NAMES = {"drive": "Opening drive past PDH / PDL", "pullback": "Touch, pull back,
 
 
 # ── Data ──────────────────────────────────────────────────────────────────────────────────────
-def request_body(sid, a, b):
-    return {"securityId": str(sid), "exchangeSegment": "IDX_I", "instrument": "INDEX", "interval": "5", "oi": False,
+def request_body(sid, a, b, seg="IDX_I", inst="INDEX"):
+    return {"securityId": str(sid), "exchangeSegment": seg, "instrument": inst, "interval": "5", "oi": False,
             "fromDate": f"{a:%Y-%m-%d} 09:15:00", "toDate": f"{b:%Y-%m-%d} 15:30:00"}
 
 
-def parse(resp):
-    """[(epoch seconds, o, h, l, c)] from a /charts/intraday reply (arrays at the top or under data)."""
+def parse(resp, vol=False):
+    """[(epoch seconds, o, h, l, c)] from a /charts/intraday reply (arrays at the top or under data); with vol, each row
+    also has the candle's volume (0 when Dhan sends none)."""
     d = resp.get("data", resp) if isinstance(resp, dict) else {}
     if not isinstance(d, dict) or not isinstance(d.get("close"), list):
         if isinstance(d, dict) and all(v in (None, [], {}) for v in d.values()):
@@ -55,11 +56,16 @@ def parse(resp):
         raise ValueError("Dhan's candle reply had no open/high/low/close arrays")
     ts = d.get("timestamp") or d.get("start_Time") or []
     out = []
-    for t, o, h, l, c in zip(ts, d["open"], d["high"], d["low"], d["close"]):
+    vs = d.get("volume") if isinstance(d.get("volume"), list) else []
+    for n, (t, o, h, l, c) in enumerate(zip(ts, d["open"], d["high"], d["low"], d["close"])):
         if None in (t, o, h, l, c):
             continue
         t = int(t) // 1000 if int(t) > 1e12 else int(t)
-        out.append((t, float(o), float(h), float(l), float(c)))
+        row = (t, float(o), float(h), float(l), float(c))
+        if vol:
+            v = vs[n] if n < len(vs) else 0
+            row += (float(v or 0),)
+        out.append(row)
     return out
 
 
@@ -71,15 +77,17 @@ def windows(start, end):
         a += timedelta(days=WINDOW_DAYS)
 
 
-def fetch(post, sid, sessions, today, cache_dir=None, progress=None, label="NIFTY"):
-    """{date: [(minute, o, h, l, c)]} for about `sessions` trading days before today (today excluded)."""
+def fetch(post, sid, sessions, today, cache_dir=None, progress=None, label="NIFTY", seg="IDX_I", inst="INDEX", vol=False):
+    """{date: [(minute, o, h, l, c)]} for about `sessions` trading days before today (today excluded).
+    An index by default; seg="NSE_EQ", inst="EQUITY" for a stock. With vol, each candle also carries its volume."""
     start = today - timedelta(days=int(sessions * 7 / 5) + 20)
     wins = list(windows(start, today))
     rows = []
     for i, (a, b) in enumerate(wins):
         if progress:
             progress(i, len(wins), f"{label} candles from {a:%d %b %Y}")
-        f = cache_dir / f"idx5_{sid}_{a.isoformat()}.json.gz" if cache_dir else None
+        kind = "idx" if seg == "IDX_I" else ("eqv" if vol else "eq")
+        f = cache_dir / f"{kind}5_{sid}_{a.isoformat()}.json.gz" if cache_dir else None
         got = None
         if f and f.exists():
             try:
@@ -87,7 +95,7 @@ def fetch(post, sid, sessions, today, cache_dir=None, progress=None, label="NIFT
             except (OSError, ValueError):
                 got = None
         if got is None:
-            got = parse(post(request_body(sid, max(a, start), min(b, today))))
+            got = parse(post(request_body(sid, max(a, start), min(b, today), seg, inst)), vol)
             if f and b < today - timedelta(days=1):
                 cache_dir.mkdir(parents=True, exist_ok=True)
                 f.write_bytes(gzip.compress(json.dumps(got).encode()))
@@ -97,12 +105,12 @@ def fetch(post, sid, sessions, today, cache_dir=None, progress=None, label="NIFT
 
 def assemble(rows, today=None):
     days = {}
-    for t, o, h, l, c in rows:
-        dt = datetime.fromtimestamp(t, IST)
+    for r in rows:
+        dt = datetime.fromtimestamp(r[0], IST)
         m = dt.hour * 60 + dt.minute
         if m < OPEN or m > 15 * 60 + 25 or (today and dt.date() >= today):
             continue
-        days.setdefault(dt.date(), {})[m] = (m, o, h, l, c)
+        days.setdefault(dt.date(), {})[m] = (m,) + tuple(r[1:])
     return {d: [v[m] for m in sorted(v)] for d, v in sorted(days.items()) if len(v) >= 40}   # skip broken days
 
 
@@ -297,9 +305,10 @@ def verdict(rep):
 
 
 # ── Demo history (no Dhan keys) ───────────────────────────────────────────────────────────────
-def demo_days(sessions=120, seed=5, spot=25000.0):
+def demo_days(sessions=120, seed=5, spot=25000.0, wick=None, volume=False):
     """Made-up NIFTY 5-minute candles: a random walk, so the honest answer is 'no edge'."""
     rng = random.Random(seed)
+    wick = 6 if wick is None else wick
     d, out = date.today() - timedelta(days=int(sessions * 7 / 5) + 10), {}
     while len(out) < sessions:
         d += timedelta(days=1)
@@ -310,8 +319,11 @@ def demo_days(sessions=120, seed=5, spot=25000.0):
         for j in range(75):
             o = s
             s *= math.exp(rng.gauss(0, 0.0011))
-            h, l = max(o, s) + abs(rng.gauss(0, 6)), min(o, s) - abs(rng.gauss(0, 6))
-            bars.append((OPEN + 5 * j, round(o, 2), round(h, 2), round(l, 2), round(s, 2)))
+            h, l = max(o, s) + abs(rng.gauss(0, wick)), min(o, s) - abs(rng.gauss(0, wick))
+            bar = (OPEN + 5 * j, round(o, 2), round(h, 2), round(l, 2), round(s, 2))
+            if volume:                                    # a U-shaped day: busy at the open and the close
+                bar += (round(rng.uniform(0.5, 1.5) * 20000 * (1.8 if j < 6 or j > 68 else 1)),)
+            bars.append(bar)
         out[d] = bars
         spot = s
     return out

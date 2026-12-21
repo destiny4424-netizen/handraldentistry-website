@@ -73,6 +73,7 @@ class Trading(unittest.TestCase):
         self.quotes = {}
         self.bot = autotrader.AutoTrader(tempfile.mkdtemp(), D, INST, self.quotes, self.clock)
         self.bot.s["armed"] = True
+        self.bot.s["settings"]["only_klb"] = False       # these test the swing machinery (switched off by default)
         self.key = INST.under["SBIN"]
         self.inst = mockdhan.M.inst[tuple(self.key.split(":"))]
         mockdhan.M.calls.clear()
@@ -190,3 +191,16 @@ class Trading(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OnlyKlb(unittest.TestCase):
+    def test_swing_bot_takes_no_new_trades(self):
+        clock = Clock()
+        bot = autotrader.AutoTrader(tempfile.mkdtemp(), D, INST, {}, clock)
+        bot.s["armed"] = True
+        bot.s["setups"] = [{"sym": "SBIN", "key": INST.under["SBIN"], "entry": 100, "sl": 95, "days": 0, "tick": 0.05}]
+        self.assertTrue(bot.cfg()["only_klb"])
+        bot.morning()
+        self.assertEqual(bot.s["setups"], [])
+        self.assertIn("HTF-KLB", bot.s["log"][0]["msg"])
+
