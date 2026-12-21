@@ -233,6 +233,18 @@ class ServerSide(unittest.TestCase):
             self.assertIsNone(v["reading"]["error"])
             self.assertEqual(v["reading"]["result"]["spec"]["side"], "short")
             self.assertEqual(s.custom_change({"action": "clear_read"}, "NIFTY")[1]["reading"]["result"], None)
+            # a PDF sent in pieces
+            import base64
+            pdf = b"%PDF-1.4 " + bytes(range(256)) * 9000
+            parts = [pdf[i:i + 512 * 1024] for i in range(0, len(pdf), 512 * 1024)]
+            for i, p in reversed(list(enumerate(parts))):                          # any order
+                code, out = s.upload_part({"id": "abcdef12", "i": i, "n": len(parts), "data": base64.b64encode(p).decode()})
+                self.assertEqual(code, 200)
+            self.assertEqual(s.upload_take("abcdef12"), (pdf, None))
+            self.assertIsNone(s.upload_take("abcdef12")[0])                         # used once
+            s.upload_part({"id": "abcdef13", "i": 0, "n": 2, "data": "JVBE"})
+            self.assertIn("didn't arrive", s.upload_take("abcdef13")[1])
+            self.assertEqual(s.upload_part({"id": "../x", "i": 0, "n": 1, "data": ""})[0], 400)
             # deleting
             code, out = s.custom_change({"action": "delete", "id": sid}, "NIFTY")
             self.assertEqual((code, out["strategies"]), (200, []))

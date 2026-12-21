@@ -33,6 +33,7 @@ import base64
 import json
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -842,6 +843,48 @@ def claude_key():
     if os.environ.get("ANTHROPIC_API_KEY"):
         return os.environ["ANTHROPIC_API_KEY"], "the server's settings"
     return "", None
+
+
+# A PDF comes in pieces of under 1 MB: one big upload fails on a phone connection and at the web address's size limit.
+UPLOADS = {}                                                  # upload id → {"n", "parts": {i: bytes}, "t"}
+UP_LOCK = threading.Lock()
+
+
+def upload_part(body):
+    uid, data = str(body.get("id") or ""), str(body.get("data") or "")
+    try:
+        i, n = int(body.get("i")), int(body.get("n"))
+    except (TypeError, ValueError):
+        return 400, {"error": "Bad piece."}
+    if not re.fullmatch(r"[0-9a-f]{8,32}", uid) or not 0 < n <= 40 or not 0 <= i < n:
+        return 400, {"error": "Bad piece."}
+    try:
+        raw = base64.b64decode(data, validate=False)
+    except ValueError:
+        return 400, {"error": "The file couldn't be read."}
+    with UP_LOCK:
+        for k in [k for k, u in UPLOADS.items() if time.time() - u["t"] > 1800]:
+            UPLOADS.pop(k, None)                              # abandoned uploads go after 30 minutes
+        u = UPLOADS.setdefault(uid, {"n": n, "parts": {}, "t": time.time()})
+        if u["n"] != n or len(UPLOADS) > 5:
+            return 400, {"error": "Bad piece."}
+        u["parts"][i] = raw
+        u["t"] = time.time()
+        if sum(len(x) for x in u["parts"].values()) > pdfread.MAX_PDF:
+            UPLOADS.pop(uid, None)
+            return 400, {"error": "The PDF is over 15 MB. Send a smaller one (or only the pages with the setup)."}
+        return 200, {"ok": True, "got": len(u["parts"])}
+
+
+def upload_take(uid):
+    """(the whole file, None) once every piece has come, else (None, error)."""
+    with UP_LOCK:
+        u = UPLOADS.pop(uid, None)
+    if not u:
+        return None, "The upload was lost. Choose the PDF and try again."
+    if len(u["parts"]) != u["n"]:
+        return None, "Part of the PDF didn't arrive. Try again."
+    return b"".join(u["parts"][i] for i in range(u["n"])), None
 
 
 def custom_view(name):
@@ -2010,7 +2053,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urlparse(self.path).path
         try:
-            body = self.json_body(22_000_000 if path == "/api/custom/read" else 60000 if path == "/api/custom" else 10000)
+            body = self.json_body(22_000_000 if path == "/api/custom/read" else 900_000 if path == "/api/custom/upload"
+                                  else 60000 if path == "/api/custom" else 10000)
         except ValueError:
             return self.send(400, {"error": "Bad request (or the file is too big: at most 15 MB)."})
         if not self.allowed():
@@ -2072,6 +2116,9 @@ class Handler(BaseHTTPRequestHandler):
             with _bt_lock:
                 code, out = custom_change(body, name)
             return self.send(code, out)
+        if path == "/api/custom/upload":
+            code, out = upload_part(body)
+            return self.send(code, out)
         if path == "/api/custom/read":
             text = str(body.get("text") or "")[:20000]
             filename = os.path.basename(str(body.get("filename") or ""))[:120]
@@ -2082,11 +2129,16 @@ class Handler(BaseHTTPRequestHandler):
                 except NotesError as e:
                     return self.send(400, {"error": str(e)})
                 filename, source = title[:120], "Video Notes: " + title
-            elif body.get("pdf"):
-                try:
-                    pdf = base64.b64decode(str(body["pdf"]), validate=False)
-                except ValueError:
-                    return self.send(400, {"error": "The file couldn't be read."})
+            elif body.get("pdf") or body.get("upload"):
+                if body.get("upload"):                        # sent in pieces (/api/custom/upload)
+                    pdf, err = upload_take(str(body["upload"]))
+                    if err:
+                        return self.send(400, {"error": err})
+                else:
+                    try:
+                        pdf = base64.b64decode(str(body["pdf"]), validate=False)
+                    except ValueError:
+                        return self.send(400, {"error": "The file couldn't be read."})
                 err = pdfread.pdf_ok(pdf)
                 if err:
                     return self.send(400, {"error": err})
