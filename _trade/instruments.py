@@ -50,10 +50,15 @@ class Instruments:
         self.error = ""
         self._lock = threading.Lock()
 
-    def load(self, force=False):
+    def load(self, force=False, stale_ok=False):
+        """stale_ok: use the saved list even if it's old, without downloading (start-up: the server must answer within
+        the updater's 20 seconds; on 21 Dec 2026 Monday's first start spent them downloading the list and the update
+        was rolled back). instruments_loop downloads the fresh one straight after."""
         with self._lock:
             os.makedirs(os.path.dirname(self.cache), exist_ok=True)
             fresh = os.path.exists(self.cache) and time.time() - os.path.getmtime(self.cache) < 20 * 3600
+            if stale_ok and not force and os.path.exists(self.cache):
+                fresh = True
             if force or not fresh:
                 try:
                     with urllib.request.urlopen(self.url, timeout=90) as r:
