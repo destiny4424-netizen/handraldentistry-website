@@ -16,7 +16,8 @@ How it reads that:
   * For each, 5-minute candles of its futures (the owner's choice for the scans) with the HTF-KLB lines: green =
     the previous hourly candle's high, red = its low (klb.py's automatic HTF for a 5-minute chart).
   * The setup candle closes at most NEAR below the green line ("about to cross") or above it with the crossing at most
-    FRESH candles old ("already crossed"); the next candle must close green and above the line: buy then, stop at that
+    FRESH candles old ("already crossed"); the next candle must be wholly clear of the line (owner, 22 Dec 2026: "it means
+    green or red line": its low above the green line, whatever its colour): buy then, stop at that
     candle's low, target 2R, stop to cost at 1R, out at 15:15. Shorts are the mirror (red line, red candle, high).
   * Stop, cost and target are watched on the stock's futures price; the trade itself is 1 lot of the ATM option.
 """
@@ -96,10 +97,10 @@ def find_entry(bars, side):
         if gap > NEAR:
             return None, f"{gap:.2f}% from the {'green' if long else 'red'} line"
     # the confirmation candle
-    if long and not (c["c"] > c["o"] and c["c"] > line_c):
-        return None, "next candle didn't close green above the green line"
-    if not long and not (c["c"] < c["o"] and c["c"] < line_c):
-        return None, "next candle didn't close red below the red line"
+    if long and not c["l"] > line_c:
+        return None, "next candle didn't stay wholly above the green line"
+    if not long and not c["h"] < line_c:
+        return None, "next candle didn't stay wholly below the red line"
     entry = c["c"]
     stop = c["l"] if long else c["h"]
     risk = abs(entry - stop)
@@ -294,7 +295,7 @@ class KlbAuto:
         td = self.day_state()
         return [f"NIFTY {td.get('nifty'):+.2f}% · {sec['name']} {'leading' if long else 'weakest'} sector {sec['pct']:+.2f}%"
                 if sec and td.get("nifty") is not None else "",
-                f"{sig['candle']} candle closed {'green above the green' if long else 'red below the red'} line {sig['line']:,.2f}"
+                f"{sig['candle']} candle wholly {'above the green' if long else 'below the red'} line {sig['line']:,.2f}"
                 f" (setup candle {sig['setup']})"]
 
     @staticmethod
@@ -503,7 +504,7 @@ class KlbAuto:
         td["syms"].append(sym)
         self.s["positions"].append(p)
         self.log(f"{'LIVE' if p['mode'] == 'live' else 'Paper'} BUY {o['name']} ×{o['lot']} @ ₹{prem:,.2f}: {sym} "
-                 f"{'long' if long else 'short'} at {entry:,.2f} ({sig['candle']} candle {'green above' if long else 'red below'} "
+                 f"{'long' if long else 'short'} at {entry:,.2f} ({sig['candle']} candle wholly {'above' if long else 'below'} "
                  f"the {'green' if long else 'red'} line {sig['line']:,.2f}), stop {sig['stop']:,.2f}, target {p['target']:,.2f}.")
         self.alert(f"{'▲ LONG' if long else '▼ SHORT'} {sym} · HTF-KLB ({'LIVE' if p['mode'] == 'live' else 'paper'})",
                    [f"BUY {o['name']} ×{o['lot']} · ~₹{prem:,.2f}"] + self.setup_lines(sym, sig, sec) + [

@@ -319,8 +319,9 @@ setting `only_klb` false brings it back). Its card is at the top of the Auto tab
 - **The line:** HTF-KLB on 5-minute candles of the stock's futures: green = the previous hourly candle's high,
   red = its low.
 - **Entry:** the setup candle closes at most 0.3% below the green line ("about to cross"), or above it with at most
-  3 candles above ("already crossed"). The next 5-minute candle must close green and above the line. Shorts are the
-  mirror (red line, red candle).
+  3 candles above ("already crossed"). The next 5-minute candle must stay wholly clear of the line: its low above
+  the green line, whatever its colour (owner, 22 Dec 2026: "it means green or red line"). Shorts are the
+  mirror (the red line, the candle wholly below it).
 - **Trade:** 1 lot of the stock's ATM call (put for shorts), on the nearest expiry at least 2 days away.
 - **Exits:** stop = that candle's low (high); target 1:2; at 1:1 the stop moves to cost; everything out at 15:15.
   All are read on the futures price every ~20 s.
