@@ -901,7 +901,9 @@ def custom_view(name):
                             "stock_test": cu_state(x["id"], STOCKS_KEY)} for x in strategies()],
             "stocks": {"symbols": load_settings().get("cu_stocks") or "RELIANCE, HDFCBANK, ICICIBANK, INFY, TCS",
                        "capital": load_settings().get("cu_capital") or 100000, "max": MAX_STOCKS},
-            "template": custom.TEMPLATE, "kinds": custom.KINDS, "levels": custom.LEVELS, "stops": custom.STOPS,
+            "template": custom.TEMPLATE, "kinds": custom.KINDS, "groups": custom.KIND_GROUPS, "levels": custom.LEVELS,
+            "patterns": custom.PATTERN_LABELS, "charts": custom.CHART_LABELS,
+            "fib_swings": custom.FIB_SWINGS, "stops": custom.STOPS,
             "targets": custom.TARGETS, "trails": custom.TRAILS, "key": {"has": bool(src), "from": src},
             "reading": rd, "busy": any_running()}
 
@@ -1042,7 +1044,8 @@ def custom_stock_job(sid, spec, syms, capital, sessions):
             if demo():
                 st.update(step=f"Making demo candles for {sym}", done=k, total=len(syms))
                 px = DEMO_STOCKS.get(sym, 1000)
-                by_sym[sym] = videotest.demo_days(sessions + warm, seed=sum(map(ord, sym)), spot=float(px), wick=px * 0.0004)
+                by_sym[sym] = videotest.demo_days(sessions + warm, seed=sum(map(ord, sym)), spot=float(px), wick=px * 0.0004,
+                                                  volume=True)
                 continue
 
             def post(body):
@@ -1053,7 +1056,7 @@ def custom_stock_job(sid, spec, syms, capital, sessions):
                 st.update(done=k * 100 + round(i / max(n, 1) * 100), total=len(syms) * 100,
                           step=f"{step} ({k + 1} of {len(syms)})")
             days = videotest.fetch(post, EQ_IDS[sym], sessions + warm, datetime.now(IST).date(),
-                                   DATA / "history" / f"{sym}-eq", p2, sym, "NSE_EQ", "EQUITY")
+                                   DATA / "history" / f"{sym}-eq", p2, sym, "NSE_EQ", "EQUITY", vol=True)
             if len(days) < 40:
                 raise ValueError(f"Dhan returned only {len(days)} days of {sym} candles.")
             by_sym[sym] = days
