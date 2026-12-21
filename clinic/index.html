@@ -128,6 +128,12 @@ p.lead{color:var(--muted);margin-bottom:16px}
 .banner{border-radius:var(--r);padding:14px 16px;margin-bottom:14px;display:flex;gap:12px;align-items:flex-start}
 .banner.info{background:var(--blue-soft);color:#1e3a8a}
 .banner.warn{background:var(--amber-soft);color:#7c2d12}
+.bubbles{display:flex;flex-direction:column;gap:8px;padding:14px 16px;max-height:62vh;overflow:auto}
+.bub{max-width:82%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;word-wrap:break-word;font-size:15px;line-height:1.4}
+.bub small{display:block;font-size:11.5px;opacity:.65;margin-top:3px}
+.bub.patient{align-self:flex-start;background:#fff;border:1px solid var(--line)}
+.bub.assistant{align-self:flex-end;background:#dcf8c6}
+.bub.staff{align-self:flex-end;background:var(--blue-soft)}
 .banner.alert{background:var(--red-soft);color:#7f1d1d}
 .money{font-variant-numeric:tabular-nums;font-weight:700}
 .muted{color:var(--muted)}
@@ -300,7 +306,7 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
 // ════════════════════════════════════════════════════════════════════════
 const CLINICS = {bagalkot:'Bagalkot', vidyagiri:'Vidyagiri', navanagar:'Navanagar'};
 const CCOLOR = {bagalkot:'var(--c-bagalkot)', vidyagiri:'var(--c-vidyagiri)', navanagar:'var(--c-navanagar)'};
-const COLS = ['patients','appointments','invoices','payments','transactions','attendance','staff','consultants','consultcases','photos','settings','requests'];
+const COLS = ['patients','appointments','invoices','payments','transactions','attendance','staff','consultants','consultcases','photos','settings','requests','chats','waitlist'];
 const TREATMENTS = ['Consultation','Scaling & polishing','Filling','Root canal (RCT)','Crown / cap','Extraction','Wisdom tooth removal','Braces consultation','Braces adjustment','Clear aligners (Invisalign)','Implant','Bridge','Dentures','Teeth whitening','X-ray','Kids dentistry','Follow-up'];
 const CONDITIONS = [
   {k:'',label:'Healthy',short:''},{k:'caries',label:'Decay',short:'D'},{k:'filling',label:'Filling',short:'F'},
@@ -555,6 +561,7 @@ const NAV = [
   { v: 'staff', label: 'Staff attendance', icon: 'staff', desk: true },
   { v: 'consultants', label: 'Consultants', icon: 'tooth', desk: true },
   { v: 'reports', label: 'Reports', icon: 'chart', desk: true },
+  { v: 'assistant', label: 'WhatsApp assistant', icon: 'wa', desk: true },
   { v: 'scan', label: 'Read register (AI)', icon: 'scan', desk: true },
   { v: 'settings', label: 'Settings', icon: 'gear', desk: true },
 ];
@@ -738,6 +745,7 @@ VIEWS.today = () => {
   <h2 class="title">${hello}, ${esc(S.me.name)}</h2>
   <p class="lead">${fmtDay(t)}${CLINIC !== 'all' ? ' · ' + CLINICS[CLINIC] + ' clinic' : ' · all clinics'}</p>
   ${webRequests()}
+  ${chatAlerts()}
   <div class="stats">
     <div class="stat"><b>${active.length}</b><span>Appointments today</span></div>
     <div class="stat"><b>${waiting}</b><span>Waiting now</span></div>
@@ -1527,10 +1535,176 @@ function scanSave() {
   scanRows = null; toast(n + ' entries saved'); go('today');
 }
 
+
+// ── WhatsApp & Instagram assistant ─────────────────────────────────────
+// The clinic server answers patients on WhatsApp and Instagram (prices, free times, booking),
+// sends tomorrow's reminders and offers cancelled slots to the waiting list. Conversations and
+// the waiting list are records like any other, so every device sees them.
+const ASST_DEF = { on: false, open: '09:00', close: '19:00', breakFrom: '', breakTo: '', days: [1, 2, 3, 4, 5, 6], slot: 30, chairs: 1, daysAhead: 14,
+  doctor: 'Dr. R.K. Handral', clinics: ['bagalkot', 'vidyagiri', 'navanagar'], prices: [], extra: '', remind: true, remindAt: '18:00',
+  remindTemplate: '', offerTemplate: '', templateLang: 'en', offerHours: 2, staffPhone: '' };
+const asstCfg = () => Object.assign({}, ASST_DEF, get('settings', 'assistant') || {});
+let ASST = null;   // what the server says is connected
+async function loadAsst() { try { ASST = await api('/api/assistant'); } catch (e) { ASST = { error: e.message }; } if (['assistant', 'settings'].includes(curView())) softRender(); }
+const chatName = c => c.name || (c.phone ? c.phone : (c.channel === 'instagram' ? 'Instagram user' : 'Patient'));
+const chatWhen = ms => { if (!ms) return ''; const d = new Date(ms); return dstr(d) === today() ? d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : fmtDate(dstr(d)); };
+const chatTag = c => `<span class="tag ${c.channel === 'instagram' ? 'arrived' : 'paid'}">${c.channel === 'instagram' ? 'Instagram' : 'WhatsApp'}</span>`;
+
+function chatAlerts() {
+  const list = all('chats').filter(c => c.needsStaff);
+  if (!list.length) return '';
+  return `<div class="banner alert" style="cursor:pointer" onclick="go('assistant')">${icon('wa')}<span><b>${list.length} patient${list.length > 1 ? 's' : ''} on WhatsApp/Instagram need${list.length > 1 ? '' : 's'} a reply from you</b> — ${list.slice(0, 3).map(c => esc(chatName(c))).join(', ')}</span></div>`;
+}
+
+VIEWS.assistant = () => {
+  if (!ASST) loadAsst();
+  const cfg = asstCfg(); const admin = S.me.role === 'admin';
+  const chats = all('chats').sort((a, b) => (!!b.needsStaff - !!a.needsStaff) || ((b.lastAt || 0) - (a.lastAt || 0)));
+  const wl = all('waitlist').filter(w => ['waiting', 'offered'].includes(w.status)).sort((a, b) => String(a.added).localeCompare(b.added));
+  const keys = (ASST && ASST.keys) || {};
+  const connected = [keys.wa_token && keys.wa_phone_id ? 'WhatsApp' : '', keys.ig_token ? 'Instagram' : ''].filter(Boolean);
+  const status = !cfg.on ? `<div class="banner warn"><span>The assistant is <b>off</b>: patients' messages are saved here but not answered. ${admin ? '<a href="#settings/assistant">Turn it on in Settings</a>.' : 'Ask the doctor to turn it on.'}</span></div>`
+    : !connected.length ? `<div class="banner warn"><span>The assistant is on, but WhatsApp and Instagram are not connected yet. ${admin ? '<a href="#settings/assistant">Connect them in Settings</a>.' : ''}</span></div>`
+    : `<div class="banner info"><span>The assistant is answering patients on <b>${connected.join(' and ')}</b>${cfg.prices.length ? '' : ' — add your prices in Settings so it can quote them'}.</span></div>`;
+  return `<div class="head"><div class="grow"><h2 class="title">WhatsApp assistant</h2><p class="lead">Answers patients day and night, books free times, reminds tomorrow's patients and fills cancelled slots from the waiting list.</p></div>
+    ${admin ? `<button class="btn ghost" onclick="go('settings','assistant')">${icon('gear')}Set up</button>` : ''}</div>
+  ${status}
+  <div class="card"><div class="card-h"><h3>Conversations</h3><span class="muted">${chats.length}</span></div><div class="list">
+    ${chats.length ? chats.map(c => { const last = (c.messages || []).slice(-1)[0] || {}; return `<div class="row tap" onclick="go('chat','${esc(c.id)}')">
+      <div class="av" style="background:${avColor(chatName(c))}">${esc(initials(chatName(c)))}</div>
+      <div class="rmain"><b>${esc(chatName(c))}${c.phone && c.name ? ' · ' + esc(c.phone) : ''}</b><small>${last.from === 'patient' ? '' : last.from === 'staff' ? 'You: ' : 'Assistant: '}${esc(last.text || '')}</small>
+      ${c.needsStaff ? `<small style="color:var(--red);font-weight:600">Needs you${c.staffReason ? ': ' + esc(c.staffReason) : ''}</small>` : c.lastAction ? `<small style="color:var(--brand)">${esc(c.lastAction)}</small>` : ''}</div>
+      <div class="rend" style="text-align:right">${chatTag(c)}<small class="muted" style="display:block;margin-top:4px">${esc(chatWhen(c.lastAt))}${c.paused ? ' · paused' : ''}</small></div></div>`; }).join('')
+      : `<div class="empty">${icon('wa')}<div>No messages yet. Patients who write to the clinic on WhatsApp or Instagram appear here.</div></div>`}
+  </div></div>
+  <div class="card"><div class="card-h"><h3>Waiting list</h3><span class="muted">${wl.length}</span><button class="btn sm soft" onclick="editWait()">${icon('plus')}Add</button></div><div class="list">
+    ${wl.length ? wl.map(w => `<div class="row tap" onclick="editWait(get('waitlist','${esc(w.id)}'))"><div class="rmain"><b>${esc(w.name)} · ${esc(w.phone || '')}</b>
+      <small>${esc(CLINICS[w.clinic] || '')} · ${fmtDate(w.from)}${w.to && w.to !== w.from ? ' – ' + fmtDate(w.to) : ''}${w.times ? ' · ' + esc(w.times) : ''}${w.treatment ? ' · ' + esc(w.treatment) : ''}</small>
+      ${w.status === 'offered' && w.offer ? `<small style="color:var(--amber);font-weight:600">Offered ${fmtDate(w.offer.date)} ${fmtTime(w.offer.time)} — waiting for their answer</small>` : ''}</div>
+      <span class="tag ${w.status === 'offered' ? 'arrived' : 'booked'}">${w.status === 'offered' ? 'Offered' : 'Waiting'}</span></div>`).join('')
+      : `<div class="empty">Nobody is waiting. When a day is full the assistant offers patients a place here; when someone cancels, the first person waiting gets a WhatsApp message.</div>`}
+  </div></div>
+  <div class="card"><div class="card-h"><h3>Try it yourself</h3><button class="btn sm ghost" onclick="TRY=[];render()">Start again</button></div>
+    <div class="bubbles" id="tryBox">${TRY.length ? TRY.map(m => `<div class="bub ${m.from}">${esc(m.text)}</div>`).join('') : '<p class="muted">Write like a patient would, e.g. “Root canal price kitna hai? Kal slot hai?” Nothing is booked or sent while you practise.</p>'}</div>
+    <div class="card-b" style="display:flex;gap:8px;border-top:1px solid var(--line)"><input id="tryIn" placeholder="Message as a patient…" onkeydown="if(event.key==='Enter')tryAsst()"/><button class="btn" id="tryBtn" onclick="tryAsst()">Send</button></div></div>`;
+};
+let TRY = [];
+async function tryAsst() {
+  const t = val('tryIn'); if (!t) return;
+  TRY.push({ from: 'patient', text: t }); render();
+  const b = $('#tryBtn'); if (b) { b.disabled = true; b.textContent = 'Thinking…'; }
+  try {
+    const r = await api('/api/assistant/try', { json: { messages: TRY } });
+    TRY.push({ from: 'assistant', text: r.reply + (r.did && r.did.length ? `\n\n[${r.did.join(', ')}]` : '') });
+  } catch (e) { TRY.pop(); toast(e.message); }
+  render(); const box = $('#tryBox'); if (box) box.scrollTop = 1e6; const i = $('#tryIn'); if (i) i.focus();
+}
+
+VIEWS.chat = id => {
+  const c = get('chats', id);
+  if (!c) return `<div class="empty">This conversation is not here any more. <a href="#assistant">Back</a></div>`;
+  if (c.unread) { after.push(() => { const x = get('chats', id); if (x && x.unread) { x.unread = 0; put('chats', x); } }); }
+  after.push(() => { const b = $('#bubbles'); if (b) b.scrollTop = 1e6; });
+  const p = c.phone ? all('patients').find(x => digits(x.phone).slice(-10) === c.phone) : null;
+  const ups = c.phone ? all('appointments').filter(a => digits(a.phone).slice(-10) === c.phone && a.date >= today() && a.status !== 'cancelled').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)) : [];
+  const open = c.channel !== 'whatsapp' || (Date.now() / 1000 - (c.lastPatientAt || 0) < 23.5 * 3600);
+  return `<div class="head"><button class="btn ghost sm" onclick="go('assistant')">${icon('back')}</button><div class="grow"><h2 class="title">${esc(chatName(c))}</h2>
+    <p class="lead">${chatTag(c)} ${c.phone ? esc(c.phone) : ''}${p ? ` · <a href="#patient/${esc(p.id)}">patient file</a>` : ''}</p></div></div>
+  ${c.needsStaff ? `<div class="banner alert"><span><b>Needs you</b>${c.staffReason ? ': ' + esc(c.staffReason) : ''}. Reply below or call them.</span><button class="btn sm ghost" style="margin-left:8px" onclick="chatSet('${esc(c.id)}',{needsStaff:false})">Mark as handled</button></div>` : ''}
+  ${ups.length ? `<div class="banner info"><span>Upcoming: ${ups.map(a => `${fmtDate(a.date)} ${fmtTime(a.time)} · ${esc(CLINICS[a.clinic] || '')} · ${esc(a.treatment || 'visit')} (${esc(a.status || 'booked')})`).join('; ')}</span></div>` : ''}
+  <div class="card"><div class="bubbles" id="bubbles">${(c.messages || []).map(m => `<div class="bub ${m.from}">${esc(m.text)}<small>${m.from === 'assistant' ? 'Assistant · ' : m.from === 'staff' ? esc(m.by || 'Clinic') + ' · ' : ''}${esc(chatWhen(m.at))}</small></div>`).join('')}</div>
+    <div class="card-b" style="border-top:1px solid var(--line)">
+      ${open ? `<div style="display:flex;gap:8px"><input id="chatIn" placeholder="Reply as the clinic…" onkeydown="if(event.key==='Enter')chatReply('${esc(c.id)}')"/><button class="btn" id="chatBtn" onclick="chatReply('${esc(c.id)}')">Send</button></div>`
+        : `<p class="muted" style="margin-bottom:8px">WhatsApp only allows the clinic to reply within 24 hours of the patient's last message. Call them or use the WhatsApp app.</p>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button class="btn sm ${c.paused ? '' : 'ghost'}" onclick="chatSet('${esc(c.id)}',{paused:${!c.paused}})">${c.paused ? 'Let the assistant answer again' : 'Pause the assistant for this patient'}</button>
+        <button class="btn sm ghost" onclick="editAppt({name:${esc(JSON.stringify(c.name || ''))},phone:'${esc(c.phone || '')}',patientId:'${esc(p ? p.id : '')}',date:today()})">${icon('cal', 'width:16px;height:16px')}Book</button>
+        ${c.phone ? `<a class="btn sm ghost" href="tel:${esc(c.phone)}">${icon('phone', 'width:16px;height:16px')}Call</a>` : ''}
+      </div></div></div>`;
+};
+function chatSet(id, ch) { const c = get('chats', id); Object.assign(c, ch); put('chats', c); render(); }
+async function chatReply(id) {
+  const t = val('chatIn'); if (!t) return;
+  const b = $('#chatBtn'); if (b) b.disabled = true;
+  try { await api('/api/assistant/reply', { json: { chat: id, text: t } }); await pull(); render(); toast('Sent'); }
+  catch (e) { toast(e.message); if (b) b.disabled = false; }
+}
+
+function editWait(w) {
+  w = w || { clinic: defClinic(), from: today(), to: addDays(today(), 7), status: 'waiting', channel: 'whatsapp' };
+  sheet(w.id ? 'Waiting list' : 'Add to waiting list', `
+    <div class="grid2"><label class="f"><span>Name *</span><input id="w_name" value="${esc(w.name || '')}"/></label><label class="f"><span>Mobile (WhatsApp) *</span><input id="w_phone" inputmode="tel" value="${esc(w.phone || '')}"/></label></div>
+    <label class="f"><span>Clinic</span>${clinicSelect('w_clinic', w.clinic)}</label>
+    <div class="grid2"><label class="f"><span>From</span><input id="w_from" type="date" value="${esc(w.from || today())}"/></label><label class="f"><span>To</span><input id="w_to" type="date" value="${esc(w.to || '')}"/></label></div>
+    <div class="grid2"><label class="f"><span>Times that suit</span><input id="w_times" value="${esc(w.times || '')}" placeholder="e.g. mornings"/></label><label class="f"><span>For</span><input id="w_tr" value="${esc(w.treatment || '')}"/></label></div>
+    ${w.id ? `<button class="btn danger block" type="button" onclick="dropWait('${esc(w.id)}')">${icon('trash')}Take off the list</button>` : ''}`,
+  { onSave: () => {
+      const phone = digits(val('w_phone')).slice(-10); need(val('w_name'), 'Write the name'); if (phone.length !== 10) throw new Error('Enter a 10-digit mobile number');
+      put('waitlist', Object.assign({}, w, { name: val('w_name'), phone, user: '91' + phone, clinic: val('w_clinic'), from: need(val('w_from'), 'Pick a date'), to: val('w_to') || val('w_from'),
+        times: val('w_times'), treatment: val('w_tr'), added: w.added || new Date().toISOString().slice(0, 16) }));
+      render(); toast('Saved');
+  } });
+}
+function dropWait(id) { const w = get('waitlist', id); w.status = 'removed'; put('waitlist', w); closeSheet(); render(); toast('Taken off the waiting list'); }
+
+function asstSettings() {
+  const c = asstCfg(); const k = (ASST && ASST.keys) || {};
+  const hook = API.replace(/\/$/, '') + '/api/meta/webhook';
+  const keyField = (id, label, set, ph) => `<label class="f"><span>${label} <span class="tag ${set ? 'paid' : 'due'}">${set ? 'saved' : 'not set'}</span></span><input id="${id}" type="password" autocomplete="off" placeholder="${set ? 'Saved — paste a new one to replace it' : ph}"/></label>`;
+  return `<div class="card" id="assistant"><div class="card-h"><h3>WhatsApp & Instagram assistant</h3><span class="tag ${c.on ? 'paid' : 'due'}">${c.on ? 'On' : 'Off'}</span></div><div class="card-b">
+    <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="a_on" style="width:auto" ${c.on ? 'checked' : ''}/><b>Answer patients automatically</b></label>
+    <p class="muted" style="font-size:13px;margin:-4px 0 14px">Uses the Claude AI key above. It gives prices from your list, books free times, puts people on the waiting list and hands anything urgent or unusual to you (it shows on the Today page).</p>
+    <label class="f"><span>Prices — one per line: treatment | starting price | note (optional)</span><textarea id="a_prices" rows="7" placeholder="Root canal (RCT) | 6500 | per tooth&#10;Teeth whitening | 4000&#10;Scaling & polishing | 800">${esc(c.prices.map(p => [p.name, p.from, p.note].filter(x => x !== undefined && x !== '').join(' | ')).join('\n'))}</textarea></label>
+    <p class="muted" style="font-size:13px;margin:-6px 0 12px">Patients are told these are starting prices and that the exact cost comes after the check-up. Treatments not listed are never priced.</p>
+    <div class="grid2"><label class="f"><span>Opens</span><input id="a_open" type="time" value="${esc(c.open)}"/></label><label class="f"><span>Closes</span><input id="a_close" type="time" value="${esc(c.close)}"/></label></div>
+    <div class="grid2"><label class="f"><span>Lunch break from (optional)</span><input id="a_bf" type="time" value="${esc(c.breakFrom)}"/></label><label class="f"><span>Lunch break to</span><input id="a_bt" type="time" value="${esc(c.breakTo)}"/></label></div>
+    <label class="f"><span>Open on</span><div class="pills">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d, i) => `<label class="pill ${c.days.includes(i + 1) ? 'on' : ''}"><input type="checkbox" class="a_day" value="${i + 1}" ${c.days.includes(i + 1) ? 'checked' : ''} style="display:none" onchange="this.parentNode.classList.toggle('on',this.checked)"/>${d}</label>`).join('')}</div></label>
+    <label class="f"><span>Clinics it books for</span><div class="pills">${Object.entries(CLINICS).map(([k2, l]) => `<label class="pill ${c.clinics.includes(k2) ? 'on' : ''}"><input type="checkbox" class="a_cl" value="${k2}" ${c.clinics.includes(k2) ? 'checked' : ''} style="display:none" onchange="this.parentNode.classList.toggle('on',this.checked)"/>${l}</label>`).join('')}</div></label>
+    <div class="grid2"><label class="f"><span>Minutes per appointment</span><input id="a_slot" type="number" min="10" step="5" value="${esc(c.slot)}"/></label><label class="f"><span>Patients at the same time (per clinic)</span><input id="a_chairs" type="number" min="1" value="${esc(c.chairs)}"/></label></div>
+    <div class="grid2"><label class="f"><span>Book up to (days ahead)</span><input id="a_ahead" type="number" min="1" max="90" value="${esc(c.daysAhead)}"/></label><label class="f"><span>Doctor for bookings</span><select id="a_doc">${opt(doctors(), c.doctor)}</select></label></div>
+    <label class="f"><span>Phone for urgent cases</span><input id="a_phone" value="${esc(c.staffPhone)}" placeholder="98869 20792"/></label>
+    <label class="f"><span>Anything else it should know (offers, parking, what to bring, languages…)</span><textarea id="a_extra" rows="3">${esc(c.extra)}</textarea></label>
+    <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="a_rem" style="width:auto" ${c.remind ? 'checked' : ''}/><b>Send WhatsApp reminders the day before</b></label>
+    <div class="grid2"><label class="f"><span>Send reminders after</span><input id="a_remat" type="time" value="${esc(c.remindAt)}"/></label><label class="f"><span>Hold a cancelled slot for the waiting person (hours)</span><input id="a_offh" type="number" min="0.5" step="0.5" value="${esc(c.offerHours)}"/></label></div>
+    <div class="grid2"><label class="f"><span>Reminder template name</span><input id="a_rt" value="${esc(c.remindTemplate)}" placeholder="appointment_reminder"/></label><label class="f"><span>Waiting-list template name</span><input id="a_ot" value="${esc(c.offerTemplate)}" placeholder="slot_available"/></label></div>
+    <label class="f"><span>Template language code</span><input id="a_tl" value="${esc(c.templateLang)}" placeholder="en"/></label>
+    <p class="muted" style="font-size:13px;margin:-6px 0 12px">WhatsApp only lets a business start a conversation with a message template approved by Meta. Create two utility templates in WhatsApp Manager with 4 blanks: {{1}} name, {{2}} date, {{3}} time, {{4}} clinic. Until then, reminders and slot offers go only to patients who wrote in the last 24 hours; the rest stay under “Remind tomorrow's patients” on the Today page.</p>
+    <button class="btn" onclick="saveAsst()">Save assistant settings</button>
+    <hr style="margin:20px 0;border:0;border-top:1px solid var(--line)">
+    <h4 style="margin-bottom:6px">Connect WhatsApp and Instagram (Meta)</h4>
+    <p class="muted" style="font-size:13px;margin-bottom:12px">In developers.facebook.com, open your Meta app, add WhatsApp (and Instagram), then under Webhooks use:<br>
+      Callback URL: <b style="user-select:all">${esc(hook)}</b><br>Verify token: <b style="user-select:all">${esc((ASST && ASST.verifyToken) || '…')}</b><br>
+      Subscribe to <b>messages</b>. Keys are kept on the clinic server only.</p>
+    ${keyField('k_wa', 'WhatsApp permanent access token', k.wa_token, 'EAA…')}
+    <label class="f"><span>WhatsApp phone number ID <span class="tag ${k.wa_phone_id ? 'paid' : 'due'}">${k.wa_phone_id ? 'saved' : 'not set'}</span></span><input id="k_pid" inputmode="numeric" placeholder="${k.wa_phone_id ? 'Saved — enter a new one to replace it' : 'e.g. 1234567890'}"/></label>
+    ${keyField('k_ig', 'Instagram access token (optional)', k.ig_token, 'IGAA… or EAA…')}
+    ${keyField('k_sec', 'Meta app secret', k.meta_app_secret, 'from App settings → Basic')}
+    <button class="btn" onclick="saveAsstKeys()">Save keys</button></div></div>`;
+}
+function saveAsst() {
+  const prices = val('a_prices').split('\n').map(l => l.split('|').map(x => x.trim())).filter(x => x[0]).map(([name, from, note]) => {
+    const n = String(from || '').replace(/[^\d]/g, ''); return Object.assign({ name, from: n ? Number(n) : (from || '') }, note ? { note } : {}); });
+  const days = [...document.querySelectorAll('.a_day')].filter(x => x.checked).map(x => Number(x.value));
+  const clinics = [...document.querySelectorAll('.a_cl')].filter(x => x.checked).map(x => x.value);
+  if (!days.length || !clinics.length) return toast('Pick at least one day and one clinic');
+  put('settings', Object.assign({}, get('settings', 'assistant') || {}, { id: 'assistant', on: $('#a_on').checked, prices, days, clinics,
+    open: val('a_open') || '09:00', close: val('a_close') || '19:00', breakFrom: val('a_bf'), breakTo: val('a_bt'),
+    slot: Math.max(10, num(val('a_slot')) || 30), chairs: Math.max(1, num(val('a_chairs')) || 1), daysAhead: Math.min(90, Math.max(1, num(val('a_ahead')) || 14)),
+    doctor: val('a_doc'), staffPhone: val('a_phone'), extra: val('a_extra'), remind: $('#a_rem').checked, remindAt: val('a_remat') || '18:00',
+    offerHours: Math.max(0.5, num(val('a_offh')) || 2), remindTemplate: val('a_rt'), offerTemplate: val('a_ot'), templateLang: val('a_tl') || 'en' }));
+  render(); toast('Assistant settings saved');
+}
+async function saveAsstKeys() {
+  const body = { wa_token: val('k_wa'), wa_phone_id: val('k_pid'), ig_token: val('k_ig'), meta_app_secret: val('k_sec') };
+  try { const r = await api('/api/assistant/keys', { json: body }); ASST = Object.assign({}, ASST, { keys: r.keys }); render(); toast('Keys saved'); } catch (e) { toast(e.message); }
+}
+
 // ── Settings ───────────────────────────────────────────────────────────
-VIEWS.settings = () => {
+VIEWS.settings = (sub) => {
   const s = settings(); const admin = S.me.role === 'admin';
   if (admin) after.push(loadUsers);
+  if (admin && !ASST) loadAsst();
+  if (admin && sub === 'assistant') after.push(() => { const el = $('#assistant'); if (el) el.scrollIntoView(); });
   return `<h2 class="title" style="margin-bottom:14px">Settings</h2>
   ${admin ? `<div class="card"><div class="card-h"><h3>Clinic details</h3></div><div class="card-b">
     <div class="grid2"><label class="f"><span>Clinic name</span><input id="s_name" value="${esc(s.name)}"/></label><label class="f"><span>Doctor</span><input id="s_doctor" value="${esc(s.doctor)}"/></label></div>
@@ -1544,7 +1718,8 @@ VIEWS.settings = () => {
   <div class="card"><div class="card-h"><h3>Who can sign in</h3><button class="btn sm soft" onclick="editUser()">${icon('plus')}Add login</button></div><div class="list" id="userList"><div class="empty">Loading…</div></div></div>
   <div class="card"><div class="card-h"><h3>Claude AI (reading register photos)</h3><span class="tag ${S.ai ? 'paid' : 'due'}">${S.ai ? 'On' : 'Off'}</span></div><div class="card-b">
     <p class="muted" style="margin-bottom:10px">Paste the key from console.anthropic.com. It is kept on the clinic server only, never on these devices.</p>
-    <div style="display:flex;gap:8px"><input id="s_ai" type="password" placeholder="${S.ai ? 'Key saved — paste a new one to replace it' : 'sk-ant-…'}"/><button class="btn" onclick="saveAiKey()">Save</button></div></div></div>` : ''}
+    <div style="display:flex;gap:8px"><input id="s_ai" type="password" placeholder="${S.ai ? 'Key saved — paste a new one to replace it' : 'sk-ant-…'}"/><button class="btn" onclick="saveAiKey()">Save</button></div></div></div>
+  ${asstSettings()}` : ''}
   <div class="card"><div class="card-h"><h3>My login</h3></div><div class="card-b">
     <p style="margin-bottom:12px">Signed in as <b>${esc(S.me.name)}</b> (${esc(S.me.username)})</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn ghost" onclick="changeMyPassword()">Change my password</button><button class="btn danger" onclick="signOut()">${icon('out')}Sign out</button></div></div></div>

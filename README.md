@@ -70,6 +70,45 @@ once it is.
 - Every change is also kept in a history table, with who made it and when.
 - Website booking requests are sent to the same server; if it can't be reached the visitor is sent to WhatsApp.
 
+## WhatsApp & Instagram assistant (part of the clinic server)
+
+`_clinic/assistant.py` answers patients on WhatsApp and Instagram, day and night: it quotes your
+starting prices, offers free times and books them into the clinic app, sends a WhatsApp reminder the
+day before, puts patients on a waiting list when a day is full and, when someone cancels (by message or
+in the app), offers the slot to the first person waiting. Anything urgent, a complaint or a request for
+a person is handed to the staff: it shows on the Today page and under **More → WhatsApp assistant**,
+where the staff can read every conversation, reply, pause the assistant for a patient, manage the
+waiting list and practise with the assistant (nothing is booked or sent while practising).
+
+### Setting it up (once)
+1. Clinic app → Settings: add the Claude AI key (if not already), then in **WhatsApp & Instagram assistant**
+   type your price list, hours and days, and save.
+2. WhatsApp: in developers.facebook.com create a Meta app (type Business), add **WhatsApp**, add and verify
+   the clinic's number (a number used in the normal WhatsApp app has to be moved to the WhatsApp Business
+   Platform first). Create a permanent access token (Business settings → System users) with
+   `whatsapp_business_messaging`. Paste the token, the phone number ID and the app secret
+   (App settings → Basic) into the clinic app's Settings.
+3. In the Meta app → WhatsApp → Configuration → Webhook: Callback URL
+   `https://clinicapi.handraldentistry.com/api/meta/webhook` and the verify token shown in Settings.
+   Subscribe to **messages**.
+4. Reminders and waiting-list offers to patients who have not written in the last 24 hours need two
+   approved WhatsApp *utility* templates, each with 4 blanks: {{1}} name, {{2}} date, {{3}} time,
+   {{4}} clinic (e.g. "Hello {{1}}, reminder of your appointment at Handral Dentistry on {{2}} at {{3}},
+   {{4}}. Reply YES to confirm." and "Hello {{1}}, a slot opened on {{2}} at {{3}}, {{4}}. Reply YES to
+   book it."). Put their names in Settings. Without them those messages are skipped and stay on the Today
+   page as before.
+5. Instagram (optional): add Instagram messaging to the same Meta app with the clinic's Instagram
+   professional account, subscribe the same webhook to `messages`, and paste the Instagram access token.
+   Instagram only allows replies within 24 hours of the patient's message, so reminders go by WhatsApp.
+6. Turn on **Answer patients automatically** and send the clinic a WhatsApp message to check.
+
+Meta charges per template message (reminders, offers); replies to patients' own messages are free.
+Each answer is one or two Claude requests on your Anthropic account (model `claude-opus-5-5`, change with
+`CLINIC_ASSISTANT_MODEL` in `/etc/default/handral-clinic`). The keys are kept on the droplet only.
+
+Tests: `cd _clinic && python3 -m unittest discover tests`, and from the repository root
+`node _clinic/tests/e2e_assistant.js` (starts the server, a pretend Claude and Meta, and headless Chromium).
+
 ## Handral Books (bookkeeping app on the droplet)
 
 The app lives in `_books/books.py` (folders starting with `_` are not published by GitHub Pages).

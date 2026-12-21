@@ -15,6 +15,9 @@ The Clinic Photos app (`photos/`) keeps photos only on the phone; Ortho Assess (
 ## Layout
 - `index.html` — public patient website
 - `clinic/` — staff clinic management app
+- `_clinic/` — clinic server on the droplet (records for `clinic/`, Ortho Assess sync, and `assistant.py`, the WhatsApp &
+  Instagram patient assistant). Test with `cd _clinic && python3 -m unittest discover tests` and, from the repository root,
+  `node _clinic/tests/e2e_assistant.js` (starts everything itself; headless Chromium). Never commit Meta or Claude keys.
 - `photos/` — Clinic Photos, the iPhone photo organiser (single HTML file, no build step)
 - `ortho/` — redirect to Ortho Assess (destiny4424-netizen/ortho-assess); its cases sync through `_clinic/server.py`
 - `_books/` — bookkeeping app that runs on the droplet (not published; see README; its Tally view is `/tally`). Test with
