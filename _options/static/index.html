@@ -1675,10 +1675,14 @@ $("cuRead").onclick = async () => {
       upload = Array.from(crypto.getRandomValues(new Uint8Array(8)), x => x.toString(16).padStart(2, "0")).join("");
       for (let i = 0; i < n; i++) {
         $("cuReadStatus").textContent = `Uploading ${Math.round(i / n * 100)}%…`;
-        const data = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || "");
-          r.onerror = bad; r.readAsDataURL(file.slice(i * SZ, (i + 1) * SZ)); });
-        for (let a = 0; ; a++) {     // a dropped piece is sent again (3 tries)
-          try { await cuPost("/api/custom/upload", {id: upload, i, n, data}); break; }
+        for (let a = 0; ; a++) {     // a dropped piece is sent again (3 tries); bytes straight from the file, no copies
+          try {
+            const r = await fetch(`/api/custom/upload?id=${upload}&i=${i}&n=${n}`, {method: "POST", credentials: "same-origin",
+              headers: {"Content-Type": "application/octet-stream"}, body: file.slice(i * SZ, (i + 1) * SZ)});
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.error || "Couldn't upload");
+            break;
+          }
           catch (e) { if (!(e instanceof TypeError) || a >= 2) throw e; await new Promise(r => setTimeout(r, 1500 * (a + 1))); }
         }
       }
@@ -1714,10 +1718,8 @@ $("btSeg").addEventListener("click", e => {
   $("btSeg").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
   const mine = b.dataset.v === "mine";
   $("btMine").hidden = !mine; $("btBuilt").hidden = mine;
-  try { localStorage.setItem("btView", b.dataset.v); } catch {}
   if (mine) cuLoad();
 });
-try { if (localStorage.getItem("btView") === "mine") $("btSeg").querySelector('[data-v="mine"]').click(); } catch {}
 cuLoad();
 // ── The "5 EMA Short" (Instagram reel) ───────────────────────────────────────────────────────
 let EMR = null, emPoll = null;
