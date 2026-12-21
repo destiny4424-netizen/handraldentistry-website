@@ -262,6 +262,7 @@ def check_coll(c):
         if c.get("status") == "deleted" or not c.get("want_guide") or pending(members(c)):
             return
         c["want_guide"] = False
+        c["guide_due"] = True                       # queued; kept on disk so a restart doesn't lose it
         save_coll(c)
     WORK.put("guide:" + c["id"])
 
@@ -272,9 +273,9 @@ def write_guide(c):
                "report": m["report"], "frames": m.get("frames") or []} for m in members(c) if m.get("report")]
     if not videos:
         update_coll(c, guide_error="None of the videos could be read, so there is no guide. Open a video to see why.",
-                    writing=False)
+                    writing=False, guide_due=False)
         return
-    update_coll(c, writing=True, guide_error=None)
+    update_coll(c, writing=True, guide_error=None, guide_due=False)
     try:
         if s["key"]:
             guide = analyse.guide_with_claude(s["key"], c["title"], videos, s["model"], s["report_language"],
@@ -303,7 +304,9 @@ def load_colls():
         c = load_json(d / "playlist.json", None)
         if not isinstance(c, dict) or "id" not in c:
             continue
-        if c.pop("writing", False):                 # the server stopped while the guide was being written
+        # The server stopped while the guide was waiting its turn or being written (the queue is only in memory),
+        # or a playlist has no guide and no reason why: write it now.
+        if c.pop("writing", False) or c.get("guide_due") or not (c.get("guide") or c.get("guide_error")):
             c["want_guide"] = True
         COLLS[c["id"]] = c
         check_coll(c)
