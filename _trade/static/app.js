@@ -2054,9 +2054,9 @@ function renderKlbScan(el) {
   S.klbList = rows;
   const day = v.day ? new Date(v.day + 'T00:00').toLocaleDateString('en-IN', {weekday: 'short', day: 'numeric', month: 'short'}) : '';
   const res = r => r.status === 'OPEN' ? '<span class="sc-st up">open</span>'
-    : `<span class="sc-st ${cls(r.r)}">${{TARGET: 'TP', STOPPED: 'SL', TRAILED: 'Trail', 'TIMED OUT': 'Time'}[r.status] || r.status} ${r.r > 0 ? '+' : ''}${r.r}R</span>`;
+    : `<span class="sc-st ${cls(r.r)}">${{TARGET: 'TP', STOPPED: 'SL', COST: 'Cost', 'SQUARED OFF': '3:15', TRAILED: 'Trail', 'TIMED OUT': 'Time'}[r.status] || r.status} ${r.r > 0 ? '+' : ''}${r.r}R</span>`;
   const chk = r => (r.checks || []).length ? `<div class="klb-chk">${r.checks.map(x => `<span class="${x.ok === null ? 'muted' : x.ok ? 'up' : 'down'}">${x.ok === null ? '·' : x.ok ? '✓' : '✗'} ${esc(x.name)}</span>`).join('')}</div>` : '';
-  el.innerHTML = `<div class="muted small sc-head">${v.stocks ? `${v.stocks} F&amp;O stocks${v.thin ? `, ${v.thin} left out for low volume` : ''} · ` : ''}15m chart, 4h key levels · ${day}${v.at ? ` · checked ${esc(v.at)}, every 15 min` : ''}${v.job ? ` · ${esc(v.job)}` : ''}</div>
+  el.innerHTML = `<div class="muted small sc-head">${v.stocks ? `${v.stocks} F&amp;O stocks${v.thin ? `, ${v.thin} left out for low volume` : ''} · ` : ''}15m chart, 1h key levels · ${day}${v.at ? ` · checked ${esc(v.at)}, every 15 min` : ''}${v.job ? ` · ${esc(v.job)}` : ''}</div>
     ${sectorsHtml(v.sectors)}
     <div class="klb-sum"><span><b>${best.length}</b> scoring 50+ of ${all.length}</span><span><b class="${sig.length ? 'up' : ''}">${sig.length}</b> signal${sig.length === 1 ? '' : 's'}</span>
       <button class="chip-toggle ${only ? 'on' : ''}" id="klbOnly">Signals only</button><button class="chip-toggle ${showAll ? 'on' : ''}" id="klbAllBtn">Show all</button></div>
@@ -2070,9 +2070,9 @@ function renderKlbScan(el) {
            <div class="muted small">Not a signal: ${esc(r.why || '')}</div>`}${chk(r)}</div>`).join('')}</div>`
       : `<div class="muted small sc-empty">${only ? 'No HTF-KLB signals today yet.' : all.length ? `No crossing scores 50+ yet (${all.length} lower ones: tap Show all).` : 'No stock has crossed its green or red line today yet.'}</div>`}
     <div class="muted small sc-day">Good-volume stocks only (₹${(v.liq || {}).min_turnover_cr || 200} cr and ${(v.liq || {}).min_avg_lakh || 5} lakh shares a day on average, today at ${(v.liq || {}).min_rvol || 0.8}× the usual pace or more), each stock once a day.
-      A crossing = a 15-minute candle closing beyond the previous 4-hour candle's high (green) or low (red).
-      A signal = your HTF-KLB rules all pass (body ≥ ${o.dispMult} × ATR, past the ${o.bufATR} × ATR buffer, stop ≥ ${o.minStopATR} × ATR, R:R ${o.rrMin}–${o.rrMax || '∞'}); new signals ring your phone.
-      Score (0–100) ranks them: signal 20, breakout volume 20 (1× → 3×), with NIFTY 15, daily trend 15, strong close 10, sector moving the same way 10, VWAP 7, before 2 PM 3; the track record shows how each band did. ★ Strong = a signal that also passes the intraday checks: breakout candle volume 1.5× the usual for that time, on the right side of VWAP, with NIFTY's direction, before 2 PM, and not already 1R past the entry. Change the inputs with ⚙ on any chart.</div>`;
+      A crossing = a 15-minute candle closing beyond the previous 1-hour candle's high (green) or low (red).
+      A signal = your rules, the same as the HTF-KLB bot: a candle about to cross the line (within 0.3%) or just past it (3 candles at most), then the next candle wholly clear of the line (its low above the green line; its high below the red); entry at its close, SL its low (high), target 1:2, at 1:1 the SL moves to cost, out at 3:15; a stop under 0.1% or over 1.5% away is skipped; entries until 2:30 PM, one a side a stock a day; results after 0.0472% costs a side. New signals ring your phone.
+      Score (0–100) ranks them: signal 20, breakout volume 20 (1× → 3×), with NIFTY 15, daily trend 15, strong close 10, sector moving the same way 10, VWAP 7, before 2 PM 3; the track record shows how each band did. ★ Strong = a signal that also passes the intraday checks: breakout candle volume 1.5× the usual for that time, on the right side of VWAP, with NIFTY's direction, before 2 PM, and not already 1R past the entry. (The chart's own HTF-KLB panel and its ⚙ inputs are the indicator, not this list.)</div>`;
   $('#klbOnly').onclick = () => { setPref('klbSigOnly', !only); renderScreener(); };
   $('#klbAllBtn').onclick = () => { setPref('klbAll', !showAll); renderScreener(); };
 }
@@ -2257,7 +2257,7 @@ function renderIndex(el) {
 const BT_INFO = {
   best: ['★ Best: its track record', 'Every trade ★ Best actually gave, followed to its end (stop on a 5-min close, half at T1, T2, out at 3:15). It is a pick of the other lists, so there is nothing to replay: the record grows every day (kept 120 days).'],
   index: ['Backtest: NIFTY & BANK NIFTY setups', 'About 60 sessions of 5-minute candles: each past session run through this screen at 3:30, every setup that confirmed and ended counted with the result it showed (same rules: 15-min break, retest, confirm; stop on a 5-min close; odds; no trade after 3:00).'],
-  klb: ['Backtest: HTF-KLB', 'The indicator’s own trades (its stop, target, trail and time-out) with your saved settings, on every good-volume F&amp;O stock’s 15-minute candles (about 20 days), and the same with the retest switch flipped. Your settings only take R:R in their band, so signals are rare; the line-cross row trades every close past the green / red line instead.'],
+  klb: ['Backtest: HTF-KLB', 'The HTF-KLB list’s own trades on every good-volume F&amp;O stock’s 15-minute candles (about 20 days): 1-hour lines, the bot’s rules (next candle wholly clear of the line, SL its low / high, 1:2, SL to cost at 1:1, out at 3:15). The line-cross row trades every first close past the green / red line a day with a 1.5 ATR stop and 2R, to compare.'],
   retest: ['Backtest: Retest ✓', 'Every good-volume F&amp;O stock’s 15-minute candles (about 20 days), each session replayed: break on a 15-min close, retest within 2 hours that holds, confirm; entry at the confirming close, out on a 15-min close past the stop, at the target, or at 3:15.'],
   news: ['Backtest: News', 'Every story the desk kept (big or medium news), traded the News tab’s way on the first session after it: the plan’s level, only after its retest holds; out on a 15-min close past the stop, at the target, or at 3:15. Stories are archived from 11 Dec 2026 (before, only 3 days were kept), so this grows with time.'],
 };

@@ -4,8 +4,8 @@ does the rest, each on its own rules, replayed session by session on candles the
 
   Retest ✓   every good-volume F&O stock's 15-minute candles (the scanner's copy, about 20 days): each session
              replayed with retest.scan (break -> retest -> confirm), each confirmed setup traded from its entry
-  HTF-KLB    the owner's indicator (klb.compute) on the same candles with the saved settings, and again with the
-             retest switch flipped, so the two can be compared
+  HTF-KLB    the Screener list's trades on the same candles (owner, 22 Dec 2026: 1-hour lines and the bot's rules,
+             klbauto.screen), and every first line cross a day with a 1:2 plan to compare
   Index      NIFTY and BANK NIFTY, about 60 sessions of 5-minute candles: indexsetup.analyse run at 3:30 of each
              past session; every setup that confirmed and ended counts with the result the screen showed
   News       every story the desk has kept (an archive from 11 Dec 2026; before that only 3 days were kept), traded
@@ -22,6 +22,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 import klb
+import klbauto
 import newsplan
 import openbreak
 import retest
@@ -151,41 +152,37 @@ def retest_bt(c15, daily, job=lambda s: None):
 
 # ---- HTF-KLB -------------------------------------------------------------------------------------------------
 def klb_bt(c15, daily, opts, job=lambda s: None):
-    """The indicator's own trades (its stop, target, trail and time-out) with the saved settings, and with the retest
-    switch the other way."""
-    o = klb.clean_opts(opts or {})
-    o["htf"] = "240" if o.get("htf", "auto") == "auto" else o["htf"]
-    alt = dict(o, useRetest=not o.get("useRetest"))
-    mine, other, cross = [], [], []
+    """The Screener's HTF-KLB trades (owner, 22 Dec 2026: 1-hour lines and the bot's rules, klbauto.screen): the
+    candle after the setup stays wholly clear of the line, stop at its low (high), target 1:2, stop to cost at 1:1,
+    out at 15:15. Also every first line cross a day with the same 1:2 plan from its close, to compare."""
+    mine, cross = [], []
     for k, (sym, bars) in enumerate(c15.items()):
         job(f"{sym} ({k + 1}/{len(c15)})")
         if not bars or not _liquid(daily.get(sym), _day(bars[-1]["t"])):
             continue
+        res = klbauto.screen(bars)
+        for tr in res["trades"]:
+            if tr.get("r") is None:
+                continue
+            mine.append({"day": _day(tr["t"]).isoformat(), "sym": sym, "side": "BUY" if tr["dir"] == 1 else "SELL",
+                         "at": _hm(tr["t"] + 900), "entry": round(tr["entry"], 2), "sl": round(tr["stop0"], 2),
+                         "tgt": round(tr["tgt"], 2), "r": round(tr["r"], 2),
+                         "status": {"TARGET": "Target hit", "STOPPED": "Stopped", "COST": "Stopped at cost",
+                                    "SQUARED OFF": "Closed at 3:15"}.get(tr["status"], tr["status"])})
         A, firsts = klb.atr(bars), set()
-        for x in klb.compute(bars, 15, o)["crosses"]:          # every close past the green / red line, first a day
+        for x in res["crosses"]:                          # every close past the green / red line, first a day
             d = _day(x["t"])
-            if (d, x["dir"]) in firsts or not A[x["i"]] or _hm(x["t"]) >= "15:00":
+            if x["why"] == "signal" or (d, x["dir"]) in firsts or not A[x["i"]] or _hm(x["t"]) >= "15:00":
                 continue
             firsts.add((d, x["dir"]))
             side, e = ("BUY" if x["dir"] == 1 else "SELL"), x["close"]
-            sl = e - x["dir"] * o.get("stopATR", 1.5) * A[x["i"]]
+            sl = e - x["dir"] * 1.5 * A[x["i"]]
             tgt = e + x["dir"] * 2 * abs(e - sl)
             r, st = play(side, e, sl, tgt, [b for b in bars[x["i"] + 1:] if _day(b["t"]) == d])
             cross.append({"day": d.isoformat(), "sym": sym, "side": side, "r": r, "status": st, "at": _hm(x["t"] + 900)})
-        for opt, out in ((o, mine), (alt, other)):
-            for tr in klb.compute(bars, 15, opt)["trades"]:
-                if tr.get("r") is None:
-                    continue
-                out.append({"day": _day(tr["t"]).isoformat(), "sym": sym, "side": "BUY" if tr["dir"] == 1 else "SELL",
-                            "at": _hm(tr["t"] + 900), "entry": round(tr["entry"], 2), "sl": round(tr["stop0"], 2),
-                            "tgt": round(tr["tgt"], 2), "r": round(tr["r"], 2),
-                            "status": "Target hit" if tr.get("status") == "TARGET" else str(tr.get("status", "")).capitalize()})
-    flip = "with" if alt["useRetest"] else "without"
-    res = summary(mine, _sides(), {"stocks": len(c15), "retest": bool(o.get("useRetest"))})
-    alt_sum = _st(other)
-    res["rows"].insert(1, dict(alt_sum, name=f"Same, {flip} the retest switch"))
-    res["rows"].insert(2, dict(_st(cross), name="Every line cross (first a day), stop 1.5 ATR on a close, target 2R"))
-    res["rows"][0]["name"] = "Signals, your settings"
+    res = summary(mine, _sides(), {"stocks": len(c15)})
+    res["rows"].insert(1, dict(_st(cross), name="Every line cross (first a day), stop 1.5 ATR on a close, target 2R"))
+    res["rows"][0]["name"] = "Signals: 1-hour lines, clear candle, 1:2, cost at 1:1"
     every = sorted({t["day"] for t in mine + cross})
     res.update(crosses=len(cross), days=len(every), **{"from": every[0] if every else None, "to": every[-1] if every else None})
     if not mine:

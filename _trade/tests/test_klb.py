@@ -98,12 +98,12 @@ class Scan(unittest.TestCase):
         self.assertEqual(v["thin"], 1)
         r = v["rows"][0]
         self.assertEqual(r["day"], last_day)
-        self.assertEqual(v["opts"]["htf"], "240")                                     # 15m chart -> 4h levels
+        self.assertEqual(v["opts"]["htf"], "60")                                      # owner, 22 Dec 2026: 1h levels
         self.assertGreaterEqual(r["rvol"], 0.8)
         names = [x["name"].split(" ")[0] for x in r["checks"]]
         self.assertEqual(names[:7], ["Volume", "VWAP", "With", "Daily", "Strong", "Before", "Sector"])
         self.assertTrue(0 <= r["score"] <= 100)
-        res = movers.klb.compute(bars, 15, dict(settings, htf="240"))
+        res = movers.klbauto.screen(bars)                                        # the bot's rules
         today = [c for c in res["crosses"] if datetime.fromtimestamp(c["t"], ist).strftime("%Y-%m-%d") == last_day]
         first_sig = next((c for c in today if c["why"] == "signal"), None)
         self.assertEqual(r["t"], (first_sig or today[0])["t"])                         # its first signal, else first crossing
@@ -114,11 +114,14 @@ class Scan(unittest.TestCase):
         self.assertEqual(sum(len(x) for x in got), 1 if fresh else 0)                 # only the candle that just closed
         m.run_klb(alert=True)
         self.assertEqual(sum(len(x) for x in got), 1 if fresh else 0)                 # never twice for a stock
-        settings.update(rrMin=50, rrMax=0)                                             # new inputs, same candles
+        settings.update(rrMin=50, rrMax=0)                     # the chart's indicator inputs don't change the list
         v2 = m.run_klb()
-        self.assertEqual(len(v2["rows"]), 1)
-        self.assertFalse(v2["rows"][0].get("signal"))
-        self.assertTrue(v2["rows"][0]["why"] and v2["rows"][0]["why"] != "signal")      # says why it isn't one
+        self.assertEqual([(x["t"], x.get("signal"), x.get("entry")) for x in v2["rows"]],
+                         [(x["t"], x.get("signal"), x.get("entry")) for x in v["rows"]])
+        if not r.get("signal"):
+            self.assertTrue(r["why"] and r["why"] != "signal")                          # says why it isn't one
+        else:
+            self.assertEqual(r["rr"], 2.0)                                              # 1:2
 
     def test_alert_for_a_fresh_signal_once_a_day(self):
         import sys
@@ -127,13 +130,23 @@ class Scan(unittest.TestCase):
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "_scanner"))
         import movers
         ist = timezone(timedelta(hours=5, minutes=30))
-        for seed in range(1, 40):                              # find candles whose last signal is on the last candle
-            bars = SameAsTheChart.candles(seed, tf=15)
-            res = movers.klb.compute(bars, 15, {"rrMin": 0, "rrMax": 0, "htf": "240"})
-            if res["trades"] and res["trades"][-1]["i"] == len(bars) - 1:
+        found = None
+        for seed in range(1, 40):                              # candles cut right after a day's first signal
+            full = SameAsTheChart.candles(seed, tf=15)
+            for tr in movers.klbauto.screen(full)["trades"]:
+                bars = full[:tr["i"] + 1]
+                res = movers.klbauto.screen(bars)
+                d = datetime.fromtimestamp(bars[-1]["t"], ist).date()
+                first = [x for x in res["trades"] if datetime.fromtimestamp(x["t"], ist).date() == d][:1]
+                good = movers.c15_liquidity(bars, d.strftime("%Y-%m-%d"), movers.LIQ_DEFAULTS)["good"]
+                if good and first and first[0]["i"] == len(bars) - 1:
+                    found = bars
+                    break
+            if found:
                 break
         else:
-            self.skipTest("no seed with a signal on the last candle")
+            self.skipTest("no seed with a signal")
+        bars = found
         day = datetime.fromtimestamp(bars[-1]["t"], ist).strftime("%Y-%m-%d")
         today = [c for c in res["crosses"] if datetime.fromtimestamp(c["t"], ist).strftime("%Y-%m-%d") == day]
         if next(c for c in today if c["why"] == "signal")["i"] != len(bars) - 1:

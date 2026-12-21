@@ -25,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 
 from picks import sector_of                               # the scanner's sector list
 import klb                                                 # the owner's HTF Key Level Breakout indicator
+import klbauto                                             # the owner's HTF-KLB trade rules (the bot's, 1-hour lines)
 import retest                                              # breakouts / golden crosses confirmed by a retest
 import surge                                               # whole groups of stocks moving together on heavy volume
 
@@ -550,13 +551,15 @@ class Movers:
         self.job = ""
         self.snap_at = 0
 
-    # -- the owner's HTF Key Level Breakout on every F&O stock (15-minute chart, 4-hour key levels) -------------
+    # -- the owner's HTF Key Level Breakout on every F&O stock (15-minute chart, 1-hour key levels, the bot's rules) ----
     def run_klb(self, alert=False):
         """Today's HTF-KLB list, one row per stock (owner: a stock given at 9:30 isn't given again), good-volume
         stocks only. A stock's row is its first signal of the day or, before one, its first crossing of the green
-        (4h high) or red (4h low) line. Each row carries the intraday checks for a 15-minute trade."""
+        (1h high) or red (1h low) line. Each row carries the intraday checks for a 15-minute trade.
+        Owner, 22 Dec 2026: 1-hour lines, and the bot's rules (klbauto.screen): the candle after the setup stays wholly
+        clear of the line, stop at its low (high), target 1:2, stop to cost at 1:1."""
         opts = klb.clean_opts(self.klb_opts_fn() or {})
-        opts["htf"] = "240" if opts.get("htf", "auto") == "auto" else opts["htf"]
+        opts["htf"] = "60"                                # owner, 22 Dec 2026: 1-hour lines
         cfg = self.liq_cfg()
         rows, day, thin, past = [], "", [], []
         rt_rows = []
@@ -576,7 +579,7 @@ class Movers:
                                     sector=sector_of(sym), at=datetime.fromtimestamp((ev.get("confirm_t") or ev.get("fail_t") or
                                                                                       ev.get("retest_t") or ev["break_t"]) + 900, IST).strftime("%H:%M"),
                                     broke=datetime.fromtimestamp(ev["break_t"] + 900, IST).strftime("%H:%M")))
-            res = klb.compute(closed, 15, opts)
+            res = klbauto.screen(closed)
             by_i = {tr["i"]: tr for tr in res["trades"]}
             # the track record: each earlier session's row for this stock, scored the same way, and what happened next
             atr15 = klb.atr(closed)
@@ -587,10 +590,11 @@ class Movers:
                     by_day.setdefault(xd, []).append(x)
             for xs in by_day.values():
                 x = next((y for y in xs if y["why"] == "signal"), xs[0])
-                a = atr15[x["i"]]
+                tx = by_i.get(x["i"]) if x["why"] == "signal" else None
+                a = tx["risk"] if tx else (1.5 * atr15[x["i"]] if atr15[x["i"]] else None)   # 1R: the trade's stop
                 if not a:
                     continue
-                won = first_touch(closed, x["i"], x["dir"], 1.5 * a)
+                won = first_touch(closed, x["i"], x["dir"], a)
                 if won is not None:
                     past.append((klb_score(intraday_checks(closed, x, None, self.nifty15, live=False,
                                                            sector=sec_at(sym, x["t"])), x["why"] == "signal"), won))
@@ -623,7 +627,8 @@ class Movers:
             track.append({"band": name, "n": len(got), "won": sum(got),
                           "pct": round(100 * sum(got) / len(got)) if got else None})
         self.klb = {"rows": rows, "at": self.now().strftime("%H:%M"), "day": day, "stocks": len(self.c15),
-                    "thin": len(thin), "opts": dict(klb.DEFAULTS, **opts), "liq": cfg, "track": track,
+                    "thin": len(thin), "opts": dict(klb.DEFAULTS, **dict(opts, htf="60")), "liq": cfg, "track": track,
+                    "rules": "bot",
                     "sessions": max((len({_date(c["t"]) for c in cl}) - 1 for _k, cl in self.c15.values()), default=0)}
         rt_day = max((r["day"] for r in rt_rows), default="")
         rt_rows = [r for r in rt_rows if r["day"] == rt_day]

@@ -663,7 +663,7 @@ function check(ok, what) {
 
   // HTF-KLB on every F&O stock: today's crossings of the green / red lines on 15 minutes
   await page.click('#scSeg button[data-v="klb"]');
-  const klbOk = await page.waitForFunction(() => /15m chart, 4h key levels/.test((document.querySelector('#scBody') || {}).textContent || ''),
+  const klbOk = await page.waitForFunction(() => /15m chart, 1h key levels/.test((document.querySelector('#scBody') || {}).textContent || ''),
     null, {timeout: 60000, polling: 1000}).then(() => true, () => false);
   check(klbOk && !!(await page.$('#klbOnly')), 'screener: HTF-KLB 15m list over the F&O stocks');
   await page.waitForFunction(() => document.querySelector('#scBody .klb-sum') && (S.klbScan.rows || []).length, null, {timeout: 60000, polling: 2000}).catch(() => {});

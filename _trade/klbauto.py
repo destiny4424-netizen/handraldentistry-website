@@ -64,15 +64,16 @@ def lines(bars):
     return out
 
 
-def find_entry(bars, side):
-    """The newest closed 5-minute candle as the confirmation candle. -> signal dict, or (None, why)."""
-    if len(bars) < 3:
+def find_entry(bars, side, lv=None, i=None):
+    """The newest closed 5-minute candle (or candle i, with lines(bars) given as lv) as the confirmation candle.
+    -> signal dict, or (None, why)."""
+    i = len(bars) - 1 if i is None else i
+    if i < 2:
         return None, "not enough candles yet"
-    day = ist(bars[-1]["t"]).date()
-    if ist(bars[-2]["t"]).date() != day:
+    day = ist(bars[i]["t"]).date()
+    if ist(bars[i - 1]["t"]).date() != day:
         return None, "waiting for the day's second candle"
-    lv = lines(bars)
-    i = len(bars) - 1
+    lv = lv or lines(bars)
     c, p = bars[i], bars[i - 1]
     if lv[i - 1][0] is None:
         return None, "no hourly candle yet"
@@ -128,16 +129,16 @@ def pick(snap, side):
     return (secs[0] if secs else None), []
 
 
-def follow(bars, side, entry, stop):
+def follow(bars, side, entry, stop, step=300):
     """A trade from its entry candle on: the candles after it (same day). Stop first when a candle touches both.
-    -> (exit price, why, time, moved to cost)."""
+    step: the candles' length in seconds. -> (exit price, why, time, moved to cost)."""
     long = side == "long"
     risk = abs(entry - stop)
     t1 = entry + risk if long else entry - risk
     tgt = entry + 2 * risk if long else entry - 2 * risk
     sl, cost = stop, False
     for b in bars:
-        hm = ist(b["t"] + 300)
+        hm = ist(b["t"] + step)
         if (b["l"] <= sl) if long else (b["h"] >= sl):
             return sl, ("stop at cost" if cost else "stop"), hm.strftime("%H:%M"), cost
         if (b["h"] >= tgt) if long else (b["l"] <= tgt):
@@ -147,8 +148,58 @@ def follow(bars, side, entry, stop):
         if (hm.hour, hm.minute) >= SQUARE_OFF:
             return b["c"], "15:15 square-off", hm.strftime("%H:%M"), cost
     if bars:
-        return bars[-1]["c"], "day's last candle", ist(bars[-1]["t"] + 300).strftime("%H:%M"), cost
+        return bars[-1]["c"], "day's last candle", ist(bars[-1]["t"] + step).strftime("%H:%M"), cost
     return entry, "no candles after the entry", "", cost
+
+
+FEE_PCT = 0.0472                 # a side, as the HTF-KLB indicator counts it (the Screener's R is after it)
+STATUS = {"target 1:2": "TARGET", "stop": "STOPPED", "stop at cost": "COST", "15:15 square-off": "SQUARED OFF",
+          "day's last candle": "OPEN", "no candles after the entry": "OPEN"}
+
+
+def screen(bars, step=900):
+    """The same rules for the Screener's HTF-KLB list (owner, 22 Dec 2026: "go for 1 hour in both bot and screener",
+    and the bot's plan): every stock, every day in the candles, on its own (no NIFTY / sector gate: the list shows
+    those as checks). Shaped like klb.compute(): {"crosses", "trades"}.
+      crosses  every candle closing past the green (red) line it opened inside, with why it isn't a trade yet, plus
+               each confirmation candle as a "signal" (i = that candle)
+      trades   one a side a stock a day, entries up to 14:30: entry, stop0 / stop (at cost after 1:1), tgt (1:2), rr,
+               r (after costs; None while open), status TARGET / STOPPED / COST / SQUARED OFF / OPEN"""
+    lv = lines(bars)
+    crosses, trades, done = [], [], set()
+    last_day = ist(bars[-1]["t"]).date() if bars else None
+    for i, b in enumerate(bars):
+        g, r_ = lv[i]
+        if g is None:
+            continue
+        d = ist(b["t"]).date()
+        for side, dr, ln in (("long", 1, g), ("short", -1, r_)):
+            if (dr == 1 and b["c"] > ln >= b["o"]) or (dr == -1 and b["c"] < ln <= b["o"]):
+                nxt = find_entry(bars, side, lv, i + 1)[1] if i + 1 < len(bars) and ist(bars[i + 1]["t"]).date() == d else ""
+                crosses.append({"i": i, "t": b["t"], "dir": dr, "level": ln, "close": b["c"],
+                                "why": (nxt if nxt else "waiting for the next candle to stay clear of the line")
+                                if (d, dr) not in done else "already traded this side today"})
+            if (d, dr) in done or (ist(b["t"] + step).hour, ist(b["t"] + step).minute) > LAST_ENTRY:
+                continue
+            sig, _why = find_entry(bars, side, lv, i)
+            if not sig:
+                continue
+            done.add((d, dr))
+            after = [x for x in bars[i + 1:] if ist(x["t"]).date() == d]
+            ex, how, _at, cost = follow(after, side, sig["entry"], sig["stop"], step)
+            risk = sig["risk"] or 1e-9
+            fee_r = 2 * FEE_PCT / 100 * sig["entry"] / risk
+            st = STATUS.get(how, how)
+            if st == "OPEN" and d != last_day:
+                st = "SQUARED OFF"                       # a past day whose candles stop early
+            tr = {"i": i, "t": b["t"], "dir": dr, "entry": sig["entry"], "stop0": sig["stop"],
+                  "stop": sig["entry"] if cost else sig["stop"], "tgt": r2(sig["entry"] + dr * 2 * risk), "risk": risk,
+                  "rr": 2.0, "level": sig["line"], "status": st,
+                  "r": None if st == "OPEN" else round((ex - sig["entry"]) * dr / risk - fee_r, 2)}
+            trades.append(tr)
+            crosses.append({"i": i, "t": b["t"], "dir": dr, "level": sig["line"], "close": b["c"], "why": "signal"})
+    crosses.sort(key=lambda x: (x["i"], x["why"] != "signal"))
+    return {"crosses": crosses, "trades": trades, "htf": HTF}
 
 
 def replay_day(day, data, nifty, good_fn=lambda sym, day, vol, frac: None, lots=None):
