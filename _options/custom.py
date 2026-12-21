@@ -635,6 +635,65 @@ def run(spec, days, lot, sessions=500, label="NIFTY", progress=None):
     return rep
 
 
+def run_stocks(spec, by_sym, capital, sessions=250, progress=None):
+    """The strategy on stocks as intraday (MIS) shares: each trade buys (or shorts) as many shares as `capital` buys at
+    the entry price. by_sym = {symbol: {date: 5-minute candles}}. Costs as the Stocks tab's paper book counts them."""
+    import stocks                                             # (only here: its costs, not its live engine)
+    s, _ = clean(spec)
+    trades, per = [], []
+    syms = [x for x in by_sym if by_sym[x]]
+    for k, sym in enumerate(syms):
+        days = by_sym[sym]
+        ds = sorted(days)
+        test = ds[-sessions:]
+        S = Series(days, s["tf"])
+        at = {d: j for j, d in enumerate(ds)}
+        minutes = sorted({c["minutes"] for c in s["conditions"] if c["kind"] == "breakout"} or {15})
+        got = []
+        for d in test:
+            got += replay_day(s, S, d, day_levels(days, ds, at[d], minutes))
+        for t in got:
+            qty = max(1, int(capital // t["entry"]))
+            buy, sell = (t["entry"], t["exit"]) if t["side"] == "buy" else (t["exit"], t["entry"])
+            t.update(sym=sym, qty=qty, cost=stocks.equity_costs(buy, sell, qty))
+            t["net"] = round(t["pts"] * qty - t["cost"])
+        trades += got
+        per.append((sym, got, test))
+        if progress:
+            progress(k + 1, len(syms), f"Replaying {sym}")
+    trades.sort(key=lambda t: (t["date"], t["time"], t["sym"]))
+    rows = [summary(trades, "all", "All trades")]
+    if s["side"] == "both":
+        rows.append(summary([t for t in trades if t["side"] == "buy"], "buy", "Buys only"))
+        rows.append(summary([t for t in trades if t["side"] == "sell"], "sell", "Sells only"))
+    if len(per) > 1:
+        rows += [summary(got, "s:" + sym, sym) for sym, got, _ in per]
+    first = min((x[2][0] for x in per if x[2]), default=None)
+    last = max((x[2][-1] for x in per if x[2]), default=None)
+    rep = {"kind": "stocks", "index": ", ".join(syms), "symbols": syms, "capital": capital, "name": s["name"],
+           "from": first.isoformat() if first else None, "to": last.isoformat() if last else None,
+           "sessions": max((len(x[2]) for x in per), default=0), "lot": None, "tf": s["tf"], "rows": rows,
+           "years": videotest.by_year(trades), "trades": trades[-400:], "rules": describe(s)}
+    rep["verdict"] = verdict(rep, s)
+    return rep
+
+
+def _point_sizes(s):
+    """The parts of a strategy sized in points (₹ on a stock), which mean different things on a ₹300 and a ₹3,000 stock."""
+    st, out = s["stop"], []
+    if st["type"] == "points":
+        out.append(f"a {st['value']:g}-point stop")
+    if st["buffer"] and st["type"] in ("signal", "swing", "ema"):
+        out.append(f"a {st['buffer']:g}-point stop buffer")
+    if st["min_risk"] or st["max_risk"]:
+        out.append("risk limits in points")
+    if s["target"]["type"] == "points":
+        out.append(f"a {s['target']['value']:g}-point target")
+    if any(c["kind"] == "breakout" and c.get("buffer") for c in s["conditions"]):
+        out.append("a breakout buffer in points")
+    return out
+
+
 def summary(trades, key, name):
     r = videotest.summary(trades, "all")
     n = len(trades)
@@ -644,22 +703,39 @@ def summary(trades, key, name):
     return r
 
 
-def verdict(rep):
+def verdict(rep, spec=None):
     a = rep["rows"][0]
     rs = videotest.rs
+    shares = rep.get("kind") == "stocks"
+    pre = []
+    if shares and spec and _point_sizes(spec):
+        pre.append(f"Careful: this strategy has {', '.join(_point_sizes(spec))}. On a stock a point is ₹1 a share, so it "
+                   "is much wider on a ₹300 stock than on a ₹3,000 one. Sizes in % or × ATR suit stocks better.")
     if a["trades"] == 0:
-        return ["No trades: the conditions never all held together on this data. Loosen a rule (or check the side, "
-                "time window and stop limits) and run again."]
-    lines = [f"{rep['name']} on {rep['index']}: {a['trades']} trades, {a['win_rate']}% winners, net {rs(a['net'])} per futures "
-             f"lot after costs ({a['pts']:+,} points before costs), profit factor {a['pf']}, worst drop {rs(a['max_dd'])}, "
-             f"{a['losing_streak']} losers in a row."]
+        return pre + ["No trades: the conditions never all held together on this data. Loosen a rule (or check the side, "
+                      "time window and stop limits) and run again."]
+    how = (f"on {rs(rep['capital'])} of shares a trade (MIS)" if shares else "per futures lot")
+    lines = pre + [f"{rep['name']} on {rep['index']}: {a['trades']} trades, {a['win_rate']}% winners, net {rs(a['net'])} {how} "
+                   f"after costs, profit factor {a['pf']}, worst drop {rs(a['max_dd'])}, {a['losing_streak']} losers in a row."]
     if a["trades"] < 30:
-        lines.append(f"Only {a['trades']} trades: too few to judge. Test more sessions or loosen a rule.")
+        lines.append(f"Only {a['trades']} trades: too few to judge. Test more sessions, more stocks or loosen a rule."
+                     if shares else f"Only {a['trades']} trades: too few to judge. Test more sessions or loosen a rule.")
         return lines
-    per = (a["pts"] * rep["lot"] - a["net"]) / a["trades"] / rep["lot"]
-    if a["risk_pts"] and per / a["risk_pts"] > 0.15:
-        lines.append(f"Costs and slippage take about {per:.1f} points a trade, {per / a['risk_pts']:.0%} of the average "
-                     f"{a['risk_pts']}-point stop: stops this tight need a big edge to pay for themselves.")
+    if shares:
+        ts = [t for t in rep["trades"] if t.get("qty")]
+        cost = sum(t["cost"] / t["qty"] for t in ts) / len(ts) if ts else 0
+        risk = sum(t["risk"] for t in ts) / len(ts) if ts else 0
+        if risk and cost / risk > 0.15:
+            lines.append(f"Costs and slippage take about {cost / risk:.0%} of the average stop: stops this tight need a "
+                         "big edge to pay for themselves.")
+        weak = [r for r in rep["rows"] if r["key"].startswith("s:") and r["trades"] >= 10 and r["net"] < 0]
+        if weak and len(weak) < len([r for r in rep["rows"] if r["key"].startswith("s:")]):
+            lines.append("Lost money on " + ", ".join(r["name"] for r in weak) + ": the edge isn't the same on every stock.")
+    else:
+        per = (a["pts"] * rep["lot"] - a["net"]) / a["trades"] / rep["lot"]
+        if a["risk_pts"] and per / a["risk_pts"] > 0.15:
+            lines.append(f"Costs and slippage take about {per:.1f} points a trade, {per / a['risk_pts']:.0%} of the average "
+                         f"{a['risk_pts']}-point stop: stops this tight need a big edge to pay for themselves.")
     if a["went_1r"]:
         lines.append(f"{a['went_1r']} losing trades were 1R in profit first: a stop to entry or a closer target may help.")
     yrs = [y for y in rep["years"] if y["trades"] >= 20]

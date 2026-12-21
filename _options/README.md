@@ -173,6 +173,14 @@ At the top of the Backtest tab, switch from **Built-in strategies** to **My stra
   **⧉ Copy**, **🗑 Delete**. Results per futures lot after costs (brokerage, STT, charges, 1 point of slippage each way):
   buys and sells apart, equity curve, by year, every trade with its best point on the way. A candle that reaches both the stop
   and the target counts as the stop. Indicators carry on from day to day.
+- **On stocks (intraday shares):** each card also runs the same rules on up to 10 NSE stocks (`POST /api/custom
+  {action: "run_stocks", id, symbols: "RELIANCE, TCS", capital, sessions}`), on each stock's own 5-minute candles from Dhan
+  (`NSE_EQ`, cached in `history/<SYMBOL>-eq/`). Every trade buys (or shorts) as many shares as the ₹ amount a trade buys,
+  with the Stocks tab's MIS costs (`stocks.equity_costs`). The result shows all trades, buys and sells, each stock apart,
+  the curve, by year and every trade with its stock and shares. It is kept apart from the index result. The last stocks
+  and amount are remembered. Symbols are checked against Dhan's instrument list (a few well-known names in demo mode).
+  Sizes in points (stop, buffer, target, risk limits) mean ₹ a share on a stock, so the verdict warns when a strategy
+  uses them: % or × ATR suit a list of stocks better.
 - Saved in `strategies.json` in the data folder; results in `custom-<id>-<index>.json`. Tests only: no orders, no alerts.
 
 ## Phone app and trade alerts
