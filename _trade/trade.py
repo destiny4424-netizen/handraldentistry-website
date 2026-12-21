@@ -53,7 +53,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "19 Dec 2026 · Meridian pick alerts"
+VERSION = "21 Dec 2026 · Automatic Dhan login"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -63,6 +63,7 @@ HOST = os.environ.get("MT_HOST", "127.0.0.1")
 PORT = int(os.environ.get("MT_PORT", "3050"))
 DATA = Path(os.environ.get("MT_DATA_DIR") or (HERE / ".data-demo" if DEMO else Path.home() / ".meridian-trade"))
 API_BASE = os.environ.get("MT_DHAN_API", "https://api.dhan.co/v2")
+DHAN_AUTH = os.environ.get("MT_DHAN_AUTH", "https://auth.dhan.co")   # Dhan's login service (PIN + TOTP)
 MASTER = os.environ.get("MT_MASTER_URL", MASTER_URL)
 FEED_URL = os.environ.get("MT_DHAN_FEED", "wss://api-feed.dhan.co")       # Dhan's live market feed (WebSocket)
 STREAM_ON = os.environ.get("MT_STREAM", "1") != "0"
@@ -188,8 +189,121 @@ def share_token_loop():
         TOKEN_SHARE["wake"].clear()
 
 
+# ---- automatic Dhan login (owner, 21 Dec 2026: Monday 9:02 the desk showed "Dhan rejected the access token" and
+# there was nothing to trade with; chosen: log in again by itself with the Dhan PIN and the authenticator's setup key).
+# The PIN and key stay in settings.json on the server (owner-only file, never in git, never sent to the app).
+AUTO = {"last_try": 0.0, "next_ok": 0.0, "wake": threading.Event(), "window": None, "stop": "", "note": "", "at": None, "warned": None, "renew_at": 0.0, "checked": None}
+AUTO_LOCK = threading.Lock()
+
+
+D.on_reject = lambda: AUTO["wake"].set()
+
+
+def auto_ready():
+    return not KITE and bool(SETTINGS.get("client_id") and SETTINGS.get("dhan_pin") and SETTINGS.get("dhan_totp"))
+
+
+def login_alert(title, body):
+    if ALERTS:
+        try:
+            ALERTS.notify("login", title, body, "/#account", tag="dhan-login")
+        except Exception:
+            traceback.print_exc()
+
+
+def auto_login(why, cid=None, pin=None, secret=None, force=False):
+    """A fresh token from the PIN and the authenticator code. At most once every 2 minutes, never twice with the same
+    code, and after Dhan refuses the PIN or code it stops until they are saved again (wrong PINs can lock the account).
+    Returns "" when logged in, else the reason."""
+    with AUTO_LOCK:
+        cid = cid or SETTINGS.get("client_id")
+        pin = pin or SETTINGS.get("dhan_pin")
+        secret = secret or SETTINGS.get("dhan_totp")
+        if not (cid and pin and secret):
+            return "Automatic login isn't set up."
+        if AUTO["stop"] and not force:
+            return AUTO["stop"]
+        t = time.time()
+        if not force and t < AUTO["next_ok"]:
+            return "Tried a moment ago."
+        if AUTO["window"] == int(t // 30):             # a code works once: wait for the next one
+            time.sleep(30 - t % 30 + 1)
+        AUTO["last_try"], AUTO["window"] = time.time(), int(time.time() // 30)
+        AUTO["next_ok"] = AUTO["last_try"] + 120       # after a failure: 2 minutes
+        try:
+            tok = dhanlib.generate_token(cid, pin, dhanlib.totp(secret), DHAN_AUTH)
+        except (dhanlib.DhanError, ValueError) as e:
+            msg = str(e)
+            AUTO["note"] = f"Automatic login failed {now():%d %b %H:%M}: {msg}"
+            if isinstance(e, ValueError) or 400 <= (getattr(e, "status", 0) or 0) < 500:
+                AUTO["stop"] = (f"Stopped after Dhan refused the login ({msg}). Check the PIN and setup key, then save "
+                                "them again (repeated wrong PINs can lock the Dhan account).")
+            audit("dhan_auto_login_failed", why=why, error=msg[:200])
+            if not force:
+                login_alert("Dhan login failed", f"The desk couldn't log in to Dhan by itself: {msg[:150]} "
+                                                 "Open Account → Dhan login.")
+            return msg
+        save_settings(client_id=cid, access_token=tok, saved_at=now().strftime("%d %b %Y %H:%M"))
+        D.client_id, D.token, D.rejected = cid, tok, None
+        AUTO["next_ok"] = time.time() + 30             # after a success: a new rejection is acted on in 30 s
+        STATUS["token_source"] = "own"
+        AUTO.update(stop="", at=now().strftime("%d %b %H:%M"), note="")
+        STATUS["token_note"] = f"Logged in to Dhan automatically {AUTO['at']} ({why})"
+        STATUS["feed_error"] = ""
+        TOKEN_SHARE["wake"].set()                      # the screener gets it straight away
+        audit("dhan_auto_login", why=why)
+        threading.Thread(target=sync, daemon=True).start()
+        return ""
+
+
+def dhan_token_check():
+    """Every minute: renew a token that is running out; log in again (or say so) when it's rejected or expired; and
+    on weekday mornings 8:45-9:10 ask Dhan once whether the token still works, before the market opens."""
+    pick_token()
+    if auto_ready() and not D.token:
+        auto_login("no token")
+        return
+    if STATUS["token_source"] != "own":
+        return
+    t = now()
+    exp = dhanlib.token_expiry(D.token)
+    left = exp - time.time() if exp else None
+    if t.weekday() < 5 and (8, 45) <= (t.hour, t.minute) < (9, 10) and AUTO["checked"] != t.date():
+        AUTO["checked"] = t.date()
+        try:
+            D.funds()
+        except dhanlib.DhanError:
+            pass                                       # a rejection sets D.rejected, handled just below
+    rejected = bool(D.rejected and D.rejected[0] == D.token)
+    if rejected or (left is not None and left <= 0):
+        why = "token rejected" if rejected else "token expired"
+        if auto_ready():
+            auto_login(why)
+        elif AUTO["warned"] != D.token:
+            AUTO["warned"] = D.token
+            STATUS["token_note"] = ("Dhan rejected the token." if rejected else "The token has expired.") + \
+                " Paste a new one in Account → Dhan login, or turn on automatic login there."
+            login_alert("Dhan token stopped working", STATUS["token_note"])
+        return
+    if left is not None and 0 < left < 4 * 3600 and not DEMO and time.time() - AUTO["renew_at"] > 600:
+        AUTO["renew_at"] = time.time()
+        try:
+            new = D.renew()
+        except dhanlib.DhanError as e:
+            new = None
+            STATUS["token_note"] = f"Renewing failed: {e}"
+        if new:
+            save_settings(access_token=new, saved_at=now().strftime("%d %b %Y %H:%M"))
+            D.token = new
+            STATUS["token_note"] = "Renewed " + now().strftime("%d %b %H:%M")
+            TOKEN_SHARE["wake"].set()                  # the screener gets the new one straight away
+        elif auto_ready() and left < 3600:
+            auto_login("renewing failed")
+
+
 def keep_token():
-    """Renew the token when less than 4 hours are left: a token pasted once keeps going."""
+    """Renew the token when less than 4 hours are left: a token pasted once keeps going; with automatic login on,
+    a rejected or expired token is replaced by itself."""
     while True:
         if KITE:
             try:
@@ -205,24 +319,11 @@ def keep_token():
             time.sleep(60)
             continue
         try:
-            pick_token()
-            if STATUS["token_source"] == "own" and not DEMO:
-                exp = dhanlib.token_expiry(D.token)
-                left = exp - time.time() if exp else None
-                if left is not None and 0 < left < 4 * 3600:
-                    new = D.renew()
-                    if new:
-                        save_settings(access_token=new, saved_at=now().strftime("%d %b %Y %H:%M"))
-                        D.token = new
-                        STATUS["token_note"] = "Renewed " + now().strftime("%d %b %H:%M")
-                        TOKEN_SHARE["wake"].set()      # the screener gets the new one straight away
-                elif left is not None and left <= 0:
-                    STATUS["token_note"] = "The token has expired. Paste a new one in Settings."
-        except dhanlib.DhanError as e:
-            STATUS["token_note"] = f"Renewing failed: {e}"
+            dhan_token_check()
         except Exception as e:                         # never let this thread die
             STATUS["token_note"] = f"Token check failed: {e}"
-        time.sleep(600)
+        AUTO["wake"].wait(60)                          # every minute, or straight away when Dhan rejects the token
+        AUTO["wake"].clear()
 
 
 # ---- live prices -----------------------------------------------------------------------------
@@ -2023,7 +2124,7 @@ def openbreak_alerts(day, rows):
         return
     seen = OPENB_SEEN.setdefault(day, {})
     for r in rows:
-        if r["verdict"] != "trade" or r["sym"] in seen:
+        if r.get("verdict") != "trade" or r["sym"] in seen:      # a row whose candles failed has no verdict
             continue
         seen[r["sym"]] = now().strftime("%H:%M")
         _ob_json("openbreak_alerts.json", OPENB_SEEN)
@@ -2615,6 +2716,7 @@ def status():
                 "kite_keys_from_env": bool(os.environ.get("MT_KITE_API_KEY")), "super_note": D.sup_note}
     return {**kite, "screener": SCANNER_ON, "broker": BROKER, "broker_name": BROKER_NAME, "version": VERSION, "build": build_id(), "demo": DEMO, "connected": D.ready, "client": mask(D.client_id),
             "token_source": STATUS["token_source"], "token_note": STATUS["token_note"],
+            "auto_login": auto_ready(), "auto_note": AUTO["stop"] or AUTO["note"], "auto_at": AUTO["at"],
             "token_expires": datetime.fromtimestamp(exp, IST).strftime("%d %b %H:%M") if exp else None,
             "ip": PUBLIC_IP, "limits": limits(), "instruments": len(INST.by_key), "inst_error": INST.error,
             "sync": STATUS["sync"], "sync_at": STATUS["sync_at"], "feed_error": STATUS["feed_error"],
@@ -3051,9 +3153,36 @@ class Handler(BaseHTTPRequestHandler):
             except dhanlib.DhanError as e:
                 return self.send(400, {"error": f"Dhan didn't accept these: {e}"})
             save_settings(client_id=cid, access_token=tok, saved_at=now().strftime("%d %b %Y %H:%M"))
+            D.rejected = None
+            AUTO["warned"] = None
             TOKEN_SHARE["wake"].set()
             pick_token()
             threading.Thread(target=sync, daemon=True).start()
+            return self.send(200, {"ok": True})
+        if path == "/api/settings/dhan-auto":
+            if KITE:
+                return self.send(404, {"error": "This desk trades on Zerodha."})
+            if b.get("off"):
+                save_settings(dhan_pin=None, dhan_totp=None)
+                AUTO.update(stop="", note="")
+                audit("dhan_auto_login_off")
+                return self.send(200, {"ok": True})
+            cid = str(b.get("client_id") or "").strip() or SETTINGS.get("client_id")
+            pin = str(b.get("pin") or "").strip()
+            secret = "".join(str(b.get("totp_secret") or "").split()).upper()
+            if not cid:
+                return self.send(400, {"error": "Enter your Dhan Client ID too."})
+            if not (pin.isdigit() and 4 <= len(pin) <= 6):
+                return self.send(400, {"error": "The Dhan PIN is 4 to 6 digits."})
+            try:
+                dhanlib.totp_key(secret)
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+            err = auto_login("set up", cid, pin, secret, force=True)
+            if err:
+                return self.send(400, {"error": f"Dhan didn't log in with these: {err}"})
+            save_settings(dhan_pin=pin, dhan_totp=secret)
+            audit("dhan_auto_login_on")
             return self.send(200, {"ok": True})
         if path == "/api/settings/kite":
             if not KITE:
@@ -3328,7 +3457,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global API_BASE, MASTER, FEED_URL, STREAM, SCANNER
+    global API_BASE, DHAN_AUTH, MASTER, FEED_URL, STREAM, SCANNER
     scan_url, scan_pw = SCANNER_URL, os.environ.get("OBS_PASSWORD") or os.environ.get("MT_SCANNER_PASSWORD", "")
     if DEMO and SCANNER_ON and not os.environ.get("MT_SCANNER_URL"):
         scan_url, scan_pw = start_demo_scanner()
@@ -3349,6 +3478,7 @@ def main():
         mockdhan.serve_feed(3098)
         FEED_URL = "ws://127.0.0.1:3098/"
         API_BASE = "http://127.0.0.1:3099/v2"
+        DHAN_AUTH = "http://127.0.0.1:3099"
         D.base = API_BASE
         INST.url = "http://127.0.0.1:3099/scrip-master.csv"
         if not SETTINGS.get("access_token"):

@@ -543,6 +543,7 @@ function check(ok, what) {
   await page.waitForFunction(() => document.querySelectorAll('#paAll .pa-item').length === 2, null, {timeout: 10000}).catch(() => {});
   const paAll = await page.$$eval('#paAll .pa-item', els => els.map(e => e.className + ': ' + e.textContent.replace(/\s+/g, ' ')));
   check(paAll.length === 2 && paAll.some(x => x.includes('sent')), `price alert: all alerts listed in Account → Notifications, the sent one marked (${paAll.join(' | ')})`);
+  if (paAll.length !== 2) await shot('fail-price-alert-account');
   fakePush.close();
 
   // PIN lock
@@ -851,9 +852,13 @@ function check(ok, what) {
   }
   const mp = await page.evaluate(() => api('/api/screener').then(v => ((v.intraday || {}).rows || [])[0]));
   if (mp) {
-    await page.evaluate(sym => route('#intraday/' + sym), mp.sym);
-    const mCard = await page.waitForSelector(`#scBody .sc-row[data-sym="${mp.sym}"].focus`, {timeout: 30000}).then(() => true, () => false);
-    check(mCard, `alert tap: a Meridian pick alert opens the Intraday list on that stock (${mp.sym}), highlighted`);
+    let sym = mp.sym, mCard = false;
+    for (let i = 0; i < 2 && !mCard; i++) {        // the demo scanner can change its picks between the two reads: once more from the screen
+      await page.evaluate(x => route('#intraday/' + x), sym);
+      mCard = await page.waitForSelector(`#scBody .sc-row[data-sym="${sym}"].focus`, {timeout: 30000}).then(() => true, () => false);
+      if (!mCard) sym = await page.evaluate(() => ((S.sc && S.sc.intraday && S.sc.intraday.rows) || [{}])[0].sym || '');
+    }
+    check(mCard, `alert tap: a Meridian pick alert opens the Intraday list on that stock (${sym}), highlighted`);
   }
   const pk = await page.evaluate(() => api('/api/push'));
   check(pk.kinds && pk.kinds.meridian && pk.settings.kinds.includes('meridian'), 'alerts: Meridian intraday picks have their own switch, on by default');
@@ -863,6 +868,37 @@ function check(ok, what) {
     const oCard = await page.waitForSelector(`#orders [data-ord="${ord.orderId}"].focus`, {timeout: 20000}).then(() => true, () => false);
     check(oCard, 'alert tap: an order alert opens Orders on that order, highlighted');
   }
+
+  // automatic Dhan login (PIN + TOTP): a wrong PIN is refused; the right one logs in; when Dhan then rejects the
+  // token the desk logs in again by itself, with nothing to paste
+  await page.click('#tabs button[data-tab="account"]');
+  await page.waitForSelector('#autoBox', {timeout: 15000});
+  check((await page.textContent('#autoState')).includes('Off'), 'auto login: off until set up');
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+  await page.fill('#auPin', '9999'); await page.fill('#auKey', 'JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP'); await page.click('#auSave');
+  const auBad = await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /didn.t log in/.test(t.textContent)), null, {timeout: 45000}).then(() => true, () => false);
+  check(auBad, 'auto login: a wrong PIN is refused and nothing is saved');
+  if (!auBad) { await shot('fail-auto-login'); console.log('toasts:', await page.$$eval('.toast', ts => ts.map(t => t.textContent).join(' | '))); }
+  check(!(await page.evaluate(() => api('/api/status'))).auto_login, 'auto login: still off after the wrong PIN');
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+  await page.fill('#auPin', '1234'); await page.click('#auSave');
+  const auOk = await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => t.textContent.includes('Automatic login on')), null, {timeout: 45000}).then(() => true, () => false);
+  check(auOk, 'auto login: the right PIN and setup key log in to Dhan');
+  const st1 = await page.evaluate(() => api('/api/status'));
+  check(st1.auto_login && !JSON.stringify(st1).includes('1234') && !JSON.stringify(st1).includes('JBSWY3DP'), 'auto login: on, and the PIN and key are never sent back to the app');
+  await shot('30-auto-login');
+  const errsBefore = errors.length;
+  await fetch(MOCK + '/mock/reject', {method: 'POST', body: '{}'});
+  let healed = false;
+  for (let i = 0; i < 90 && !healed; i++) {
+    await page.waitForTimeout(1000);
+    const st = await page.evaluate(() => api('/api/status'));
+    healed = /automatically .*token rejected/.test(st.token_note || '') && st.connected;
+  }
+  check(healed, 'auto login: when Dhan rejects the token, the desk logs in again by itself');
+  for (let i = errors.length - 1; i >= errsBefore; i--) if (/502/.test(errors[i])) errors.splice(i, 1);   // Dhan said no until the new login
+  const fundsOk = await page.evaluate(() => api('/api/funds').then(() => true, () => false));
+  check(fundsOk, 'auto login: the new token works (funds read from Dhan)');
 
   // desktop layout
   const desk = await browser.newPage({viewport: {width: 1280, height: 800}});
