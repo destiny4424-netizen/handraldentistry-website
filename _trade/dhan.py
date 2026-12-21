@@ -7,10 +7,14 @@ app can show it word for word.
 """
 import base64
 import dhanpace
+import hashlib
+import hmac
 import json
+import struct
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ERRORS = {
@@ -51,9 +55,60 @@ def token_expiry(token):
         return None
 
 
+def totp_key(secret):
+    """The authenticator app's setup key (base32, spaces and case ignored) as bytes; ValueError if it isn't one."""
+    s = "".join(str(secret or "").split()).upper().rstrip("=")
+    if len(s) < 16 or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" for c in s):
+        raise ValueError("That isn't an authenticator setup key (letters A–Z and digits 2–7, at least 16).")
+    return base64.b32decode(s + "=" * (-len(s) % 8))
+
+
+def totp(secret, t=None, step=30, digits=6):
+    """The 6-digit code an authenticator app shows now for this setup key (RFC 6238, SHA-1, 30 s)."""
+    n = int((time.time() if t is None else t) // step)
+    h = hmac.new(totp_key(secret), struct.pack(">Q", n), hashlib.sha1).digest()
+    o = h[-1] & 15
+    return str((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10 ** digits).zfill(digits)
+
+
+def generate_token(client_id, pin, code, auth_base="https://auth.dhan.co", timeout=20):
+    """A new 24-hour access token from the client ID, Dhan PIN and the authenticator's code (Dhan's
+    /app/generateAccessToken). Raises DhanError with Dhan's reason; the PIN is never in the message."""
+    q = urllib.parse.urlencode({"dhanClientId": client_id, "pin": pin, "totp": code})
+    req = urllib.request.Request(f"{auth_base.rstrip('/')}/app/generateAccessToken?{q}", data=b"", method="POST",
+                                 headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            text = r.read().decode(errors="replace")
+    except urllib.error.HTTPError as e:
+        text = e.read().decode(errors="replace")
+        try:
+            j = json.loads(text)
+        except ValueError:
+            j = {}
+        why = ""
+        if isinstance(j, dict):
+            why = str(j.get("errorMessage") or j.get("message") or j.get("remarks") or j.get("error") or "")
+        raise DhanError(f"Dhan refused the login: {why or text[:160] or e.code}".replace(str(pin), "••••"),
+                        status=e.code, raw=text[:500].replace(str(pin), "••••")) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise DhanError(f"Can't reach Dhan's login service: {getattr(e, 'reason', e)}") from None
+    try:
+        j = json.loads(text)
+    except ValueError:
+        j = {}
+    tok = _find_token(j)
+    if not tok:
+        why = str((j or {}).get("errorMessage") or (j or {}).get("message") or text[:160]) if isinstance(j, dict) else text[:160]
+        raise DhanError(f"Dhan sent no token back: {why}".replace(str(pin), "••••"), raw=text[:500].replace(str(pin), "••••"))
+    return tok
+
+
 class Dhan:
     def __init__(self, client_id="", token="", base="https://api.dhan.co/v2"):
         self.client_id, self.token, self.base = client_id, token, base.rstrip("/")
+        self.rejected = None                           # (token, time) when Dhan last said this token is no good
+        self.on_reject = None                          # called (no arguments) when that happens
         self._gap = {}                                 # endpoint group -> time of the last call
         self._lock = threading.Lock()
 
@@ -106,6 +161,11 @@ class Dhan:
                 code = next((c for c in ERRORS if c in text), "")
             if e.code in (401,) and not code:
                 code = "DH-901"
+            if code == "DH-901":
+                first = not (self.rejected and self.rejected[0] == self.token)
+                self.rejected = (self.token, time.time())
+                if first and self.on_reject:
+                    self.on_reject()
             base = ERRORS.get(code, f"Dhan error {e.code}.")
             raise DhanError(f"{base} {('Dhan says: ' + msg) if msg else text[:200]}".strip(),
                             code=code, status=e.code, raw=text[:1000]) from None

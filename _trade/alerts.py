@@ -9,6 +9,7 @@
   price     a price alert set on a chart is reached (pricealert.py)
   updates   every 5 minutes (setting) while a trade is open: buy price, price now, P&L; buzzes differently
   meridian  a new Meridian intraday pick, and when its entry triggers (Dhan desk with the scanner only)
+  login     the Dhan token stopped working, or the automatic login (PIN + TOTP) failed
 
 Everything sent is also kept in a list shown in the app (Account → Notifications).
 """
@@ -28,7 +29,8 @@ KINDS = {"orders": "Orders filled or rejected", "pnl": "Loss steps and the daily
          "opening": "2-day-high opening breakouts at 9:25 (the 9:15 and 9:20 candles past the previous 2 days' high or low)",
          "price": "Price alerts you set on a chart (🔔)",
          "updates": "Trade updates: buy price, price now and P&L of each open trade, every few minutes",
-         "meridian": "Meridian intraday picks: each new pick, and when its entry triggers (entry, SL, targets, option)"}
+         "meridian": "Meridian intraday picks: each new pick, and when its entry triggers (entry, SL, targets, option)",
+         "login": "Dhan login problems: the token stopped working, or the automatic login failed"}
 DEFAULTS = {"kinds": list(KINDS), "loss_step": 5000, "update_every": 5}
 UPDATE_BUZZ = [120, 80, 120, 80, 400]                    # trade updates buzz differently from the other alerts
 

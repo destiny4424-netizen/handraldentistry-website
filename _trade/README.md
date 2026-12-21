@@ -929,6 +929,42 @@ Owner: "Whenever I take trade … send me price updates of the stock or index op
 - Account → Notifications: "Trade updates" switch, "Trade updates every (minutes)" (1–60, default 5) and
   "Send one now". Updates aren't kept in the Last alerts list (they'd fill it).
 
+## Automatic Dhan login with PIN + TOTP (21 Dec 2026)
+
+Owner, Monday 9:02: the desk showed "Dhan rejected the access token … 808 Authentication Failed" and had no prices.
+Renewing only works while a token is still valid, and Dhan can stop accepting a token at any time (for example when
+a new one is made on web.dhan.co). Chosen fix: the desk logs in again by itself.
+
+- Account → Dhan login → **Automatic login**: enter the Dhan PIN and the authenticator's **TOTP setup key**, then tap
+  "Turn on & log in now". The desk logs in once to check them, and saves them only if Dhan accepts.
+- The setup key is the text that Dhan shows with the QR code when TOTP is set up. Add it to the authenticator app as
+  usual and paste the same key here.
+- How the desk gets a new token: Dhan's `POST https://auth.dhan.co/app/generateAccessToken` with the client ID, PIN
+  and the current 6-digit code. The desk works the code out from the setup key (`dhan.totp`, RFC 6238). The new token
+  lasts 24 hours.
+- When it logs in by itself:
+  - **Straight away**, when Dhan rejects the token: any call that gets DH-901 wakes the token check.
+  - When the token has run out.
+  - When renewing failed with under an hour left.
+  - When there's no token at all.
+  - Also, every weekday between 8:45 and 9:10, the desk asks Dhan once whether the token still works, so this
+    happens before the market opens.
+- After each new login, the screener (Meridian) gets the new token straight away, and the live price stream
+  reconnects with it.
+- Safety:
+  - At most one try every 2 minutes, and never twice with the same 6-digit code.
+  - If Dhan refuses the PIN or code, the desk stops trying until they are saved again, because repeated wrong PINs
+    can lock the account. It sends a phone alert (Notifications → "Dhan login problems").
+  - Without automatic login, the desk sends one alert per token when Dhan stops accepting it.
+- Where they're kept: the PIN and key (`dhan_pin`, `dhan_totp`) live only in `settings.json` on the server (mode 600,
+  not in git). They are never sent back to the app or written to the order log; Dhan's error text has the PIN masked.
+  "Turn off" deletes them.
+- Account screen: opening it could start two loads, and the later one redrew over whatever was being typed. Now only
+  the latest load draws, and text typed in the login boxes is kept across a redraw.
+- Fixed: the 2D High alert step crashed on a stock whose candles couldn't be read (`KeyError: 'verdict'`).
+- Demo: the pretend Dhan accepts PIN `1234` with setup key `JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP`. `POST /mock/reject`
+  makes it refuse every token handed out so far.
+
 ## Meridian intraday picks as app alerts (19 Dec 2026)
 
 Owner: INDIGO showed "Triggered" on the Intraday list and no alert came. They chose: alerts in this app, and an

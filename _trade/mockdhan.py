@@ -22,6 +22,9 @@ from urllib.parse import parse_qs, urlparse
 IST = timezone(timedelta(hours=5, minutes=30))
 CLIENT = "1000000001"
 TOKEN = "demo-token"
+TOKENS = {TOKEN}                                       # tokens the pretend Dhan accepts now
+PIN = "1234"                                           # the demo login (PIN + TOTP) for automatic login
+TOTP_KEY = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 
 STOCKS = [("RELIANCE", "2885", 1290, 500), ("HDFCBANK", "1333", 1720, 550), ("ICICIBANK", "4963", 1310, 700),
           ("INFY", "1594", 1580, 400), ("TCS", "11536", 3450, 175), ("SBIN", "3045", 870, 750),
@@ -438,10 +441,24 @@ class Handler(BaseHTTPRequestHandler):
                 i["px"], i["pinned"] = float(b["px"]), b.get("pinned", True)
                 M.match()
             return self.reply(200, {"ok": True})
+        if path == "/mock/reject":                    # tests: Dhan stops accepting every token handed out so far
+            TOKENS.clear()
+            return self.reply(200, {"ok": True})
+        if path == "/app/generateAccessToken":        # Dhan's login with client ID, PIN and the authenticator code
+            q = parse_qs(u.query)
+            g = lambda k: (q.get(k) or [""])[0]
+            import dhan as _d
+            if g("dhanClientId") != CLIENT or g("pin") != PIN or g("totp") not in {
+                    _d.totp(TOTP_KEY, time.time() + d) for d in (-30, 0, 30)}:
+                return self.reply(400, {"status": "error", "errorMessage": "Invalid PIN or TOTP"})
+            tok = f"demo-token-auto-{len(TOKENS):04d}-{int(time.time() * 1000) % 10 ** 9:09d}"
+            TOKENS.add(tok)
+            return self.reply(200, {"dhanClientId": CLIENT, "dhanClientName": "DEMO", "accessToken": tok,
+                                    "expiryTime": "2099-01-01T09:00:00.000"})
         if not path.startswith("/v2/"):
             return self.reply(404, {})
         path = path[3:]
-        if self.headers.get("access-token") != TOKEN:
+        if self.headers.get("access-token") not in TOKENS:
             return self.reply(401, err("DH-901", "Invalid_Authentication", "Client ID or user generated access token is invalid or expired."))
         body = {}
         if method in ("POST", "PUT"):
@@ -834,7 +851,7 @@ def serve_feed(port):
             def send(data):
                 with send_lock:
                     sock.sendall(wsclient.frame(wsclient.BINARY, data, False))
-            if q.get("token", [""])[0] != TOKEN or q.get("clientId", [""])[0] != CLIENT:
+            if q.get("token", [""])[0] not in TOKENS or q.get("clientId", [""])[0] != CLIENT:
                 send(packet_disconnect(809))
                 return
             FEED["conns"] += 1

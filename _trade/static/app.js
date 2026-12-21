@@ -1529,19 +1529,21 @@ function wireKite(s) {
     catch (er) { if (w) w.close(); toast(er.message, 'bad', 8000); }
   };
   if ($('#kiPasteGo')) $('#kiPasteGo').onclick = async () => {
-    try { await api('/api/kite/token', {text: $('#kiPaste').value}); toast('Zerodha connected', 'ok'); await loadStatus(); loadAccount(); }
+    try { await api('/api/kite/token', {text: $('#kiPaste').value}); $('#kiPaste').value = ''; toast('Zerodha connected', 'ok'); await loadStatus(); loadAccount(); }
     catch (e) { toast(e.message, 'bad', 10000); }
   };
   $('#kiSave').onclick = async () => {
-    try { await api('/api/settings/kite', {api_key: $('#kiKey').value, api_secret: $('#kiSecret').value}); toast('Saved. Now log in with Zerodha.', 'ok'); await loadStatus(); loadAccount(); }
+    try { await api('/api/settings/kite', {api_key: $('#kiKey').value, api_secret: $('#kiSecret').value}); $('#kiKey').value = $('#kiSecret').value = ''; toast('Saved. Now log in with Zerodha.', 'ok'); await loadStatus(); loadAccount(); }
     catch (e) { toast(e.message, 'bad', 8000); }
   };
 }
+const ACC_TYPED = ['dhId', 'dhTok', 'auPin', 'auKey', 'kiKey', 'kiSecret', 'kiPaste'];   // kept when Account redraws
 async function loadAccount() {
+  const seq = S.accSeq = (S.accSeq || 0) + 1;            // two loads at once (tab tap + refresh): only the last one draws
   try { S.rulesCfg = await api('/api/rules'); } catch (e) { S.rulesCfg = {}; }
   const s = S.status || await api('/api/status');
   const el = $('#account');
-  el.innerHTML = '<div class="muted">Loading…</div>';
+  if (!el.children.length) el.innerHTML = '<div class="muted">Loading…</div>';
   const [f, h, k, a] = await Promise.all([api('/api/funds').catch(e => ({_e: e.message})), api('/api/holdings').catch(e => ({_e: e.message, holdings: []})),
     api('/api/killswitch').catch(() => ({})), api('/api/audit').catch(() => ({log: []}))]);
   const kill = /ACTIVATE$/i.test(String(k.killSwitchStatus || '')) && !/DEACTIVATE/i.test(String(k.killSwitchStatus || ''));
@@ -1549,6 +1551,9 @@ async function loadAccount() {
   const lim = s.limits;
   let hv = 0, hc = 0;
   (h.holdings || []).forEach(x => { hc += x.totalQty * x.avgCostPrice; hv += x.totalQty * (x._ltp || x.avgCostPrice); });
+  if (seq !== S.accSeq) return;
+  const typed = {};                                       // what was being typed in a login box survives the redraw
+  ACC_TYPED.forEach(id => { const x = document.getElementById(id); if (x && x.value) typed[id] = x.value; });
   el.innerHTML = `
     <div class="section-title">Trading journal</div>
     <div class="box"><button class="ghost sm" id="accJournal">✎ Write today's journal</button></div>
@@ -1594,7 +1599,7 @@ async function loadAccount() {
     <div class="box">
       <div class="kv"><span>Status</span><b>${s.connected ? `Connected · ${esc(s.client)}` : 'Not connected'}</b></div>
       ${s.token_expires ? `<div class="kv"><span>Token valid until</span><b>${esc(s.token_expires)}</b></div>` : ''}
-      ${s.connected ? '<div class="muted small">Renewed automatically before it expires, so you paste it only once.</div>' : ''}
+      ${s.connected ? `<div class="muted small">Renewed automatically before it expires${s.auto_login ? ', and if Dhan ever rejects it the desk logs in again by itself' : ''}.</div>` : ''}
       ${s.token_note ? `<div class="muted small">${esc(s.token_note)}</div>` : ''}
       ${s.connected && !s.demo ? `<div class="kv"><span>Screener</span><b class="${s.token_share_note ? 'down' : 'up'}">${s.token_share_note ? 'Not sharing yet' : '✓ Uses this token'}</b></div>
       <div class="muted small">${s.token_share_note ? esc(s.token_share_note) : `The Meridian scanner uses this same Dhan token; this app renews it and hands each new one over${s.token_shared_at ? ` (last ${esc(s.token_shared_at)})` : ''}.`}</div>` : ''}
@@ -1604,6 +1609,16 @@ async function loadAccount() {
       <div class="field"><label>Access token</label><input id="dhTok" type="password" autocomplete="off" placeholder="from web.dhan.co"></div></div>
       <button class="ghost" id="dhSave" style="margin-top:10px">Save &amp; test</button>
       <div class="muted small" style="margin-top:10px">Get them on web.dhan.co → My Profile → <b>Access DhanHQ APIs</b>. For orders, Dhan needs this server's IP set as your <b>static IP</b> there${s.ip ? `: <code>${esc(s.ip)}</code>` : ''}.</div>
+    </div>
+    <div class="box" id="autoBox">
+      <div class="kv"><span>Automatic login</span><b class="${s.auto_login ? 'up' : ''}" id="autoState">${s.auto_login ? '✓ On' : 'Off'}</b></div>
+      ${s.auto_at ? `<div class="muted small">Last logged in by itself: ${esc(s.auto_at)}</div>` : ''}
+      ${s.auto_note ? `<div class="muted small down" id="autoNote">${esc(s.auto_note)}</div>` : ''}
+      <div class="muted small">When Dhan rejects the token or it runs out, the desk makes a new one with your Dhan PIN and your authenticator (TOTP), then gives it to the screener too. You get a phone alert if it can't.</div>
+      <div class="formrow" style="margin-top:10px"><div class="field"><label>Dhan PIN</label><input id="auPin" type="password" inputmode="numeric" autocomplete="off" placeholder="${s.auto_login ? 'saved' : '4–6 digits'}"></div>
+      <div class="field"><label>TOTP setup key</label><input id="auKey" type="password" autocomplete="off" placeholder="${s.auto_login ? 'saved' : 'e.g. JBSW Y3DP …'}"></div></div>
+      <div class="ord-actions" style="margin-top:10px"><button class="ghost" id="auSave">${s.auto_login ? 'Change &amp; log in now' : 'Turn on &amp; log in now'}</button>${s.auto_login ? '<button class="ghost danger" id="auOff">Turn off</button>' : ''}</div>
+      <div class="muted small" style="margin-top:10px">The setup key is the text code Dhan shows with the QR code when you set up TOTP (web.dhan.co → Profile → Trading &amp; Data APIs → TOTP). Add it to your authenticator app as usual and paste the same key here. If TOTP is already set up, set it up again to see the key. The PIN and key stay on this server only; they're never shown again or sent to the app.</div>
     </div>`}
     <div class="section-title">Order log (this app)</div>
     <div class="box small" style="max-height:260px;overflow:auto">${(a.log || []).slice(0, 40).map(x => `<div class="kv"><span>${esc(x.at)} ${esc(x.event.replace('_', ' '))}</span><span>${esc(x.sym || x.order_id || '')}${x.error ? ' · ' + esc(x.error).slice(0, 80) : ''}</span></div>`).join('') || '<span class="muted">Nothing yet.</span>'}</div>
@@ -1611,6 +1626,7 @@ async function loadAccount() {
     <div class="box"><div class="kv"><span>Version</span><span>${esc(s.version)}</span></div>
       <div class="kv"><span>Instruments</span><span>${(s.instruments || 0).toLocaleString('en-IN')}</span></div>
       <div class="ord-actions"><button id="themeBtn">Light / dark</button><button id="logout" class="danger">Sign out</button></div></div>`;
+  Object.entries(typed).forEach(([id, v]) => { const x = document.getElementById(id); if (x) x.value = v; });
   renderPush();
   const setPin = async () => {
     const p1 = prompt('New PIN (4–8 digits)'); if (!p1) return;
@@ -1633,8 +1649,18 @@ async function loadAccount() {
     if (!kill && prompt('Stop all trading on your Dhan account for the rest of today?\nType STOP to confirm.') !== 'STOP') return;
     try { await api('/api/killswitch', {on: !kill, confirm: 'STOP'}); toast(kill ? 'Kill switch off' : 'Trading stopped for today', 'ok'); loadAccount(); } catch (e) { toast(e.message, 'bad'); }
   };
+  if ($('#auSave')) $('#auSave').onclick = async () => {
+    const btn = $('#auSave'); btn.disabled = true; btn.textContent = 'Logging in…';
+    try { await api('/api/settings/dhan-auto', {client_id: $('#dhId').value, pin: $('#auPin').value, totp_secret: $('#auKey').value});
+      $('#auPin').value = $('#auKey').value = ''; toast('Automatic login on · logged in to Dhan', 'ok'); await loadStatus(); loadAccount(); }
+    catch (e) { toast(e.message, 'bad', 10000); btn.disabled = false; btn.textContent = 'Try again'; }
+  };
+  if ($('#auOff')) $('#auOff').onclick = async () => {
+    if (!confirm('Turn automatic Dhan login off? The PIN and setup key are deleted from the server.')) return;
+    try { await api('/api/settings/dhan-auto', {off: true}); toast('Automatic login off', 'ok'); loadAccount(); } catch (e) { toast(e.message, 'bad'); }
+  };
   if ($('#dhSave')) $('#dhSave').onclick = async () => {
-    try { await api('/api/settings/dhan', {client_id: $('#dhId').value, token: $('#dhTok').value}); toast('Dhan connected', 'ok'); await loadStatus(); loadAccount(); } catch (e) { toast(e.message, 'bad', 8000); }
+    try { await api('/api/settings/dhan', {client_id: $('#dhId').value, token: $('#dhTok').value}); $('#dhTok').value = ''; toast('Dhan connected', 'ok'); await loadStatus(); loadAccount(); } catch (e) { toast(e.message, 'bad', 8000); }
   };
   $('#logout').onclick = async () => { await api('/api/logout', {}); location.reload(); };
   $('#themeBtn').onclick = () => {
