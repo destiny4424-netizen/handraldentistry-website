@@ -517,11 +517,7 @@ table.mini-chain { width: 100%; border-collapse: collapse; font-variant-numeric:
 .ix-head { display: flex; align-items: baseline; gap: 10px; margin: 10px 2px 4px; cursor: pointer; }
 .ix-head .bx-px { margin-left: auto; }
 .ix-lv { margin: 0 2px 6px; }
-.ix-row, .ob-row, .kd-row { display: block; }
-.kd-trade, .kd-cost { border-left: 3px solid var(--up); }
-.kd-row .sc-lv { flex-wrap: wrap; gap: 4px 14px; }
-.kd-word { margin: 2px 0; }
-.kd-steps { margin: 6px 0 10px; display: grid; gap: 4px; }
+.ix-row, .ob-row { display: block; }
 .ix-trade { border-left: 3px solid var(--up); }
 .ix-odds { margin: 6px 0 4px; }
 .ix-skip { margin-top: 8px; }

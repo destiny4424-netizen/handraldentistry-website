@@ -754,8 +754,8 @@ function check(ok, what) {
   const ixHeld = await page.evaluate(() => (S.ixList || []).filter(r => r.noise || /morning noise/.test(r.why || '')).map(r => [r.verdict, r.at, r.entry]));
   check(ixHeld.every(([v, a, e]) => v === 'watch' || v === 'skip' || (a >= '10:00' && e > 0)),
     `index: a setup confirmed in the morning noise is held (watch), dropped, or given from 10:00 (${ixHeld.length})`);
-  const segFits = await page.$eval('#scSeg', e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().height < 160);
-  check(segFits, 'screener: nine segments fit in three rows on the phone');
+  const segFits = await page.$eval('#scSeg', e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().height < 110);
+  check(segFits, 'screener: eight segments fit in two rows on the phone');
   await shot('28c-index');
   // ⏰ 2D High: the 9:15 and 9:20 candles past the 2-day high or low (the demo always has SBIN), and its backtest
   await page.click('#scSeg button[data-v="open"]');
@@ -777,17 +777,6 @@ function check(ok, what) {
   check(/Morning noise: \d+ of \d+ signals held to 10:00/.test(obBt) && /at 9:25 \(no 10:00 wait\)/.test(obBt),
     '2D High: the backtest holds signals to 10:00 and compares with taking them at 9:25');
   await shot('28d-2dhigh');
-  // 🎯 KLB Day (owner, 21 Dec 2026): NIFTY at 9:25 -> top gainers -> strongest sector -> a 5-min candle clear of the line
-  await page.click('#scSeg button[data-v="klbday"]');
-  const kdOk = await page.waitForFunction(() => S.klbd && S.klbd.sel && (S.kdList || []).length > 0, null, {timeout: 90000, polling: 1000})
-    .then(() => true, () => false);
-  const kdText = kdOk ? await page.textContent('#scBody') : '';
-  const kdRows = await page.evaluate(() => (S.kdList || []).map(r => [r.state, r.line, r.entry, r.sl0, r.tgt]));
-  check(kdOk && /NIFTY at 9:25/.test(kdText) && /buying day: top gainers/.test(kdText) && /Sector:/.test(kdText) && /Watching:/.test(kdText) &&
-    /Your rules:/.test(kdText) && kdRows.every(([st, line]) => ['watch', 'crossed', 'trade', 'cost', 'done', 'late'].includes(st) && line > 0) &&
-    kdRows.filter(([, , e]) => e).every(([, , e, sl, tg]) => sl > 0 && Math.abs((tg - e) / (e - sl) - 2) < 0.01),
-    `KLB Day: the steps (NIFTY, top gainers, sector, watching) and each pick's line, with a 1:2 target when it traded (${JSON.stringify(kdRows)})`);
-  await shot('28e-klbday');
   // a backtest card on every strategy: Best's record, and a Run button on Index, HTF-KLB, Retest ✓ and News
   const cards = {};
   for (const seg of ['best', 'index', 'klb', 'retest', 'news']) {
@@ -868,10 +857,6 @@ function check(ok, what) {
   await page.goto(BASE + '/#news/RELIANCE');
   const newsCard = await page.waitForSelector('#scBody .nw[data-sym="RELIANCE"].focus', {timeout: 30000}).then(() => true, () => false);
   check(newsCard, 'alert tap: a news alert opens the News list on that stock, highlighted');
-  const kdSym = await page.evaluate(() => api('/api/klbday').then(v => ((v.rows || [])[0] || {}).sym));
-  await page.goto(BASE + '/#klbday/' + kdSym);
-  const kdCard = await page.waitForSelector(`#scBody .kd-row[data-sym="${kdSym}"].focus`, {timeout: 30000}).then(() => true, () => false);
-  check(kdSym && kdCard, `alert tap: a KLB Day alert opens KLB Day on that stock, highlighted (${kdSym})`);
   const rt = await page.evaluate(() => api('/api/retest').then(v => (v.rows || [])[0]));
   if (rt) {
     await page.evaluate(sym => route('#retest/' + sym), rt.sym);

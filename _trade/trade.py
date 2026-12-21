@@ -49,13 +49,12 @@ import catalyst                                         # noqa: E402
 import given                                            # noqa: E402
 import indexsetup                                       # noqa: E402
 import openbreak                                        # noqa: E402
-import klbday                                           # noqa: E402
 import stratbt                                          # noqa: E402
 import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "22 Dec 2026 · 🎯 KLB Day (your HTF-KLB rules)"
+VERSION = "22 Dec 2026 · HTF-KLB bot phone alerts"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1984,7 +1983,7 @@ def ob_first_pass(day_of=None):
     uni = ob_universe()
     if DEMO:                                             # the pretend Dhan: a handful is enough
         uni = dict(list(uni.items())[:25])
-    sigs, firsts, day, n, liq = {}, {}, None, 0, {}
+    sigs, firsts, day, n = {}, {}, None, 0
     for i, (sym, k) in enumerate(uni.items()):
         OPENB["job"] = f"9:15 / 9:20 candles {i + 1}/{len(uni)}"
         try:
@@ -2004,7 +2003,6 @@ def ob_first_pass(day_of=None):
         if DEMO and sym == "SBIN":                     # demo: SBIN always shows the setup
             lv = dict(lv, hi2=min(today[0]["c"], today[1]["c"]) * 0.999, liquid=True)
         n += 1
-        liq[sym] = bool(lv["liquid"])
         if not lv["liquid"]:
             continue
         ds = sorted(x for x in ss if x < d)[-10:]
@@ -2014,7 +2012,7 @@ def ob_first_pass(day_of=None):
             sigs[sym] = sg
     sec = openbreak.sector_moves(firsts, sector_of)
     OPENB["job"] = ""
-    return {"day": day, "sigs": sigs, "sector": sec, "checked": n, "firsts": firsts, "liq": liq, "keys": uni}
+    return {"day": day, "sigs": sigs, "sector": sec, "checked": n}
 
 
 def ob_odds(sg, bars, d):
@@ -2062,8 +2060,7 @@ def openbreak_once(alert=False):
             fp = ob_first_pass(pick)
             if fp["day"] or live:
                 OPENB_DAY.update(day=today.isoformat(), sigs=fp["sigs"], sector=fp["sector"], checked=fp["checked"],
-                                 session=(fp["day"] or today).isoformat(), live=live, firsts=fp["firsts"], liq=fp["liq"],
-                                 keys=fp["keys"])
+                                 session=(fp["day"] or today).isoformat(), live=live)
         day = OPENB_DAY.get("session")
         if not day:
             return OPENB
@@ -2152,128 +2149,6 @@ def openbreak_alerts(day, rows):
                             f"Target {p['t1']:,.2f}")
         ALERTS.notify("opening", f"{r['sym']}: 2-day {'high' if r['side'] == 'BUY' else 'low'} opening breakout", "\n".join(lines),
                       url=alert_url("open", r["sym"]))
-
-
-# ---- HTF-KLB Day (klbday.py; owner, 21 Dec 2026): NIFTY at 9:25 -> top gainers / losers -> strongest sector ->
-# a 5-minute candle clear of the green (red) line after crossing it; SL its low (high), target 1:2, cost at 1:1 -----
-KLBD = {"rows": [], "sel": None, "at": None, "day": None, "live": False, "sel_key": None}
-KLBD_SEEN = {}                                           # alerts sent: {day: {sym: {"entry": "HH:MM", "be": "HH:MM"}}}
-KLBD_LOCK = threading.Lock()
-KLBD_WORD = {"watch": "Watching the line", "crossed": "Crossed: waiting for a clear 5-min candle", "trade": "Trade",
-             "cost": "In the trade · stop at cost", "done": "Done", "late": "No entry by 2:30 PM"}
-
-
-def klbday_nifty(d):
-    """NIFTY's move at 9:25 against the last close (the index, else its futures)."""
-    for k in (INST.under.get("NIFTY"), fut_key("NIFTY")):
-        if not k:
-            continue
-        try:
-            p = klbday.pct_at(ob_bars(k, 30 if DEMO else 6), d)
-        except Exception:
-            continue
-        if p:
-            return p[0]
-    return None
-
-
-def klbday_once(alert=False):
-    """The picks once a session (from the 9:25 prices, the 2D High first pass's candles), then each pick's candles
-    every minute."""
-    if not KLBD_LOCK.acquire(blocking=False):
-        return KLBD
-    try:
-        day = OPENB_DAY.get("session")
-        if not day or "firsts" not in OPENB_DAY:
-            return KLBD
-        t = now()
-        live = bool(OPENB_DAY.get("live"))
-        d = datetime.strptime(day, "%Y-%m-%d").date()
-        if KLBD.get("sel_key") != (day, live, OPENB_DAY.get("checked")):
-            nifty = klbday_nifty(d)
-            if DEMO and (nifty is None or abs(nifty) < klbday.BIAS_PCT):
-                nifty = 0.62                                 # the pretend Dhan: always a buying day
-            moves = {sym: 100 * (c / pc - 1) for sym, (pc, c) in OPENB_DAY["firsts"].items() if pc}
-            KLBD.update(sel=klbday.select(moves, OPENB_DAY["liq"], nifty, sector_of), sel_key=(day, live, OPENB_DAY.get("checked")))
-        sel = KLBD["sel"]
-        start = int(datetime.combine(d, datetime.min.time(), IST).replace(hour=9, minute=25).timestamp())
-        rows = []
-        for p in sel["picks"]:
-            sym, key = p["sym"], OPENB_DAY["keys"].get(p["sym"])
-            r = dict(p, key=key, side=sel["side"])
-            try:
-                bars = ob_bars(key, 30 if DEMO else 6)
-            except Exception as e:
-                rows.append(dict(r, error=str(e), state="watch"))
-                continue
-            st = klbday.plan(bars, d, sel["side"], start, now_ts=t.timestamp() if live else None)
-            st["events"] = [[datetime.fromtimestamp(a, IST).strftime("%H:%M"), x] for a, x in st["events"]]
-            r.update(st)
-            r["word"] = st.get("result") or KLBD_WORD.get(st["state"], st["state"])
-            r["ltp"] = (ltp_of(key) if live else None) or st.get("last")
-            if live and st["state"] in ("trade", "cost"):
-                r["opt"] = best_option(sym, sel["side"], {"entry": st["entry"], "sl": st["sl0"], "t1": st["tgt"]}, key)
-            rows.append(r)
-        order = {"trade": 0, "cost": 1, "crossed": 2, "watch": 3, "done": 4, "late": 5}
-        rows.sort(key=lambda r: (order.get(r.get("state"), 6), r.get("rank") or 99))
-        if alert and live:
-            klbday_alerts(day, rows, t)
-        for r in rows:
-            sent = (KLBD_SEEN.get(day) or {}).get(r["sym"]) or {}
-            r["alert"] = sent
-        KLBD.update(rows=rows, at=t.strftime("%H:%M"), day=day, live=live)
-        want([r["key"] for r in rows if r.get("key")] + [x["key"] for x in [r.get("opt") or {} for r in rows] if x.get("key")])
-        return KLBD
-    finally:
-        KLBD_LOCK.release()
-
-
-def klbday_alerts(day, rows, t):
-    if not ALERTS:
-        return
-    seen = KLBD_SEEN.setdefault(day, {})
-    sel = KLBD["sel"] or {}
-    for r in rows:
-        s = seen.setdefault(r["sym"], {})
-        buy = r["side"] == "BUY"
-        if r.get("trade_t") and "entry" not in s:
-            s["entry"] = t.strftime("%H:%M")
-            if r["trade_t"] < t.timestamp() - 600:       # a restart mid-day: no backlog of old entries
-                s["entry"] = "missed"
-                continue
-            sec = sel.get("sector") or {}
-            lines = [f"NIFTY {sel.get('nifty_pct'):+.2f}% at 9:25 · {sec.get('name')} the {'strongest' if buy else 'weakest'} "
-                     f"sector {sec.get('pct'):+.2f}% · {r['sym']} #{r['rank']} {'gainer' if buy else 'loser'} {r['pct']:+.2f}%",
-                     f"5-min candle wholly {'above the green' if buy else 'below the red'} line {r['line']:,.2f}"
-                     + (f" (crossed {r['crossed_at']})" if r.get("crossed_at") else ""),
-                     f"Entry {r['entry']:,.2f} · SL {r['sl0']:,.2f} (candle {'low' if buy else 'high'}) · Target {r['tgt']:,.2f} (1:2)",
-                     f"At 1:1 ({r['entry'] + (1 if buy else -1) * abs(r['entry'] - r['sl0']):,.2f}) move the SL to cost"]
-            o = r.get("opt")
-            if o and o.get("entry"):
-                lines.insert(0, f"BUY {o.get('label') or o.get('strike')} · Entry ~{o['entry']:,.2f} · Stoploss {o['sl']:,.2f} · "
-                                f"Target {o['t1']:,.2f}")
-            ALERTS.notify("klbday", f"{'▲ BUY' if buy else '▼ SELL'} {r['sym']} · HTF-KLB Day", "\n".join(lines),
-                          url=alert_url("klbday", r["sym"]))
-        if r.get("be_at") and s.get("entry") not in (None, "missed") and "be" not in s:
-            s["be"] = t.strftime("%H:%M")
-            ALERTS.notify("klbday", f"{r['sym']}: 1:1 reached, move the stop to cost",
-                          f"{'Bought' if buy else 'Sold'} {r['entry']:,.2f}: stop now {r['entry']:,.2f} (cost) · target {r['tgt']:,.2f}",
-                          url=alert_url("klbday", r["sym"]))
-    _ob_json("klbday_alerts.json", KLBD_SEEN)
-
-
-def klbday_loop():
-    KLBD_SEEN.update(_ob_json("klbday_alerts.json") or {})
-    time.sleep(70)
-    while True:
-        t = now()
-        market = t.weekday() < 5 and (9, 27) <= (t.hour, t.minute) < (15, 30)
-        try:
-            if D.ready and MOVERS and (market or KLBD.get("day") != OPENB_DAY.get("session") or not KLBD.get("at")):
-                klbday_once(alert=market)
-        except Exception:
-            traceback.print_exc()
-        time.sleep(60 if market else 300)
 
 
 def openbreak_backtest():
@@ -3097,14 +2972,6 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=openbreak_once, daemon=True).start()
                 time.sleep(0.5)
             return self.send(200, openbreak_view())
-        if path == "/api/klbday":
-            if q.get("now") or not KLBD.get("at"):
-                if not OPENB_DAY.get("session") and not OPENB.get("job"):     # needs the 9:15 / 9:20 first pass
-                    threading.Thread(target=openbreak_once, daemon=True).start()
-                    time.sleep(0.5)
-                elif OPENB_DAY.get("session"):
-                    klbday_once()
-            return self.send(200, {k: KLBD[k] for k in ("rows", "sel", "at", "day", "live")} | {"job": OPENB.get("job") or ""})
         if path == "/api/index":
             return self.send(200, INDEX if INDEX.get("at") and not q.get("now") else index_once())
         if path == "/api/best/log":
@@ -3662,7 +3529,8 @@ def main():
     threading.Thread(target=MOVERS.loop, args=(lambda: D.ready and bool(INST.by_key),), daemon=True).start()
     global KLB
     KLB = KlbAuto(str(DATA), D, INST, QUOTES, now, MOVERS, audit, demo=DEMO,
-                  place_fn=lambda b: place(b, internal=True), net_fn=position_net)
+                  place_fn=lambda b: place(b, internal=True), net_fn=position_net,
+                  notify_fn=lambda title, body, sym: ALERTS and ALERTS.notify("klbbot", title, body, url="/#auto"))
     if KITE:
         STREAM = kitestream.KiteStream("ws://127.0.0.1:3094/" if DEMO else KITE_FEED,
                                        lambda: (D.api_key, D.token) if D.ready else None, on_stream,
@@ -3675,7 +3543,6 @@ def main():
         threading.Thread(target=best_loop, daemon=True).start()
     threading.Thread(target=index_loop, daemon=True).start()
     threading.Thread(target=openbreak_loop, daemon=True).start()
-    threading.Thread(target=klbday_loop, daemon=True).start()
     if not KITE and not DEMO and os.path.isdir("/etc/caddy"):
         threading.Thread(target=web_watch_loop, daemon=True).start()
     global RADAR, GIVEN

@@ -241,10 +241,11 @@ def option_costs(buy, sell):
 
 class KlbAuto:
     def __init__(self, data_dir, dhan, instruments, quotes, now_fn, movers, audit=lambda *a, **k: None, demo=False,
-                 place_fn=None, net_fn=None):
+                 place_fn=None, net_fn=None, notify_fn=None):
         self.path = os.path.join(data_dir, "klbauto.json")
         self.D, self.INST, self.QUOTES, self.now, self.M = dhan, instruments, quotes, now_fn, movers
         self.audit, self.demo, self.place_fn, self.net_fn = audit, demo, place_fn, net_fn
+        self.notify_fn = notify_fn               # phone alerts (owner, 22 Dec 2026: "give alert after these parameters meet")
         self.lock = threading.RLock()
         self.s = self._load()
         self.bt_path = os.path.join(data_dir, "klbauto-backtest.json")
@@ -278,6 +279,23 @@ class KlbAuto:
         self.s["log"].insert(0, {"at": self.now().strftime("%d %b %H:%M"), "msg": msg, "kind": kind})
         del self.s["log"][300:]
         self.audit("klb_" + kind, msg=msg, mode=self.s["mode"])
+
+    def alert(self, title, lines, sym):
+        """A phone alert (kind klbbot). Never lets an alert problem stop the bot."""
+        if not self.notify_fn:
+            return
+        try:
+            self.notify_fn(title, "\n".join(x for x in lines if x), sym)
+        except Exception:
+            traceback.print_exc()
+
+    def setup_lines(self, sym, sig, sec):
+        long = sig["side"] == "long"
+        td = self.day_state()
+        return [f"NIFTY {td.get('nifty'):+.2f}% · {sec['name']} {'leading' if long else 'weakest'} sector {sec['pct']:+.2f}%"
+                if sec and td.get("nifty") is not None else "",
+                f"{sig['candle']} candle closed {'green above the green' if long else 'red below the red'} line {sig['line']:,.2f}"
+                f" (setup candle {sig['setup']})"]
 
     @staticmethod
     def market_open(t):
@@ -445,12 +463,17 @@ class KlbAuto:
         td = self.day_state()
         spot = self.ltp(k) or sig["entry"]
         o = self.option_for(sym, sig["side"], spot)
+        skipped = lambda why: self.alert(f"HTF-KLB {sym}: setup met, not taken", self.setup_lines(sym, sig, sec) + [
+            f"Entry {sig['entry']:,.2f} · SL {sig['stop']:,.2f} · Target {sig['entry'] + 2 * (sig['entry'] - sig['stop']):,.2f} (1:2)",
+            f"Not taken: {why}"], sym)
         if not o:
             self.log(f"{sym}: setup at {sig['entry']}, but no {('call' if sig['side'] == 'long' else 'put')} options found.", "warn")
+            skipped(f"no {'call' if sig['side'] == 'long' else 'put'} options found")
             return
         prem = self.ltp(o["key"])
         if not prem:
             self.log(f"{sym}: setup, but no price for {o['name']}; skipped.", "warn")
+            skipped(f"no price for {o['name']}")
             return
         now_px = self.ltp(src) or sig["entry"]
         long = sig["side"] == "long"
@@ -458,6 +481,7 @@ class KlbAuto:
         risk = (entry - sig["stop"]) if long else (sig["stop"] - entry)
         if risk <= 0:
             self.log(f"{sym}: price {now_px} is already past the stop {sig['stop']}; skipped.")
+            skipped(f"price {now_px:,.2f} is already past the stop")
             return
         p = {"sym": sym, "side": sig["side"], "src": src, "opt": o["key"], "opt_name": o["name"], "lot": o["lot"],
              "qty": o["lot"], "strike": o["strike"], "expiry": o["expiry"], "line": sig["line"],
@@ -481,6 +505,10 @@ class KlbAuto:
         self.log(f"{'LIVE' if p['mode'] == 'live' else 'Paper'} BUY {o['name']} ×{o['lot']} @ ₹{prem:,.2f}: {sym} "
                  f"{'long' if long else 'short'} at {entry:,.2f} ({sig['candle']} candle {'green above' if long else 'red below'} "
                  f"the {'green' if long else 'red'} line {sig['line']:,.2f}), stop {sig['stop']:,.2f}, target {p['target']:,.2f}.")
+        self.alert(f"{'▲ LONG' if long else '▼ SHORT'} {sym} · HTF-KLB ({'LIVE' if p['mode'] == 'live' else 'paper'})",
+                   [f"BUY {o['name']} ×{o['lot']} · ~₹{prem:,.2f}"] + self.setup_lines(sym, sig, sec) + [
+                    f"Entry {entry:,.2f} · SL {sig['stop']:,.2f} (candle {'low' if long else 'high'}) · Target {p['target']:,.2f} (1:2)",
+                    f"At 1:1 ({p['t1']:,.2f}) the stop moves to cost"], sym)
 
     def monitor(self):
         t = self.now()
@@ -509,6 +537,9 @@ class KlbAuto:
                 p["cost"] = True
                 p["sl"] = p["entry"]
                 self.log(f"{p['sym']}: 1:1 reached at {px:,.2f}. Stop moved to cost {p['entry']:,.2f}.")
+                self.alert(f"HTF-KLB {p['sym']}: 1:1 reached, stop to cost",
+                           [f"{p['sym']} {px:,.2f} · stop now {p['entry']:,.2f} (cost) · target {p['target']:,.2f}",
+                            f"{p['opt_name']} ~₹{p.get('prem') or p['prem_in']:,.2f}"], p["sym"])
 
     def _check_fill(self, p):
         try:
@@ -562,6 +593,10 @@ class KlbAuto:
         self.log(f"{'LIVE' if p['mode'] == 'live' else 'Paper'} SELL {p['opt_name']} ×{p['qty']} @ ₹{prem:,.2f} ({why}): "
                  f"{'+' if t['net'] >= 0 else '−'}₹{abs(t['net']):,.0f} after costs, {t['r']}R on the stock.",
                  "info" if t["net"] >= 0 else "warn")
+        self.alert(f"HTF-KLB {p['sym']}: out, {why}",
+                   [f"{'LIVE' if p['mode'] == 'live' else 'Paper'} SELL {p['opt_name']} ×{p['qty']} @ ₹{prem:,.2f}",
+                    f"{p['sym']} {exit_px:,.2f} · {t['r']:+}R on the stock · "
+                    f"{'+' if t['net'] >= 0 else '−'}₹{abs(t['net']):,.0f} after costs"], p["sym"])
 
     # -- day-wise backtest
     def sessions(self, day=None, last=None):

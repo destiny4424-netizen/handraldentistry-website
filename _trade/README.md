@@ -334,6 +334,11 @@ setting `only_klb` false brings it back). Its card is at the top of the Auto tab
   sector, and every trade: setup and entry candles, line, entry, stop, target, exit, R, and the option result as an
   estimate (half the stock's points × lot, less ₹40). A candle touching both stop and target counts as the stop.
   The result is kept in `klbauto-backtest.json`.
+- **Phone alerts** (kind `klbbot`, owner 22 Dec 2026: "give alert after these parameters meet"), on paper and live alike:
+  - when a trade is taken: the option and lot, NIFTY, the sector, the candle and line, entry, SL, 1:2 target, and the 1:1 price;
+  - when a setup met every rule but wasn't taken (no option, no price, already past the stop);
+  - at 1:1 (stop to cost), and when it's out (why, R on the stock, rupees after costs).
+  - The alerts come from the bot's own scan, so the bot must be running (not paused); taps open the Auto tab.
 - State: `klbauto.json` in the data folder. Tests: `tests/test_klbauto.py`.
 
 ## Auto-trader (the Auto tab): the old swing bot
@@ -779,39 +784,6 @@ So the desk now follows the backtest (`openbreak.choose`):
 The table shows each row at both T1s. It also splits the filtered trades into the first and second half of the period, so you can see whether the edge held in both.
 
 Fix: a 2R trade whose day ran out of candles before 3:15 used to be left out (76 of 397). It now counts, closed at the last candle.
-
-## 🎯 KLB Day: the owner's way of trading HTF-KLB (21 Dec 2026)
-
-The owner's rules, as a screener segment (`klbday.py`), with alerts:
-
-1. 10–12 minutes after the open: NIFTY 0.5% or more up → a buying day, look at the top gainers; 0.5% or more down → a
-   selling day, the top losers. Good-liquidity F&O stocks only.
-2. Then the sector with the biggest gain (loss).
-3. Then the stock about to cross the green line (HTF high), or just past it; the red line (HTF low) for sells.
-4. The next 5-minute candle must be clear of the line (wholly above the green line for a buy). Entry at its close.
-5. Stop: that candle's low (high for sells). Target 1:2. At 1:1 the stop moves to cost.
-
-How the desk reads them:
-- **Picks:**
-  - Made once a session from the 9:25 prices (the 9:20 candle's close), with the 2D High first pass's candles (no extra Dhan requests).
-  - NIFTY is the index against its last close; between −0.5% and +0.5% means no trades that day.
-  - Stocks are measured on their nearest futures. "Good liquidity" is ₹200 crore and 5 lakh shares a day.
-  - Top 15 gainers (losers). The sector is the strongest one (by the average move of its good-liquidity F&O stocks) that has a stock in the top 15; its stocks in that top 15 are watched.
-- **Lines:** HTF-KLB's own, the high / low of the last completed 4-hour candle (9:15–13:15, 13:15–15:30). Before 1:15 PM that is yesterday's 1:15–3:30 candle.
-- **Crossed:** a 5-minute candle that touched the line and closed past it. If the next candle touches the line again, that is a new crossing. A close back across the line starts again.
-- **Added:**
-  - entries only from 9:25 to 2:30 PM, one trade a stock a day;
-  - a stop under 0.1% away is skipped;
-  - the stop and target count on a touch (a candle touching both counts as the stop);
-  - the 1:1 move to cost applies from the next candle;
-  - a trade still open at 3:15 is closed then;
-  - results are in R after 0.05% costs.
-- **Alerts** (kind `klbday`): one when a trade starts (entry, SL, 1:2 target, the 1:1 price, the option), and one when 1:1 is reached ("move the stop to cost").
-  - Taps open `/#klbday/<SYM>`.
-  - A trade that started while the desk was off is marked missed, not alerted late.
-  - Sent alerts are kept in `klbday_alerts.json`.
-  - The morning-noise hold and the odds gate don't apply: these are the owner's own timings.
-- **API:** `GET /api/klbday` (`?now=1` refreshes).
 
 ## A backtest on every strategy (11 Dec 2026)
 

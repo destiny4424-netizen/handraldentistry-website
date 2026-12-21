@@ -247,7 +247,6 @@ function visibleKeys() {
   if (S.tab === 'quick' && S.qk?.key) keys.add(S.qk.key);
   if (S.tab === 'screener' && S.scSeg === 'best') (S.bestList || []).forEach(x => { if (x.key) keys.add(x.key); if (x.opt?.key) keys.add(x.opt.key); });
   if (S.tab === 'screener' && S.scSeg === 'news') (S.nwList || []).slice(0, 30).forEach(x => { if (x.key) keys.add(x.key); if (x.plan?.opt?.key) keys.add(x.plan.opt.key); });
-  if (S.tab === 'screener' && S.scSeg === 'klbday') (S.kdList || []).forEach(x => { if (x.key) keys.add(x.key); if (x.opt?.key) keys.add(x.opt.key); });
   if (S.tab === 'screener' && S.scSeg === 'open') (S.obList || []).forEach(x => { if (x.key) keys.add(x.key); if (x.opt?.key) keys.add(x.opt.key); });
   if (S.tab === 'screener' && S.scSeg === 'index') (S.ixList || []).forEach(x => { if (x.key) keys.add(x.key); if (x.opt?.key) keys.add(x.opt.key); });
   return [...keys];
@@ -2363,55 +2362,6 @@ function renderOpenb(el) {
     <div class="muted small sc-day">${v.at ? `Checked ${esc(v.at)} (${v.checked} good-volume F&amp;O stocks), every minute in market hours. ` : ''}<b>From the video:</b> the 9:15 and 9:20 five-minute candles both close above the previous 2 days' high; sector strong too is a bonus; book half at 1:1–1:2, trail the rest on the 9 EMA.
       <b>Added (the video's other rules weren't shown):</b> good-volume F&amp;O stocks only; sells are the mirror (below the 2-day low); entry at the 9:20 close; stop just past the opening low (high), at least 0.3% away, counted only on a 5-min close; stop wider than 2.5% = skip; half at T1 (1R or 2R, whichever the backtest found better), the rest out on a 5-min close back across the 9 EMA, or at 3:15. Sector strong = its F&amp;O stocks average ${'≥'}0.5% the same way by 9:25; volume strong = the 9:15 candle 1.5× its usual. <b>After the first backtest:</b> only those two together make a Trade and an alert. <b>Morning noise (12 Dec):</b> nothing is given before 10:00; a 9:25 signal is held and given at 10:00 from the 10:00 price only if no 5-min candle closed past the stop, T1 wasn't reached, and it isn't more than 0.6R past the entry (the backtest does the same, and shows what waiting changed). Odds: the rest of the day replayed 3,000 times on the stock's 5-min candles.</div>`;
 }
-// 🎯 KLB Day: the owner's way of picking HTF-KLB trades (21 Dec 2026; klbday.py)
-async function loadKlbDay(now) {
-  try { S.klbd = await api('/api/klbday' + (now ? '?now=1' : '')); } catch (e) { S.klbd = {rows: [], error: e.message}; }
-  if (S.tab === 'screener' && S.scSeg === 'klbday') { renderScreener(); pollQuotes(); if (S.klbd.at || S.klbd.error) applyFocus('klbday'); }
-  if (S.klbd && !S.klbd.at && !S.klbd.error) setTimeout(() => { if (S.scSeg === 'klbday') loadKlbDay(); }, 5000);
-}
-function renderKlbDay(el) {
-  const v = S.klbd;
-  if (!v) { el.innerHTML = '<div class="muted">Reading NIFTY and the 9:25 prices…</div>'; return; }
-  if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
-  S.kdList = [];
-  const sel = v.sel, buy = sel && sel.side === 'BUY', pc = x => x === null || x === undefined ? '–' : `<b class="${x > 0 ? 'up' : x < 0 ? 'down' : ''}">${x > 0 ? '+' : ''}${x}%</b>`;
-  const dayName = v.day ? new Date(v.day + 'T00:00').toLocaleDateString('en-IN', {weekday: 'short', day: 'numeric', month: 'short'}) : '';
-  const IC = {trade: '✅', cost: '🛡️', crossed: '👀', watch: '⏳', done: '🏁', late: '⌛'};
-  const row = r => {
-    const i = S.kdList.push(r) - 1, o = r.opt, res = r.r !== null && r.r !== undefined ? r.r : r.now_r, live = ['trade', 'cost'].includes(r.state);
-    const lineName = r.side === 'BUY' ? 'green line' : 'red line';
-    const where = r.away_pct === undefined || r.away_pct === null ? '' : ` · price ${Math.abs(r.away_pct)}% ${r.away_pct >= 0 ? 'above' : 'below'} it`;
-    const al = r.alert || {};
-    return `<div class="item kd-row kd-${r.state}" data-sym="${esc(r.sym)}">
-      <div class="sc-top"><span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span> <b class="bx-sym" data-kdc="${i}">${esc(r.sym)}</b>
-        <b class="bx-ltp" ${r.key ? `data-q="${esc(r.key)}"` : ''}>${px((v.live && S.quotes[r.key]?.ltp) || r.ltp)}</b></div>
-      <div class="kd-word"><b>${IC[r.state] || ''} ${esc(r.word || '')}</b></div>
-      <div class="muted small">#${r.rank} ${r.side === 'BUY' ? 'gainer' : 'loser'} ${r.pct > 0 ? '+' : ''}${r.pct}% at 9:25 · ${lineName} ${r.line ? px(r.line) : '–'}${where}${r.crossed_at && r.state !== 'watch' ? ` · crossed ${esc(r.crossed_at)}` : ''}</div>
-      ${r.entry ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b>${r.be_at ? ' <span class="muted">(cost)</span>' : ''}</span><span>Target <b class="up">${px(r.tgt)}</b></span></div>
-        <div class="muted small">SL = the clear candle's ${r.side === 'BUY' ? 'low' : 'high'} ${px(r.sl0)} · 1:2 · at 1:1 ${px(r.entry + (r.side === 'BUY' ? 1 : -1) * Math.abs(r.entry - r.sl0))} the SL moves to cost${r.be_at ? ` (done ${esc(r.be_at)})` : ''}</div>` : ''}
-      ${res !== null && res !== undefined ? `<div class="small"><b class="${res > 0 ? 'up' : 'down'}">${res > 0 ? '+' : ''}${res}R</b>${r.r === null || r.r === undefined ? ' now' : ''} <span class="muted">after costs</span></div>` : ''}
-      ${o && live ? `<div class="sc-opt">Option <b>${esc(o.label)}</b> <b class="bx-ltp" data-q="${esc(o.key)}">${px(S.quotes[o.key]?.ltp)}</b> · entry ${px(o.entry)} · SL <span class="down">${px(o.sl)}</span> · target <span class="up">${px(o.t1)}</span>${o.lot ? ` · lot ${o.lot}` : ''}</div>` : ''}
-      ${r.error ? `<div class="badbox small">${esc(r.error)}</div>` : ''}
-      ${al.entry ? `<div class="small ${al.entry === 'missed' ? 'muted' : 'up'}">${al.entry === 'missed' ? 'No alert: the desk wasn\'t running when it triggered' : `📲 Alert sent ${esc(al.entry)}${al.be ? ` · stop-to-cost alert ${esc(al.be)}` : ''}`}</div>` : ''}
-      ${live ? `<div class="bx-btns"><button class="${r.side === 'BUY' ? 'b-buy' : 'b-sell'}" data-kds="${i}">${r.side === 'BUY' ? 'Buy' : 'Sell'} stock</button>${o && o.key ? `<button class="b-buy" data-kdo="${i}">Buy ${esc(o.label.split(' ').slice(-2).join(' '))}</button>` : ''}</div>` : ''}
-      ${(r.events || []).length ? `<details class="small"><summary class="muted">Log (${r.events.length})</summary>${r.events.map(x => `<div><span class="lg-at">${esc(x[0])}</span> ${esc(x[1])}</div>`).join('')}</details>` : ''}
-    </div>`;
-  };
-  const steps = !sel ? '' : `<div class="card kd-steps">
-    <div class="small"><b>1. NIFTY at 9:25:</b> ${pc(sel.nifty_pct)} → ${sel.side ? `<b>${buy ? 'a buying day: top gainers' : 'a selling day: top losers'}</b>` : '<b>between −0.5% and +0.5%: no HTF-KLB Day trades today</b>'}</div>
-    ${sel.side ? `<div class="small"><b>2. Top ${buy ? 'gainers' : 'losers'}</b> (good-liquidity F&amp;O): ${(sel.list || []).map(x => `${esc(x.sym)} ${pc(x.pct)}`).join(' · ') || 'none'}</div>
-    <div class="small"><b>3. Sector:</b> ${sel.sector ? `<b>${esc(sel.sector.name)}</b> ${pc(sel.sector.pct)} (${sel.sector.n} stocks)` : 'no sector moving the day\'s way has a stock in the list'}
-      <span class="muted">· next: ${(sel.sectors || []).filter(x => !sel.sector || x.name !== sel.sector.name).slice(0, 3).map(x => `${esc(x.name)} ${x.pct > 0 ? '+' : ''}${x.pct}%`).join(', ')}</span></div>
-    <div class="small"><b>4. Watching:</b> ${(sel.picks || []).map(x => esc(x.sym)).join(', ') || 'none'} for a 5-min candle wholly ${buy ? 'above the green' : 'below the red'} line after crossing it</div>` : ''}
-  </div>`;
-  const rows = v.rows || [];
-  el.innerHTML = `${!v.live && v.day ? `<div class="small warn-t ix-past">Market closed: this is ${esc(dayName)}'s session, replayed. Nothing here is live.</div>` : ''}
-    ${steps}
-    ${rows.length ? `<div class="list">${rows.map(row).join('')}</div>` : `<div class="muted small sc-empty">${v.job ? `Checking ${esc(v.job)}…` : !sel ? 'The picks are made from the 9:25 prices (the desk looks at 9:27).' : sel.side ? 'No stock to watch today.' : ''}</div>`}
-    <div class="muted small sc-day">${v.at ? `Checked ${esc(v.at)}, every minute in market hours. ` : ''}<b>Your rules:</b> 10–12 minutes after the open, NIFTY 0.5% or more up → top gainers (down → top losers), good-liquidity F&amp;O only; then the sector with the biggest gain (loss); then the stock about to cross, or just past, the green line (red for sells); the next 5-min candle must be wholly clear of the line; SL that candle's low (high); target 1:2; at 1:1 the SL moves to cost.
-      <b>How the desk reads them:</b> prices at 9:25 (the 9:20 candle's close), on each stock's futures; top 15; the strongest sector that has a stock in the top 15, and its stocks in the top 15 are watched; the lines are HTF-KLB's (last completed 4-hour candle's high / low: before 1:15 PM, yesterday's 1:15–3:30 candle); "crossed" = a 5-min candle that touched the line and closed past it; a candle touching it again is a new crossing; good liquidity = ₹200 crore and 5 lakh shares a day.
-      <b>Added:</b> entries 9:25 to 2:30 PM only; one trade a stock a day; a stop under 0.1% away is skipped; SL and target count on a touch (both in one candle = SL); still open at 3:15 = out; results in R after 0.05% costs. An alert comes when a trade starts, and when 1:1 is reached.</div>`;
-}
 // 📰 News: every F&O stock's news sorted into what moves it (order wins, results, upgrades, SEBI action...)
 async function loadRadar() {
   try { S.radar = await api('/api/newsradar'); } catch (e) { S.radar = {rows: [], error: e.message}; }
@@ -2458,7 +2408,6 @@ function renderScreener() {
   if (seg === 'news') { if (!S.radar) loadRadar(); renderRadar(el); return addBt(el, 'news'); }
   if (seg === 'index') { if (!S.index) loadIndex(); renderIndex(el); return addBt(el, 'index'); }
   if (seg === 'open') { if (!S.openb) loadOpenb(); return renderOpenb(el); }
-  if (seg === 'klbday') { if (!S.klbd) loadKlbDay(); return renderKlbDay(el); }
   if (!v) return;
   if (!v.ok) { el.innerHTML = `<div class="badbox">${esc(v.error || 'The scanner is not available.')}</div>`; return; }
   const st = v.status || '', bad = st === 'error' || v.overdue || st === 'scanning' || st === 'starting';
@@ -2547,7 +2496,7 @@ $('#scOut').onclick = e => {
 $('#scSeg').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   S.scSeg = b.dataset.v; try { localStorage.setItem('mt-scSeg2', S.scSeg); } catch (er) { /* private mode */ }
-  renderScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); if (S.scSeg === 'news') loadRadar(); if (S.scSeg === 'index') loadIndex(); if (S.scSeg === 'open') loadOpenb(); if (S.scSeg === 'klbday') loadKlbDay();
+  renderScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); if (S.scSeg === 'news') loadRadar(); if (S.scSeg === 'index') loadIndex(); if (S.scSeg === 'open') loadOpenb();
 };
 $('#scBody').onclick = async e => {
   if (e.target.closest('#rtScanNow')) {
@@ -2597,17 +2546,6 @@ $('#scBody').onclick = async e => {
     return;
   }
   if (e.target.closest('.ob-row details')) return;
-  const kds = e.target.closest('[data-kds]'), kdo = e.target.closest('[data-kdo]'), kdc = e.target.closest('[data-kdc]');
-  if (kds || kdo || kdc) {                                  // KLB Day: trade the stock or its option, or open the 5-min chart
-    const x = (S.kdList || [])[+(kds || kdo || kdc).dataset[kds ? 'kds' : kdo ? 'kdo' : 'kdc']]; if (!x) return;
-    if (kds) return openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.tgt), bt: 'klb',
-      note: `${x.sym} HTF-KLB Day: ${x.side === 'BUY' ? 'buy' : 'sell'} ~₹${px(x.entry)} · SL ₹${px(x.sl)} (the clear candle's ${x.side === 'BUY' ? 'low' : 'high'}) · target ₹${px(x.tgt)} (1:2) · at 1:1 move the SL to cost.`});
-    if (kdo && x.opt) return openTicket(x.opt.key, 'BUY', {sl: String(x.opt.sl), target: String(x.opt.t1),
-      note: `${x.opt.label}: buy ~₹${px(x.opt.entry)} · SL ₹${px(x.opt.sl)} · target ₹${px(x.opt.t1)} (when ${x.sym} is at ₹${px(x.entry)}).`});
-    if (x.key) return openInstrument(x.key, '5');
-    return;
-  }
-  if (e.target.closest('.kd-row details')) return;
   const ixo = e.target.closest('[data-ixo]');
   if (ixo) {                                                // Index: buy the at-the-money option at the setup's levels
     const r = (S.ixList || [])[+ixo.dataset.ixo], o = r && r.opt; if (!o) return;
@@ -2671,7 +2609,7 @@ $('#scBody').onclick = async e => {
   openTicket(x.key, x.side, {sl: String(x.sl), target: String(x.t1),
     note: `Screener: ${x.side === 'BUY' ? 'buy above' : 'sell below'} ₹${px(x.entry)} · SL ₹${px(x.sl)} · exit ${t}. Stop-loss and target 1 are filled in.`});
 };
-setInterval(() => { if (!document.hidden && S.tab === 'screener') { loadScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); if (S.scSeg === 'index') loadIndex(); if (S.scSeg === 'open') loadOpenb(); if (S.scSeg === 'klbday') loadKlbDay(); } }, 20000);
+setInterval(() => { if (!document.hidden && S.tab === 'screener') { loadScreener(); if (S.scSeg === 'best') loadBest(); if (S.scSeg === 'klb') loadKlbScan(); if (S.scSeg === 'retest') loadRetest(); if (S.scSeg === 'index') loadIndex(); if (S.scSeg === 'open') loadOpenb(); } }, 20000);
 
 async function loadQuick() {
   if (!qkUlsLoaded) {
@@ -2782,11 +2720,11 @@ $('#qkUl').onkeydown = e => { if (e.key === 'Enter') quickPlan((S.qk && S.qk.dir
 // ---- a tapped phone alert: open its screen and the card of that trade (/#retest/SBIN, /#orders/<id>) --------
 function route(hash) {
   const [h, arg] = String(hash || '').replace(/^#/, '').split('/').map(x => { try { return decodeURIComponent(x || ''); } catch (e) { return x || ''; } });
-  const seg = {klb: 'klb', retest: 'retest', sector: 'retest', news: 'news', best: 'best', index: 'index', open: 'open', klbday: 'klbday', intraday: 'intraday'}[h];
+  const seg = {klb: 'klb', retest: 'retest', sector: 'retest', news: 'news', best: 'best', index: 'index', open: 'open', intraday: 'intraday'}[h];
   S.focus = arg ? {kind: h, id: arg, until: Date.now() + 90000} : null;
   if (seg) {
     S.scSeg = seg; showTab('screener'); renderScreener();
-    ({klb: loadKlbScan, retest: loadRetest, news: loadRadar, best: loadBest, index: loadIndex, open: loadOpenb, klbday: loadKlbDay, intraday: loadScreener})[seg]();   // fresh: the alert is newer than the list
+    ({klb: loadKlbScan, retest: loadRetest, news: loadRadar, best: loadBest, index: loadIndex, open: loadOpenb, intraday: loadScreener})[seg]();   // fresh: the alert is newer than the list
   } else if (['watch', 'quick', 'screener', 'orders', 'positions', 'auto', 'insights', 'account'].includes(h)) {
     if (h === 'orders' && arg) { S.orderFilter = 'all'; $$('#orderFilter button').forEach(b => b.classList.toggle('on', b.dataset.f === 'all')); }
     showTab(h);
