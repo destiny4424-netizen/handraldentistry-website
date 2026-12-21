@@ -1669,9 +1669,22 @@ $("cuRead").onclick = async () => {
   if (file && file.size > 15 * 1024 * 1024) { $("cuReadStatus").textContent = "The PDF is over 15 MB."; return; }
   $("cuRead").disabled = true; $("cuReadStatus").textContent = file ? "Uploading…" : "Sending…";
   try {
-    let pdf = null;
-    if (file) pdf = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = bad; r.readAsDataURL(file); });
-    await cuPost("/api/custom/read", {filename: file ? file.name : "", pdf, text});
+    let upload = null;
+    if (file) {                    // in pieces under 1 MB: one big upload fails on phones and at the server's size limit
+      const SZ = 512 * 1024, n = Math.max(1, Math.ceil(file.size / SZ));
+      upload = Array.from(crypto.getRandomValues(new Uint8Array(8)), x => x.toString(16).padStart(2, "0")).join("");
+      for (let i = 0; i < n; i++) {
+        $("cuReadStatus").textContent = `Uploading ${Math.round(i / n * 100)}%…`;
+        const data = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || "");
+          r.onerror = bad; r.readAsDataURL(file.slice(i * SZ, (i + 1) * SZ)); });
+        for (let a = 0; ; a++) {     // a dropped piece is sent again (3 tries)
+          try { await cuPost("/api/custom/upload", {id: upload, i, n, data}); break; }
+          catch (e) { if (!(e instanceof TypeError) || a >= 2) throw e; await new Promise(r => setTimeout(r, 1500 * (a + 1))); }
+        }
+      }
+      $("cuReadStatus").textContent = "Sending to Claude…";
+    }
+    await cuPost("/api/custom/read", {filename: file ? file.name : "", upload, text});
     cuLoad();
   } catch (err) {
     $("cuReadStatus").className = "neg"; $("cuRead").disabled = false;
