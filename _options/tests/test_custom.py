@@ -241,6 +241,8 @@ class ServerSide(unittest.TestCase):
                 code, out = s.upload_part({"id": "abcdef12", "i": i, "n": len(parts), "data": base64.b64encode(p).decode()})
                 self.assertEqual(code, 200)
             self.assertEqual(s.upload_take("abcdef12"), (pdf, None))
+            self.assertEqual(s.upload_part({"id": "abcdef14", "i": "0", "n": "1"}, pdf[:100])[0], 200)   # plain bytes
+            self.assertEqual(s.upload_take("abcdef14"), (pdf[:100], None))
             self.assertIsNone(s.upload_take("abcdef12")[0])                         # used once
             s.upload_part({"id": "abcdef13", "i": 0, "n": 2, "data": "JVBE"})
             self.assertIn("didn't arrive", s.upload_take("abcdef13")[1])

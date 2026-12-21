@@ -850,7 +850,8 @@ UPLOADS = {}                                                  # upload id → {"
 UP_LOCK = threading.Lock()
 
 
-def upload_part(body):
+def upload_part(body, raw=None):
+    """One piece: JSON {id, i, n, data (base64)}, or the bytes themselves (raw) with id, i, n in the address."""
     uid, data = str(body.get("id") or ""), str(body.get("data") or "")
     try:
         i, n = int(body.get("i")), int(body.get("n"))
@@ -858,10 +859,11 @@ def upload_part(body):
         return 400, {"error": "Bad piece."}
     if not re.fullmatch(r"[0-9a-f]{8,32}", uid) or not 0 < n <= 40 or not 0 <= i < n:
         return 400, {"error": "Bad piece."}
-    try:
-        raw = base64.b64decode(data, validate=False)
-    except ValueError:
-        return 400, {"error": "The file couldn't be read."}
+    if raw is None:
+        try:
+            raw = base64.b64decode(data, validate=False)
+        except ValueError:
+            return 400, {"error": "The file couldn't be read."}
     with UP_LOCK:
         for k in [k for k, u in UPLOADS.items() if time.time() - u["t"] > 1800]:
             UPLOADS.pop(k, None)                              # abandoned uploads go after 30 minutes
@@ -2052,6 +2054,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/api/custom/upload" and self.headers.get("Content-Type", "").startswith("application/octet-stream"):
+            # a piece of a PDF as plain bytes, straight from the file (light on the phone's memory). Other sites can't
+            # send this type without asking first, like JSON.
+            if not self.allowed():
+                return self.send(403, {"error": "Only this computer can open the Options Lab."})
+            n = int(self.headers.get("Content-Length", 0))
+            if n > 900_000:
+                return self.send(400, {"error": "Bad piece."})
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            code, out = upload_part(q, self.rfile.read(n))
+            return self.send(code, out)
         try:
             body = self.json_body(22_000_000 if path == "/api/custom/read" else 900_000 if path == "/api/custom/upload"
                                   else 60000 if path == "/api/custom" else 10000)
