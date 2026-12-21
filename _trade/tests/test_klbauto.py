@@ -30,10 +30,10 @@ def session(day, upto, px=100.0, hi=100.2, lo=99.8):
 
 
 def long_day(cross=True):
-    """Yesterday flat at 100. Today's first hour 100-101 (green line 101 from 10:15). 10:15 closes 100.85 (0.15% below:
-    about to cross); 10:20 closes green at 101.3 above it (entry, stop 100.8, risk 0.5): target 102.3, 1:1 at 101.8."""
+    """Yesterday flat at 100. Today's first hour 100-100.75 (green line 100.75 from 10:15). 10:15 crosses it (low 100.6,
+    close 100.85); 10:20 stays wholly above it, low 100.8 (entry 101.3, stop 100.8, risk 0.5): target 102.3, 1:1 at 101.8."""
     bars = session(PREV, (15, 30))
-    first = session(DAY, (10, 15), px=100.5, hi=101.0, lo=100.0)
+    first = session(DAY, (10, 15), px=100.5, hi=100.75, lo=100.0)
     bars += first
     bars.append(bar(DAY, 10, 15, 100.7, 100.9, 100.6, 100.85))
     if cross:
@@ -45,7 +45,7 @@ def long_day(cross=True):
 
 def short_day():
     bars = session(PREV, (15, 30))
-    bars += session(DAY, (10, 15), px=99.5, hi=100.0, lo=99.0)
+    bars += session(DAY, (10, 15), px=99.5, hi=100.0, lo=99.25)
     bars.append(bar(DAY, 10, 15, 99.3, 99.4, 99.1, 99.15))
     bars.append(bar(DAY, 10, 20, 99.15, 99.2, 98.65, 98.7))
     return bars
@@ -55,7 +55,7 @@ class Lines(unittest.TestCase):
     def test_previous_hourly_candle(self):
         b = long_day()
         lv = klbauto.lines(b)
-        self.assertEqual(lv[-1], (101.0, 100.0))           # 10:20 is in the 10:15 hour: the 9:15 hour's high/low
+        self.assertEqual(lv[-1], (100.75, 100.0))           # 10:20 is in the 10:15 hour: the 9:15 hour's high/low
         i = next(i for i, x in enumerate(b) if x["t"] == ts(DAY, 9, 15))
         self.assertEqual(lv[i], (100.2, 99.8))             # 9:15 hour: yesterday's last hourly candle
 
@@ -64,13 +64,24 @@ class FindEntry(unittest.TestCase):
     def test_long_about_to_cross_then_green(self):
         sig, why = klbauto.find_entry(long_day(), "long")
         self.assertEqual(why, "")
-        self.assertEqual((sig["line"], sig["entry"], sig["stop"], sig["risk"]), (101.0, 101.3, 100.8, 0.5))
+        self.assertEqual((sig["line"], sig["entry"], sig["stop"], sig["risk"]), (100.75, 101.3, 100.8, 0.5))
         self.assertEqual((sig["setup"], sig["candle"]), ("10:15", "10:20"))
 
     def test_next_candle_must_be_green_above(self):
         sig, why = klbauto.find_entry(long_day(cross=False), "long")
         self.assertIsNone(sig)
         self.assertIn("green", why)
+
+    def test_next_candle_clear_of_the_line_any_colour(self):
+        """Owner, 22 Dec 2026: "independent of green or red" means the green / red LINE, not the candle's colour."""
+        b = long_day()
+        b[-1] = bar(DAY, 10, 20, 101.4, 101.45, 100.8, 101.0)       # a red candle, wholly above 100.75: taken
+        sig, why = klbauto.find_entry(b, "long")
+        self.assertEqual((why, sig["entry"], sig["stop"]), ("", 101.0, 100.8))
+        b[-1] = bar(DAY, 10, 20, 100.8, 101.35, 100.7, 101.3)       # a green candle that dips to the line: not taken
+        sig, why = klbauto.find_entry(b, "long")
+        self.assertIsNone(sig)
+        self.assertIn("wholly above the green line", why)
 
     def test_too_far_below(self):
         b = long_day()
@@ -92,14 +103,14 @@ class FindEntry(unittest.TestCase):
     def test_short_mirror(self):
         sig, why = klbauto.find_entry(short_day(), "short")
         self.assertEqual(why, "")
-        self.assertEqual((sig["line"], sig["entry"], sig["stop"]), (99.0, 98.7, 99.2))
+        self.assertEqual((sig["line"], sig["entry"], sig["stop"]), (99.25, 98.7, 99.2))
         self.assertIsNone(klbauto.find_entry(short_day(), "long")[0])
 
     def test_stop_too_tight_or_wide(self):
         b = long_day()
         b[-1] = dict(b[-1], l=101.28)
         self.assertIn("only", klbauto.find_entry(b, "long")[1])
-        b[-1] = dict(b[-1], l=99.0)
+        b[-1] = dict(b[-1], c=103.0, h=103.1, l=100.9)       # clear of the line, but 2% away
         self.assertIn("more than", klbauto.find_entry(b, "long")[1])
 
 
@@ -266,7 +277,7 @@ class Bot(unittest.TestCase):
         title, body, sym = self.alerts[0]
         self.assertIn("HTF-KLB (paper)", title)
         self.assertIn("LONG", title)
-        for want in ("NIFTY +0.70%", "leading sector", "green above the green line", "Entry 101.30", "SL 100.80 (candle low)",
+        for want in ("NIFTY +0.70%", "leading sector", "wholly above the green line", "Entry 101.30", "SL 100.80 (candle low)",
                      "Target 102.30 (1:2)", "At 1:1 (101.80) the stop moves to cost", "×500"):
             self.assertIn(want, body)
         b.tick()

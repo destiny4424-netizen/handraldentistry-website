@@ -1899,7 +1899,7 @@ function klbHtml(k) {
     <div class="card"><h3>The setup (the only one the auto-trader takes)</h3><p class="muted small" style="margin:0">
       From ${r.start} (10 min after the open): NIFTY up ${r.nifty}% or more → longs on the <b>top gainers</b>; down ${r.nifty}% or more → shorts on the <b>top losers</b>; in between it keeps checking.
       Good-volume F&amp;O stocks only, in the <b>sector moving most</b> that way. A stock just below or just above the <b>green line</b> (previous hourly high; <b>red line</b> = hourly low for shorts) on 5-minute candles;
-      the <b>next 5-minute candle must close green</b> above the line (red below it for shorts). Buys <b>1 lot of the ATM call</b> (put for shorts). Stop = that candle's low (high);
+      the <b>next 5-minute candle must stay wholly clear of the line</b>: its low above the green line (its high below the red line for shorts), whatever its colour. Buys <b>1 lot of the ATM call</b> (put for shorts). Stop = that candle's low (high);
       target <b>1:2</b>; at <b>1:1</b> the stop moves to cost. At most ${r.max_trades} trades a day, none after ${r.last_entry}, all out at ${r.square_off}. Stop and target are read on the stock's futures price.</p></div>
     ${watch ? `<div class="section-title">Last check ${esc(td.checked || '')}</div><div class="box small">${watch}</div>` : ''}
     <div class="section-title">HTF-KLB open trades</div><div class="list">${pos || '<div class="item muted">None.</div>'}</div>
