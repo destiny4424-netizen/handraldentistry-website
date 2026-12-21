@@ -308,7 +308,38 @@ Every manual order that **opened** a position had to follow four rules; closing 
      - did you follow your rules (yes / partly / no), what went well, one thing to fix tomorrow, and how you felt
    - The journal builds a streak of days. Kept in `rules.json` in the data folder.
 
-## Auto-trader (the Auto tab)
+## Auto-trader: HTF-KLB intraday (the only setup, from 22 Dec 2026)
+`klbauto.py`. The owner's setup, and the only one the auto-trader takes (the swing bot below takes no new trades;
+setting `only_klb` false brings it back). Its card is at the top of the Auto tab.
+
+- **When:** from 9:25 (10 minutes after the open), NIFTY's change from yesterday's close. +0.5% or more → longs on the
+  top gainers; −0.5% or less → shorts on the top losers; in between it keeps checking every tick.
+- **Which stock:** good-volume F&O stocks only (the Market tab's liquidity rule). The sector with the highest average
+  gain (lowest, for shorts), then that sector's stocks among the top gainers (losers); the next sector when it has none.
+- **The line:** HTF-KLB on 5-minute candles of the stock's futures: green = the previous hourly candle's high,
+  red = its low.
+- **Entry:** the setup candle closes at most 0.3% below the green line ("about to cross"), or above it with at most
+  3 candles above ("already crossed"). The next 5-minute candle must close green and above the line. Shorts are the
+  mirror (red line, red candle).
+- **Trade:** 1 lot of the stock's ATM call (put for shorts), on the nearest expiry at least 2 days away.
+- **Exits:** stop = that candle's low (high); target 1:2; at 1:1 the stop moves to cost; everything out at 15:15.
+  All are read on the futures price every ~20 s.
+- **Limits:** at most 2 trades a day, never the same stock twice, none after 14:30. A stop closer than 0.1% or
+  further than 1.5% isn't taken.
+- **Paper first:** starts on its own, on paper, with live option prices; nothing is sent to Dhan. Live needs
+  **Go live**, after 3:30 PM, typing LIVE (never on the demo). Live orders go through the desk's own order path
+  (daily loss limit applies; option "market" orders are sent as limits 3% past the price). Hands off doesn't block them.
+- **Day-wise backtest:** pick a day (or the last 1/5/10/20 sessions). It fetches 5-minute candles of every F&O
+  stock and NIFTY and replays the exact rules candle by candle. Each day shows NIFTY's side and when, the leading
+  sector, and every trade: setup and entry candles, line, entry, stop, target, exit, R, and the option result as an
+  estimate (half the stock's points × lot, less ₹40). A candle touching both stop and target counts as the stop.
+  The result is kept in `klbauto-backtest.json`.
+- State: `klbauto.json` in the data folder. Tests: `tests/test_klbauto.py`.
+
+## Auto-trader (the Auto tab): the old swing bot
+Folded away under "Old swing bot" on the Auto tab: it takes no new trades while HTF-KLB is the only setup, but still
+looks after any positions it has open.
+
 It trades for you, within hard limits. It is built for ₹1.5 lakh of capital, the top one or two setups only,
 and MTF.
 
