@@ -21,6 +21,8 @@ MODEL = "claude-opus-5-5"
 MAX_TOKENS = 32000
 MAX_PDF = 15 * 1024 * 1024
 VENV = os.environ.get("OPT_PYLIB_VENV", "/opt/index-options/venv")
+# Video Notes' own folder already has the package (it reads videos with Claude), so it is the second place to look.
+VENVS = [p for p in (VENV, os.environ.get("OPT_PYLIB_VENV2", "/opt/video-notes/venv")) if p]
 
 
 class ReadError(Exception):
@@ -76,20 +78,37 @@ them in assumptions. Keep to at most 8 conditions. Times are IST."""
 
 
 def _sdk():
+    """The anthropic package: installed for this Python, else from this app's own folder, else from Video Notes'.
+    A folder's packages go first on the path: older copies of the same packages from the system (apt) would
+    otherwise be picked up and break the import."""
     try:
         import anthropic                                      # noqa: F401
         return anthropic
     except ImportError:
         pass
-    for p in sorted(glob.glob(os.path.join(VENV, "lib", "python3*", "site-packages"))):
-        if p not in sys.path:
-            sys.path.append(p)
-    try:
-        import anthropic
-        return anthropic
-    except ImportError:
-        raise ReadError("The Claude package isn't installed on the server yet. The updater installs it within "
-                        "5 minutes; try again then.") from None
+    why = "not found"
+    for venv in VENVS:
+        paths = [p for p in sorted(glob.glob(os.path.join(venv, "lib", "python3*", "site-packages")))
+                 if os.path.isdir(os.path.join(p, "anthropic"))]
+        if not paths:
+            continue
+        before = set(sys.modules)
+        for p in paths:
+            if p in sys.path:
+                sys.path.remove(p)
+            sys.path.insert(0, p)
+        try:
+            import anthropic
+            return anthropic
+        except Exception as e:                                 # a half-loaded try must not spoil the next folder
+            why = f"{type(e).__name__}: {e}"[:200]
+            for m in set(sys.modules) - before:
+                sys.modules.pop(m, None)
+            for p in paths:
+                if p in sys.path:
+                    sys.path.remove(p)
+    raise ReadError("The Claude package isn't installed on the server yet. The updater installs it within "
+                    f"5 minutes; try again then. ({why})")
 
 
 def pdf_ok(data):

@@ -867,8 +867,10 @@ def upload_part(body, raw=None):
     with UP_LOCK:
         for k in [k for k, u in UPLOADS.items() if time.time() - u["t"] > 1800]:
             UPLOADS.pop(k, None)                              # abandoned uploads go after 30 minutes
+        if uid not in UPLOADS and len(UPLOADS) >= 5:         # tries that never finished make room for a new one
+            UPLOADS.pop(min(UPLOADS, key=lambda k: UPLOADS[k]["t"]), None)
         u = UPLOADS.setdefault(uid, {"n": n, "parts": {}, "t": time.time()})
-        if u["n"] != n or len(UPLOADS) > 5:
+        if u["n"] != n:
             return 400, {"error": "Bad piece."}
         u["parts"][i] = raw
         u["t"] = time.time()

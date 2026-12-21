@@ -247,6 +247,11 @@ class ServerSide(unittest.TestCase):
             s.upload_part({"id": "abcdef13", "i": 0, "n": 2, "data": "JVBE"})
             self.assertIn("didn't arrive", s.upload_take("abcdef13")[1])
             self.assertEqual(s.upload_part({"id": "../x", "i": 0, "n": 1, "data": ""})[0], 400)
+            for k in range(7):                                                     # unfinished tries never block a new one
+                self.assertEqual(s.upload_part({"id": f"dead000{k}", "i": 0, "n": 3}, b"%PDF")[0], 200)
+            self.assertEqual(s.upload_part({"id": "abcdef15", "i": "0", "n": "1"}, pdf[:50])[0], 200)
+            self.assertEqual(s.upload_take("abcdef15"), (pdf[:50], None))
+            self.assertLessEqual(len(s.UPLOADS), 5)
             # deleting
             code, out = s.custom_change({"action": "delete", "id": sid}, "NIFTY")
             self.assertEqual((code, out["strategies"]), (200, []))

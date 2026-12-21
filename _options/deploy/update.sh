@@ -53,14 +53,20 @@ ensure_packages() {
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-cryptography >/dev/null 2>&1 \
       || log "Could not install python3-cryptography yet; will try again in 5 minutes."
   fi
-  local venv=/opt/index-options/venv
+  local venv=/opt/index-options/venv out
   [ -x "$venv/bin/python" ] && "$venv/bin/python" -c 'import anthropic' 2>/dev/null && return 0
+  # Video Notes' folder already has it; the app uses that one until its own is ready.
   log "Installing the Claude package (reading strategy PDFs)"
   python3 -c 'import ensurepip' 2>/dev/null \
     || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv >/dev/null 2>&1
-  { [ -x "$venv/bin/pip" ] || python3 -m venv "$venv" >/dev/null 2>&1; } \
-    && "$venv/bin/pip" install --quiet anthropic >/dev/null 2>&1 \
-    || log "Could not install the Claude package yet; will try again in 5 minutes."
+  # A folder left half-made (no pip, e.g. made before python3-venv was installed) is made again.
+  [ -x "$venv/bin/pip" ] || { rm -rf "$venv"; python3 -m venv "$venv" >/dev/null 2>&1; }
+  if [ -x "$venv/bin/pip" ] && out=$("$venv/bin/pip" install --quiet anthropic 2>&1); then
+    chmod -R a+rX "$venv"
+    log "Claude package installed."
+  else
+    log "Could not install the Claude package yet; will try again in 5 minutes. ${out:-python3 -m venv failed}" | tail -c 400
+  fi
 }
 
 # Video Notes' Claude key, for reading strategy PDFs here too. Its settings are readable only by its own user, so this

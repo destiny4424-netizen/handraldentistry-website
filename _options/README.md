@@ -159,7 +159,9 @@ At the top of the Backtest tab, switch from **Built-in strategies** to **My stra
     **the same key as Video Notes**: the updater copies Video Notes' key into this app's data folder
     (`claude-key.shared`, readable only by the app) and keeps it in step every 5 minutes; else `ANTHROPIC_API_KEY`. Anyone with the app's address
     can use the saved key to read PDFs (not see it).
-  - The updater installs the `anthropic` package in `/opt/index-options/venv` by itself.
+  - The updater installs the `anthropic` package in `/opt/index-options/venv` by itself. Until that is ready (or if it
+    fails), the app uses the copy Video Notes already has in `/opt/video-notes/venv`. If neither works, the message
+    says why.
 - **🎬 From Video Notes** (same panel, `GET /api/videonotes`, `POST /api/custom/read {video}`): pick a video's notes or a
   playlist's guide from the Video Notes app and Claude reads them like a PDF, with no PDF or copying. The server reads
   them from Video Notes on the same droplet (`OPT_VIDEO_NOTES`, default `http://127.0.0.1:3100`). A playlist sends its guide
