@@ -139,14 +139,15 @@ healthy() {
 # The web address must point at the app's port (kept in step if the port ever changes).
 fix_caddy() {
   [ -f "$SITE" ] || return 0
-  grep -q "reverse_proxy 127.0.0.1:$PORT\$" "$SITE" && return 0
+  # Strategy PDFs (up to 15 MB, sent as text) need uploads up to 25 MB; the address used to allow only 1 MB.
+  grep -q "reverse_proxy 127.0.0.1:$PORT\$" "$SITE" && ! grep -qE "max_size 1MB" "$SITE" && return 0
   cp "$SITE" "$SITE.bak"
-  sed -i -E "s#reverse_proxy 127\.0\.0\.1:[0-9]+#reverse_proxy 127.0.0.1:$PORT#" "$SITE"
+  sed -i -E "s#reverse_proxy 127\.0\.0\.1:[0-9]+#reverse_proxy 127.0.0.1:$PORT#; s#max_size 1MB#max_size 25MB#" "$SITE"
   if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
-    systemctl reload caddy && log "Web address now points at the app on port $PORT."
+    systemctl reload caddy && log "Web address updated (port $PORT, uploads up to 25 MB)."
   else
     mv "$SITE.bak" "$SITE"
-    log "Could not switch the web address to port $PORT (Caddy config invalid); left it as it was."
+    log "Could not update the web address (Caddy config invalid); left it as it was."
   fi
 }
 
