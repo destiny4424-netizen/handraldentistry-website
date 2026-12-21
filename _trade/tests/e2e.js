@@ -454,6 +454,19 @@ function check(ok, what) {
   // auto-trader: the edge check runs, the bot starts on paper, and hands-off blocks a manual buy
   await page.click('#tabs button[data-tab="account"]'); await page.click('.acc-links [data-go="auto"]');
   await page.waitForSelector('#auto .pnl-card');
+  check((await page.textContent('#klbCard')).includes('PAPER') && (await page.textContent('#klbCard')).includes('RUNNING'),
+        'HTF-KLB bot is on, on paper, by itself');
+  check((await page.textContent('#auto')).includes('the only one the auto-trader takes'), 'HTF-KLB setup explained');
+  check(await page.$eval('#kbLive', b => b.disabled), 'HTF-KLB: no live on the demo account');
+  await page.selectOption('#kbLast', '5');
+  await page.click('#kbBtLast');
+  await page.waitForFunction(() => /trades? in 5 sessions/.test((document.querySelector('#kbBt') || {}).textContent || ''), null, {timeout: 120000});
+  check((await page.$$('#kbDays .kb-day')).length === 5, 'HTF-KLB day-wise backtest: one box per session');
+  const kbBad = await apiPost('/api/auto/klb-backtest', {day: '2026-12-19'});
+  check(/weekend/.test(kbBad.error || ''), 'day-wise backtest refuses a weekend');
+  await shot('14a-klb');
+  check(!(await page.isVisible('#auStart')), 'old swing bot folded away');
+  await page.click('#auSwing summary');
   check((await page.textContent('#auto')).includes('PAPER'), 'auto-trader starts in paper mode');
   await page.waitForFunction(() => /PASSED|NO EDGE YET/.test(document.querySelector('#auto').textContent), null, {timeout: 60000});
   check(true, 'backtest edge check ran');

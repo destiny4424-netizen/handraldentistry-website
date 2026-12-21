@@ -37,7 +37,9 @@ import swing                                            # noqa: E402  (the scann
 IST = timezone(timedelta(hours=5, minutes=30))
 DEFAULTS = {"capital": 150000, "risk_pct": 1.0, "max_positions": 2, "max_new_per_day": 2,
             "min_score": None, "per_trade_cap_x": 1.0, "total_cap_x": 2.0, "max_drawdown_pct": 8.0,
-            "paper_sessions_required": 10, "cost_pct": 0.25, "mtf_interest_day_pct": 0.04, "hands_off": True}
+            "paper_sessions_required": 10, "cost_pct": 0.25, "mtf_interest_day_pct": 0.04, "hands_off": True,
+            "only_klb": True}                            # owner, 20 Dec 2026: the HTF-KLB setup (klbauto.py) is the only one
+
 HIST_DAYS = 720                                          # calendar days of daily candles kept per stock (about 2 years)
 WINDOW = 130                                             # sessions passed to swing.analyse (live and backtest)
 SCORES = [0, 50, 55, 60, 65, 70]
@@ -502,7 +504,7 @@ class AutoTrader:
 
     def signal(self):
         """15:10: today's best 1-2 swing buys."""
-        if not self.s["armed"] or self.s["halted"]:
+        if not self.s["armed"] or self.s["halted"] or self.cfg()["only_klb"]:
             return
         c = self.cfg()
         if not self.hist:
@@ -546,7 +548,16 @@ class AutoTrader:
         for p in self.s["positions"]:
             if p.get("stop_kind") == "day" and self.s["mode"] == "live":
                 self._place_stop(p)
-        if not self.s["armed"] or self.s["halted"]:
+        if self.cfg()["only_klb"] and self.s["setups"]:
+            self.log("HTF-KLB is the only setup now: the waiting swing setups were dropped (open positions are still looked after).")
+            for st in self.s["setups"]:
+                if st.get("order") and self.s["mode"] == "live":
+                    try:
+                        self.D.cancel_order(st["order"])
+                    except Exception:
+                        pass
+            self.s["setups"] = []
+        if not self.s["armed"] or self.s["halted"] or self.cfg()["only_klb"]:
             return
         c = self.cfg()
         keep = []
