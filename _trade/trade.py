@@ -54,7 +54,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "22 Dec 2026 · HTF-KLB bot: next candle clear of the line"
+VERSION = "22 Dec 2026 · HTF-KLB on 1-hour lines (bot and Screener)"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1328,7 +1328,7 @@ def klb_alert(rows, released=False):
     lines = []
     for i, r in enumerate(rows[:6]):
         lines.append(f"{'★ ' if r.get('strong') else ''}{r['sym']} {'▲ LONG' if r['side'] == 'BUY' else '▼ SHORT'} {r['entry']:,.2f} · "
-                     f"SL {r['sl']:,.2f} · TP {r['tgt']:,.2f} (1:{r['rr']:.1f}) · "
+                     f"SL {r['sl']:,.2f} · TP {r['tgt']:,.2f} (1:{r['rr']:.1f}, SL to cost at 1:1) · "
                      + " ".join(("✓" if x["ok"] else "✗") + x["name"] for x in r.get("checks") or [] if x["ok"] is not None))
         lines += [r["odds_line"]] if r.get("odds_line") else []
         lines += opt_lines([r], 1) if i < 3 else []

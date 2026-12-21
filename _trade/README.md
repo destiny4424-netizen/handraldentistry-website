@@ -163,6 +163,15 @@ options shown under its chart). It needs the Dhan Data API subscription.
   Tap one to open that stock on the 15m chart. A new signal on the candle that just closed sends a phone alert
   (Account → Notifications → "HTF-KLB signals"). ⚙ on any chart saves the inputs on the server, so the chart and
   the scan always use the same ones; changing them re-checks the same candles at once.
+  - **Since 22 Dec 2026 (owner: "go for 1 hour in both bot and screener"):** the list uses the **1-hour** lines and
+    the HTF-KLB bot's rules (`klbauto.screen`, the bot's own `find_entry` and `follow`) instead of the indicator's
+    plan: a candle about to cross the line (within 0.3%) or just past it (3 candles at most), then the next candle
+    wholly clear of the line (its low above the green line); entry at its close, SL its low (high), target 1:2, SL to
+    cost at 1:1, out at 3:15; a stop under 0.1% or over 1.5% away is skipped; entries until 2:30 PM, one a side a
+    stock a day; R after 0.0472% costs a side. (With 1-hour lines the indicator's plan, target 1× the hourly ATR with
+    R:R 7–9, would refuse every crossing: about 1:1.3.) Everything below (volume, once a day, score, track record,
+    alerts) is unchanged; 1R in the track record is now the trade's own stop. The ⚙ inputs only change the chart's
+    HTF-KLB panel now, and the list sets the chart's higher timeframe to 1h.
   - **Good volume only:** a stock is listed only if, from its own 15-minute candles (the earlier sessions in the
     12 days), it trades ₹200 crore and 5 lakh shares a day on average and today is at 0.8× its usual pace for the
     time of day or more (the Market's "good volume" rule; the header says how many were left out).
@@ -792,8 +801,8 @@ The owner asked to "keep [a backtest] button on all strategies so that we can im
 
 - **Retest ✓:** every good-volume F&O stock's 15-minute candles (the scanner's copy, about 20 days), replayed session by session with `retest.scan`.
   - Results are grouped by level (PDH, PDL, PWH…, crosses), buys/sells, and entry before or after noon.
-- **HTF-KLB:** the indicator's own trades with the saved settings, and again with the retest switch flipped.
-  - Your settings only take R:R 7–9, so signals are rare. An extra row trades every first close past the green or red line each day (1.5 ATR stop on a close, 2R target).
+- **HTF-KLB:** the Screener list's own trades (since 22 Dec 2026: 1-hour lines and the HTF-KLB bot's rules, `klbauto.screen`).
+  - An extra row trades every first close past the green or red line each day (1.5 ATR stop on a close, 2R target), to compare.
 - **📈 Index:** about 60 sessions of NIFTY and BANK NIFTY 5-minute candles. `indexsetup.analyse` runs at 3:30 of each past session, and every setup that confirmed and ended is counted.
   - Results are grouped by index, setup, confluence, odds grade and side.
 - **📰 News:** every story the desk kept, traded the News tab's way on the first session after it (big or medium news, plan level, only after its retest holds).

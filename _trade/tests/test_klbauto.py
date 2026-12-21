@@ -160,6 +160,36 @@ def nifty_day(move):
     return b
 
 
+class Screen(unittest.TestCase):
+    """The Screener's HTF-KLB list on the bot's rules (owner, 22 Dec 2026: 1-hour lines in both)."""
+    def test_signal_then_target(self):
+        b = long_day() + [bar(DAY, 10, 25, 101.3, 101.9, 101.2, 101.8), bar(DAY, 10, 30, 101.8, 102.4, 101.7, 102.3)]
+        res = klbauto.screen(b, step=300)
+        self.assertEqual(len(res["trades"]), 1)
+        t = res["trades"][0]
+        self.assertEqual((t["dir"], t["entry"], t["stop0"], t["tgt"], t["rr"], t["status"], t["level"]),
+                         (1, 101.3, 100.8, 102.3, 2.0, "TARGET", 100.75))
+        self.assertAlmostEqual(t["r"], 2.0 - 2 * 0.0472 / 100 * 101.3 / 0.5, places=2)
+        sig = [x for x in res["crosses"] if x["why"] == "signal"]
+        self.assertEqual([x["i"] for x in sig], [t["i"]])
+        self.assertEqual(b[t["i"]]["t"], ts(DAY, 10, 20))             # the clear candle
+        crossing = [x for x in res["crosses"] if x["why"] != "signal" and x["dir"] == 1]
+        self.assertEqual(b[crossing[0]["i"]]["t"], ts(DAY, 10, 15))  # the 10:15 candle crossed the line
+
+    def test_open_today_and_cost(self):
+        res = klbauto.screen(long_day(), step=300)
+        self.assertEqual((res["trades"][0]["status"], res["trades"][0]["r"]), ("OPEN", None))
+        b = long_day() + [bar(DAY, 10, 25, 101.3, 101.85, 101.4, 101.6), bar(DAY, 10, 30, 101.6, 101.6, 101.2, 101.25)]
+        t = klbauto.screen(b, step=300)["trades"][0]
+        self.assertEqual((t["status"], t["stop"]), ("COST", 101.3))
+        self.assertLess(t["r"], 0)
+
+    def test_crossing_that_touches_again_is_not_a_signal(self):
+        res = klbauto.screen(long_day(cross=False), step=300)
+        self.assertEqual(res["trades"], [])
+        self.assertIn("wholly above the green line", [x for x in res["crosses"] if x["dir"] == 1][0]["why"])
+
+
 class ReplayDay(unittest.TestCase):
     def data(self):
         aaa = long_day() + [bar(DAY, 10, 25, 101.3, 101.9, 101.2, 101.8), bar(DAY, 10, 30, 101.8, 102.4, 101.7, 102.3)]
