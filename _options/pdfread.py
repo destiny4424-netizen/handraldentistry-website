@@ -34,8 +34,8 @@ the Indian index NIFTY 50 or BANK NIFTY, using only the building blocks below. R
 and tables in the PDF.
 
 The backtester trades the index price itself (per futures lot), on candles of 5, 10, 15, 30 or 60 minutes built from \
-5-minute candles, 09:15 to 15:30 IST. The index has no volume, so volume rules can't be tested; the day's average \
-price (typical price averaged over the day's candles) stands in for VWAP.
+5-minute candles, 09:15 to 15:30 IST. The same strategy can also be run on stocks (as intraday shares). The index has no \
+volume: there VWAP is the day's average typical price and volume rules are skipped; on stocks both use real volume.
 
 Answer with ONE JSON object and nothing else:
 {
@@ -50,7 +50,7 @@ Answer with ONE JSON object and nothing else:
     "entry": {"mode": "close"|"break", "valid": candles, "from": "HH:MM", "until": "HH:MM"},
     "stop": {"type": "points"|"pct"|"atr"|"signal"|"swing"|"ema", "value": number, "n": candles, "period": ema, "buffer": points, "min_risk": points or 0, "max_risk": points or 0},
     "target": {"type": "r"|"points"|"pct"|"none", "value": number},
-    "manage": {"breakeven_r": R or 0, "trail": "none"|"ema"|"candle", "trail_period": ema},
+    "manage": {"breakeven_r": R or 0, "trail": "none"|"ema"|"candle"|"supertrend", "trail_period": ema},
     "session": {"square_off": "HH:MM", "max_trades": number}
   }
 }
@@ -58,14 +58,29 @@ Answer with ONE JSON object and nothing else:
 Conditions (write them for the BUY side when side is "both"; the backtester mirrors them for sells: above/below, \
 high/low, green/red, up/down swap and RSI 60 becomes 40. For a short-only setup, set side "short" and write them as \
 the short rules):
-- {"kind": "price_ema", "period": n, "op": "above"|"below", "price": "close"|"low"|"high"}  (price "low" + "above" = the whole candle is above the EMA)
-- {"kind": "ema_cross", "fast": n, "slow": n, "dir": "up"|"down", "within": candles}  (fast crossed slow on this candle, or within the last N)
-- {"kind": "ema_order", "periods": [9, 21, 50], "dir": "up"|"down"}  (up = shortest EMA on top: 9 > 21 > 50)
-- {"kind": "ema_slope", "period": n, "dir": "up"|"down", "bars": candles}
-- {"kind": "breakout", "level": "pdh"|"pdl"|"pdc"|"orh"|"orl"|"dayhigh"|"daylow"|"nhigh"|"nlow", "dir": "up"|"down", "mode": "cross"|"beyond", "n": candles (nhigh/nlow), "minutes": opening-range minutes (orh/orl), "buffer": points}
-  (pdh/pdl/pdc = previous day's high/low/close; orh/orl = opening range; dayhigh/daylow = day's high/low before this candle; nhigh/nlow = high/low of the previous N candles. "cross" = closes past it on this candle; "beyond" = is past it)
+Moving averages take "ma": "ema"|"sma" (default "ema").
+- {"kind": "price_ema", "period": n, "op": "above"|"below", "price": "close"|"low"|"high", "ma": ...}  (price "low" + "above" = the whole candle is above the average)
+- {"kind": "ema_cross", "fast": n, "slow": n, "dir": "up"|"down", "within": candles, "ma": ...}  (fast crossed slow on this candle, or within the last N)
+- {"kind": "ema_order", "periods": [9, 21, 50], "dir": "up"|"down", "ma": ...}  (up = shortest on top: 9 > 21 > 50)
+- {"kind": "ema_slope", "period": n, "dir": "up"|"down", "bars": candles, "ma": ...}
+- {"kind": "breakout", "level": "pdh"|"pdl"|"pdc"|"orh"|"orl"|"dayhigh"|"daylow"|"nhigh"|"nlow"|"pwh"|"pwl"|"pivot"|"r1"|"s1"|"r2"|"s2"|"cpr_top"|"cpr_bottom", "dir": "up"|"down", "mode": "cross"|"beyond", "n": candles (nhigh/nlow), "minutes": opening-range minutes (orh/orl), "buffer": points}
+  (pdh/pdl/pdc = previous day's high/low/close; pwh/pwl = previous week's high/low; pivot/r1/s1/r2/s2 = classic floor pivots and cpr_top/cpr_bottom = the Central Pivot Range, all from the previous day; orh/orl = opening range; dayhigh/daylow = day's high/low before this candle; nhigh/nlow = high/low of the previous N candles. "cross" = closes past it on this candle; "beyond" = is past it)
+- {"kind": "fib", "dir": "up"|"down", "ratio": "0.236"|"0.382"|"0.5"|"0.618"|"0.786"|"zone", "swing": "pdr"|"today"|"nswing", "mode": "bounce"|"hold", "n": candles}
+  (Fibonacci retracement of the previous day's range, the day's range so far, or the last n candles' swing. dir up = a pullback in an up move: "bounce" = the candle's low reaches the level and it closes back above it; "hold" = closes above it. "zone" = dips into 0.5-0.618 and closes back above 0.5)
+- {"kind": "vwap", "op": "above"|"below", "mode": "side"|"cross"|"bounce"}  (side = closes above/below VWAP; cross = crosses it on this candle; bounce = touches it and closes back)
 - {"kind": "rsi", "period": n, "op": "above"|"below", "value": 1-99}
-- {"kind": "vwap", "op": "above"|"below"}
+- {"kind": "macd", "fast": 12, "slow": 26, "signal": 9, "dir": "up"|"down", "mode": "cross"|"above"|"zero"|"zero_cross"|"hist", "within": candles}
+  (cross = MACD line crosses its signal line; above = line above signal; zero = line above zero; zero_cross = crosses zero; hist = histogram rising)
+- {"kind": "supertrend", "period": 10, "mult": 3, "dir": "up"|"down", "mode": "trend"|"flip", "within": candles}  (trend = price on that side of it; flip = it turned that way)
+- {"kind": "bollinger", "period": 20, "std": 2, "dir": "up"|"down", "mode": "breakout"|"bounce"|"middle"|"squeeze", "n": candles}
+  (breakout = closes outside the upper band (up); bounce = touches the lower band and closes back inside (up); middle = closes above the middle band; squeeze = band width the narrowest of the last n candles)
+- {"kind": "stoch", "k": 14, "d": 3, "smooth": 3, "op": "cross_up"|"cross_down"|"above"|"below", "value": 0-100}  (cross_up with value 20 = %K crosses above %D from below 20; value 0 = anywhere)
+- {"kind": "adx", "period": 14, "op": "above"|"below", "value": 25, "di": "up"|"down"|"any"}  (di up = +DI above -DI)
+- {"kind": "volume", "mult": 1.5, "n": 20}  (volume at least mult x the average of the last n candles; stocks only)
+- {"kind": "pattern", "name": "engulfing"|"hammer"|"morning_star"|"piercing"|"three_soldiers"|"inside_break"|"marubozu"|"tweezer"|"doji", "dir": "up"|"down"}
+  (candlestick patterns, dir up = the bullish one: hammer/pin bar, morning star, piercing line, three white soldiers, tweezer bottom; down = shooting star, evening star, dark cloud cover, three black crows, tweezer top)
+- {"kind": "chart", "name": "double_bottom"|"range_breakout"|"triangle"|"flag"|"hh_hl", "dir": "up"|"down", "n": look-back candles, "tol": percent}
+  (double_bottom = two lows within tol% and a close above the neckline (down = double top); range_breakout = a box no taller than tol% of price, then a close out of it; triangle = lower highs and higher lows, then a close out; flag = a sharp pole then a small pullback, then a close out; hh_hl = higher highs and higher lows)
 - {"kind": "candle", "color": "green"|"red"|"any", "body_pct": 0-100}  (body as % of the candle's range)
 - {"kind": "streak", "color": "green"|"red", "count": 2-10}  (this and the previous candles, same day)
 - {"kind": "gap", "dir": "up"|"down", "pct": percent}  (the day's open vs the previous close)
@@ -74,7 +89,8 @@ Entry "close" = at the signal candle's close. "break" = a stop order at the sign
 filled if one of the next "valid" candles reaches it. Stops: "signal" = past the signal candle (+buffer); "swing" = \
 past the lowest low (highest high) of the last n candles; "ema" = past EMA period; "atr" = value × ATR 14. Target "r" = \
 value × the risk. Prefer the document's own numbers; when it gives none, choose common, reasonable values and list \
-them in assumptions. Keep to at most 8 conditions. Times are IST."""
+them in assumptions. Keep to at most 8 conditions. Times are IST. Volume and VWAP rules can be used (they are tested \
+on stocks); only list them as not testable if they need something else, such as delivery data or open interest."""
 
 
 def _sdk():
