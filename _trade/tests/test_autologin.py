@@ -7,6 +7,8 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -71,7 +73,8 @@ class Desk(unittest.TestCase):
         trade.DHAN_AUTH = AUTH
         trade.sync = lambda *a, **k: None
         trade.login_alert = lambda t, b: self.alerts.append((t, b))
-        trade.AUTO.update(last_try=0.0, next_ok=0.0, window=None, stop="", note="", warned=None, checked=None)
+        trade.AUTO.update(last_try=0.0, next_ok=0.0, window=None, stop="", note="", warned=None, checked=None,
+                          renew_at=0.0, no_renew=None)
         trade.save_settings(client_id=mockdhan.CLIENT, access_token=mockdhan.TOKEN, dhan_pin=None, dhan_totp=None)
         trade.D.client_id, trade.D.token, trade.D.rejected = mockdhan.CLIENT, mockdhan.TOKEN, None
 
@@ -118,6 +121,55 @@ class Desk(unittest.TestCase):
         trade.dhan_token_check()
         self.assertEqual(len(self.alerts), 1)
         self.assertIn("Paste a new one", trade.STATUS["token_note"])
+
+
+class NoRenewForTotpTokens(Desk):
+    """Owner, 22 Dec 2026: "Renewing failed ... Renewal of token not allowed for this token type". Dhan doesn't renew
+    tokens made with the PIN + TOTP: with automatic login on the desk logs in again instead of renewing."""
+    def expiring(self, secs, at=None):
+        base = at.timestamp() if at else time.time()
+        p = [mock.patch.object(trade.dhanlib, "token_expiry", lambda tok: base + secs if tok == mockdhan.TOKEN
+                               else base + 86400),
+             mock.patch.object(trade.D, "renew", mock.Mock(side_effect=dhan.DhanError(
+                 'Dhan said no. Dhan says: {"errorCode":"INVALID_REQUEST",'
+                 '"errorMessage":"Renewal of token not allowed for this token type"}', status=400)))]
+        if at:
+            p.append(mock.patch.object(trade, "now", lambda: at))
+        for x in p:
+            x.start()
+            self.addCleanup(x.stop)
+        return p[1].new
+
+    def test_auto_login_on_never_renews_and_logs_in_in_the_last_hour(self):
+        trade.save_settings(dhan_pin=mockdhan.PIN, dhan_totp=mockdhan.TOTP_KEY)
+        renew = self.expiring(3 * 3600, datetime(2026, 12, 22, 15, 5, tzinfo=trade.IST))
+        trade.dhan_token_check()
+        self.assertEqual((renew.call_count, trade.D.token), (0, mockdhan.TOKEN))   # 3 hours left: nothing yet
+        self.assertNotIn("Renewing failed", trade.STATUS["token_note"] or "")
+        renew2 = self.expiring(40 * 60, datetime(2026, 12, 22, 15, 5, tzinfo=trade.IST))
+        trade.dhan_token_check()
+        self.assertEqual(renew2.call_count, 0)
+        self.assertNotEqual(trade.D.token, mockdhan.TOKEN)                         # a fresh token by itself
+        self.assertIn("automatically", trade.STATUS["token_note"])
+        trade.D.funds()
+
+    def test_fresh_token_before_the_market_when_it_would_run_out_in_the_session(self):
+        trade.save_settings(dhan_pin=mockdhan.PIN, dhan_totp=mockdhan.TOTP_KEY)
+        self.expiring(5 * 3600, datetime(2026, 12, 22, 8, 50, tzinfo=trade.IST))   # would stop at ~1:50 PM
+        trade.dhan_token_check()
+        self.assertNotEqual(trade.D.token, mockdhan.TOKEN)
+        self.assertIn("fresh token for the day", trade.STATUS["token_note"])
+
+    def test_auto_login_off_says_so_once_without_dhans_error(self):
+        renew = self.expiring(3 * 3600, datetime(2026, 12, 22, 15, 5, tzinfo=trade.IST))
+        trade.dhan_token_check()
+        note = trade.STATUS["token_note"]
+        self.assertIn("doesn't renew this kind of token", note)
+        self.assertIn("automatic login", note)
+        self.assertNotIn("INVALID_REQUEST", note)
+        trade.AUTO["renew_at"] = 0.0
+        trade.dhan_token_check()
+        self.assertEqual(renew.call_count, 1)                                      # not asked again for this token
 
 
 if __name__ == "__main__":
