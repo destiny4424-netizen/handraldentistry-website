@@ -54,7 +54,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "22 Dec 2026 · HTF-KLB on 1-hour lines (bot and Screener)"
+VERSION = "22 Dec 2026 · Sector surge alerts only in market hours"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1305,9 +1305,21 @@ def retest_alert(rows, released=False):
 
 
 def surge_alert(groups):
-    """A whole group of F&O stocks moving together on heavy volume (sector surge): one alert with the leaders."""
+    """A whole group of F&O stocks moving together on heavy volume (sector surge): one alert with the leaders.
+    Only in market hours and only today's surges, once a group and direction a day even across restarts (owner,
+    22 Dec 2026: the desk's start-up scan re-sent Monday's Defence surge after midnight, at every update)."""
     if not ALERTS:
         return
+    t = now()
+    if t.weekday() >= 5 or not (9, 15) <= (t.hour, t.minute) < (15, 30):
+        return
+    today = t.strftime("%Y-%m-%d")
+    seen = _ob_json("surge_alerts.json") or {}
+    sent = seen.get(today) or []
+    groups = [g for g in groups if g.get("day", today) == today and f"{g['group']}|{g['side']}" not in sent]
+    if not groups:
+        return
+    _ob_json("surge_alerts.json", {today: sent + [f"{g['group']}|{g['side']}" for g in groups]})   # today's only
     lines = []
     for g in groups[:4]:
         lines.append(f"{'🚀' if g['side'] == 'BUY' else '🔻'} {g['group']} {g['pct']:+.1f}% · {g['with']} of {g['n']} "

@@ -3,8 +3,10 @@
 """
 import os
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -77,6 +79,59 @@ class Surge(unittest.TestCase):
         self.assertEqual(m.sectors["surges"][0]["group"], "Defence")
         m.run_klb(alert=True)
         self.assertEqual(len(got), 1)
+
+
+class AlertOnlyInMarketHours(unittest.TestCase):
+    """Owner, 22 Dec 2026: Monday's Defence surge came at 12:51, 1:01 and 1:21 AM: every restart of the desk (each
+    update) scanned at start-up and the "sent" list was only in memory. Now: weekdays 9:15-3:30 only, today's surges
+    only, and once a group a day across restarts."""
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("MT_DATA_DIR", tempfile.mkdtemp())
+        import trade
+        cls.trade = trade
+
+    def setUp(self):
+        self.sent = []
+        self.p = [mock.patch.object(self.trade, "ALERTS", mock.Mock(notify=lambda *a, **k: self.sent.append(a))),
+                  mock.patch.object(self.trade, "DATA", __import__("pathlib").Path(tempfile.mkdtemp()))]
+        for p in self.p:
+            p.start()
+
+    def tearDown(self):
+        for p in self.p:
+            p.stop()
+
+    def group(self, day):
+        return {"group": "Defence", "side": "BUY", "pct": 1.6, "n": 8, "with": 7, "rvol": 2.5, "day": day,
+                "leaders": [{"sym": "HAL", "pct": 4.0, "last": 5764.5}]}
+
+    def at(self, d, h, m):
+        return lambda: datetime(d.year, d.month, d.day, h, m, tzinfo=IST)
+
+    def test_not_at_night_nor_for_yesterday(self):
+        t = self.trade
+        tue = datetime(2026, 12, 22, tzinfo=IST)
+        with mock.patch.object(t, "now", self.at(tue, 0, 51)):
+            t.surge_alert([self.group("2026-12-21")])            # Monday's surge after midnight: no
+        with mock.patch.object(t, "now", self.at(tue, 9, 30)):
+            t.surge_alert([self.group("2026-12-21")])            # still Monday's, in market hours: no
+        with mock.patch.object(t, "now", self.at(datetime(2026, 12, 26, tzinfo=IST), 11, 0)):
+            t.surge_alert([self.group("2026-12-26")])            # a Saturday: no
+        self.assertEqual(self.sent, [])
+
+    def test_once_a_day_even_after_a_restart(self):
+        t = self.trade
+        tue = datetime(2026, 12, 22, tzinfo=IST)
+        with mock.patch.object(t, "now", self.at(tue, 11, 0)):
+            t.surge_alert([self.group("2026-12-22")])
+            t.surge_alert([self.group("2026-12-22")])            # the next scan, or the desk restarted: saved on disk
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0][0], "sector")
+        self.assertIn("Defence +1.6%", self.sent[0][1])
+        with mock.patch.object(t, "now", self.at(tue, 11, 15)):
+            t.surge_alert([dict(self.group("2026-12-22"), side="SELL", pct=-1.7)])    # the other way: its own alert
+        self.assertEqual(len(self.sent), 2)
 
 
 if __name__ == "__main__":
