@@ -54,7 +54,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "22 Dec 2026 · Sector surge alerts only in market hours"
+VERSION = "22 Dec 2026 · Dhan token: log in again instead of renewing"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -193,7 +193,8 @@ def share_token_loop():
 # ---- automatic Dhan login (owner, 21 Dec 2026: Monday 9:02 the desk showed "Dhan rejected the access token" and
 # there was nothing to trade with; chosen: log in again by itself with the Dhan PIN and the authenticator's setup key).
 # The PIN and key stay in settings.json on the server (owner-only file, never in git, never sent to the app).
-AUTO = {"last_try": 0.0, "next_ok": 0.0, "wake": threading.Event(), "window": None, "stop": "", "note": "", "at": None, "warned": None, "renew_at": 0.0, "checked": None}
+AUTO = {"last_try": 0.0, "next_ok": 0.0, "wake": threading.Event(), "window": None, "stop": "", "note": "", "at": None, "warned": None, "renew_at": 0.0, "checked": None,
+        "no_renew": None}
 AUTO_LOCK = threading.Lock()
 
 
@@ -268,9 +269,13 @@ def dhan_token_check():
         return
     t = now()
     exp = dhanlib.token_expiry(D.token)
-    left = exp - time.time() if exp else None
+    left = exp - t.timestamp() if exp else None
     if t.weekday() < 5 and (8, 45) <= (t.hour, t.minute) < (9, 10) and AUTO["checked"] != t.date():
         AUTO["checked"] = t.date()
+        close = t.replace(hour=15, minute=45, second=0, microsecond=0).timestamp()
+        if auto_ready() and exp and exp < close:       # it would run out in the session: a fresh one now, not mid-trade
+            auto_login("fresh token for the day")
+            return
         try:
             D.funds()
         except dhanlib.DhanError:
@@ -286,13 +291,26 @@ def dhan_token_check():
                 " Paste a new one in Account → Dhan login, or turn on automatic login there."
             login_alert("Dhan token stopped working", STATUS["token_note"])
         return
-    if left is not None and 0 < left < 4 * 3600 and not DEMO and time.time() - AUTO["renew_at"] > 600:
+    if left is not None and 0 < left < 4 * 3600 and not DEMO and auto_ready():
+        # owner, 22 Dec 2026: Dhan doesn't renew tokens made with the PIN + TOTP ("Renewal of token not allowed for
+        # this token type"), so with automatic login on the desk just logs in again in the token's last hour
+        if left < 3600:
+            auto_login("token running out")
+        return
+    if left is not None and 0 < left < 4 * 3600 and not DEMO and AUTO["no_renew"] != D.token \
+            and time.time() - AUTO["renew_at"] > 600:
         AUTO["renew_at"] = time.time()
         try:
             new = D.renew()
         except dhanlib.DhanError as e:
             new = None
-            STATUS["token_note"] = f"Renewing failed: {e}"
+            if "not allowed for this token type" in str(e):
+                AUTO["no_renew"] = D.token             # asking again won't help
+                STATUS["token_note"] = (f"Dhan doesn't renew this kind of token; it works until "
+                                        f"{datetime.fromtimestamp(exp, IST):%d %b %H:%M}. Turn on automatic login "
+                                        "(Account → Dhan login) and the desk gets new ones by itself.")
+            else:
+                STATUS["token_note"] = f"Renewing failed: {e}"
         if new:
             save_settings(access_token=new, saved_at=now().strftime("%d %b %Y %H:%M"))
             D.token = new

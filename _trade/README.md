@@ -991,7 +991,10 @@ a new one is made on web.dhan.co). Chosen fix: the desk logs in again by itself.
 - When it logs in by itself:
   - **Straight away**, when Dhan rejects the token: any call that gets DH-901 wakes the token check.
   - When the token has run out.
-  - When renewing failed with under an hour left.
+  - In the token's last hour. Dhan doesn't renew tokens made this way ("Renewal of token not allowed for this token
+    type", owner 22 Dec 2026), so with automatic login on the desk doesn't try to renew; it logs in again instead.
+    With it off, a token that can't be renewed is asked once, and Account says until when it works.
+  - At the 8:45-9:10 check, when the token would run out before 3:45 PM: a fresh one then, not mid-session.
   - When there's no token at all.
   - Also, every weekday between 8:45 and 9:10, the desk asks Dhan once whether the token still works, so this
     happens before the market opens.
