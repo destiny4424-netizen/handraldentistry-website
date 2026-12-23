@@ -977,6 +977,13 @@ Owner: "Whenever I take trade … send me price updates of the stock or index op
 
 ## Automatic Dhan login with PIN + TOTP (21 Dec 2026)
 
+**One token per account (23 Dec 2026):** at 9:22 the desk showed "808 Authentication Failed" again. A second app on the
+droplet, the Gemini-made scanner (`dhan-scanner.service`, `/opt/dhan-live-scanner`), could make its own token with
+the PIN + TOTP, and each token it made cancelled the desk's. At the owner's request, the updater
+(`retire_gemini_scanner` in `deploy/update.sh`) stops it and removes its service and folder (its `.env` held the PIN and
+TOTP key), then restarts the desk. It does nothing once the scanner is gone. Only this desk should log in to Dhan; the
+OrderBlock scanner borrows its token.
+
 Owner, Monday 9:02: the desk showed "Dhan rejected the access token … 808 Authentication Failed" and had no prices.
 Renewing only works while a token is still valid, and Dhan can stop accepting a token at any time (for example when
 a new one is made on web.dhan.co). Chosen fix: the desk logs in again by itself.
