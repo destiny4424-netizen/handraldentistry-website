@@ -36,6 +36,7 @@ main() {
   fi
 
   ensure_packages
+  retire_gemini_scanner
   update_code
   fix_caddy
   keep_imports
@@ -51,6 +52,25 @@ ensure_packages() {
 }
 
 log() { echo "$*"; }
+
+# Owner, 23 Dec 2026: "completely delete the recent scanner made from Gemini AI". That scanner
+# (dhan-scanner.service, /opt/dhan-live-scanner, port 8000) could make its own Dhan token with the PIN + TOTP, and
+# Dhan keeps one token per account, so each one it made cancelled the desk's ("808 Authentication Failed").
+# Stop it, remove its service and its folder (its .env held the PIN and TOTP key), then restart the desk so it
+# logs in again cleanly. Does nothing once it's gone.
+retire_gemini_scanner() {
+  local unit=/etc/systemd/system/dhan-scanner.service dir=/opt/dhan-live-scanner
+  [ -e "$unit" ] || [ -d "$dir" ] || systemctl list-unit-files dhan-scanner.service 2>/dev/null | grep -q dhan-scanner \
+    || return 0
+  log "Removing the Gemini scanner (dhan-scanner): it made its own Dhan tokens and cancelled the desk's."
+  systemctl disable --now dhan-scanner.service >/dev/null 2>&1
+  rm -f "$unit"
+  systemctl daemon-reload
+  systemctl reset-failed dhan-scanner.service >/dev/null 2>&1
+  case "$dir" in /opt/dhan-live-scanner) rm -rf -- "$dir" ;; esac
+  systemctl restart meridian-trade.service
+  healthy && log "Gemini scanner removed; the desk restarted and logs in to Dhan again by itself."
+}
 
 # Every app's web address must stay in Caddy's main file. On 5 Dec 2026 a hand-made site replaced
 # /etc/caddy/Caddyfile and cut 8 apps' addresses off for hours. Each run puts back any missing
