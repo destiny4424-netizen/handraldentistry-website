@@ -54,7 +54,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "23 Dec 2026 · Gemini scanner removed (it cancelled the Dhan token)"
+VERSION = "24 Dec 2026 · Invalid TOTP shows the code the desk sent"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -232,10 +232,16 @@ def auto_login(why, cid=None, pin=None, secret=None, force=False):
             time.sleep(30 - t % 30 + 1)
         AUTO["last_try"], AUTO["window"] = time.time(), int(time.time() // 30)
         AUTO["next_ok"] = AUTO["last_try"] + 120       # after a failure: 2 minutes
+        code, sent = "", now()
         try:
-            tok = dhanlib.generate_token(cid, pin, dhanlib.totp(secret), DHAN_AUTH)
+            code = dhanlib.totp(secret)
+            tok = dhanlib.generate_token(cid, pin, code, DHAN_AUTH)
         except (dhanlib.DhanError, ValueError) as e:
             msg = str(e)
+            if code and "totp" in msg.lower():           # owner, 24 Dec 2026: "Invalid TOTP" with a key that looked right
+                msg += (f". The desk sent code {code} at {sent:%H:%M:%S}. If your authenticator app showed a different "
+                        "code then, this setup key isn't the one Dhan has now: on web.dhan.co set up TOTP again and use "
+                        "the new key in both the authenticator and here.")
             AUTO["note"] = f"Automatic login failed {now():%d %b %H:%M}: {msg}"
             if isinstance(e, ValueError) or 400 <= (getattr(e, "status", 0) or 0) < 500:
                 AUTO["stop"] = (f"Stopped after Dhan refused the login ({msg}). Check the PIN and setup key, then save "
