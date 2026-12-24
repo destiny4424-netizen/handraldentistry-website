@@ -115,6 +115,16 @@ class Desk(unittest.TestCase):
         trade.dhan_token_check()
         self.assertEqual(trade.AUTO["last_try"], 0.0)
 
+    def test_wrong_key_shows_the_code_sent(self):
+        """Owner, 24 Dec 2026: "Invalid TOTP" twice. The error now says which code was sent, to compare with the app."""
+        other = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        err = trade.auto_login("set up", mockdhan.CLIENT, mockdhan.PIN, other, force=True)
+        self.assertIn("TOTP", err)
+        self.assertIn(dhan.totp(other)[:6], err)
+        self.assertIn("set up TOTP again", err)
+        self.assertNotIn(other, err)
+        self.assertNotIn(mockdhan.PIN, err)
+
     def test_without_auto_login_one_alert_to_paste(self):
         self.reject()
         trade.dhan_token_check()
