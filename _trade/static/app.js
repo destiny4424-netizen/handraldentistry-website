@@ -1614,6 +1614,7 @@ async function loadAccount() {
       <div class="kv"><span>Automatic login</span><b class="${s.auto_login ? 'up' : ''}" id="autoState">${s.auto_login ? '✓ On' : 'Off'}</b></div>
       ${s.auto_at ? `<div class="muted small">Last logged in by itself: ${esc(s.auto_at)}</div>` : ''}
       ${s.auto_note ? `<div class="muted small down" id="autoNote">${esc(s.auto_note)}</div>` : ''}
+      ${s.gemini_removed ? `<div class="muted small" id="geminiNote">✓ ${esc(s.gemini_removed)}</div>` : ''}
       <div class="muted small">When Dhan rejects the token or it runs out, the desk makes a new one with your Dhan PIN and your authenticator (TOTP), then gives it to the screener too. You get a phone alert if it can't.</div>
       <div class="formrow" style="margin-top:10px"><div class="field"><label>Dhan PIN</label><input id="auPin" type="password" inputmode="numeric" autocomplete="off" placeholder="${s.auto_login ? 'saved' : '4–6 digits'}"></div>
       <div class="field"><label>TOTP setup key</label><input id="auKey" type="password" autocomplete="off" placeholder="${s.auto_login ? 'saved' : 'e.g. JBSW Y3DP …'}"></div></div>
@@ -1656,7 +1657,7 @@ async function loadAccount() {
     catch (e) { toast(e.message, 'bad', 10000); btn.disabled = false; btn.textContent = 'Try again'; }
   };
   if ($('#auOff')) $('#auOff').onclick = async () => {
-    if (!confirm('Turn automatic Dhan login off? The PIN and setup key are deleted from the server.')) return;
+    if (!confirm('Turn automatic Dhan login off?\n\nThe PIN and setup key are deleted from the server. Without them the desk stops getting prices and placing orders when today\'s token runs out, and turning it back on needs the TOTP setup key again.\n\nYou never need to turn it off because of a warning.')) return;
     try { await api('/api/settings/dhan-auto', {off: true}); toast('Automatic login off', 'ok'); loadAccount(); } catch (e) { toast(e.message, 'bad'); }
   };
   if ($('#dhSave')) $('#dhSave').onclick = async () => {

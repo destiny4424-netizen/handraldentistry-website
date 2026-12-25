@@ -984,6 +984,14 @@ the PIN + TOTP, and each token it made cancelled the desk's. At the owner's requ
 TOTP key), then restarts the desk. It does nothing once the scanner is gone. Only this desk should log in to Dhan; the
 OrderBlock scanner borrows its token.
 
+25 Dec 2026: on the droplet that scanner wasn't installed as `dhan-scanner`, so the updater now finds it by its files
+(a folder with `token_manager.py` that calls `generateAccessToken`, next to `index_scanner.py` or `scanner.py`, under
+`/opt`, `/root`, `/home`, `/srv`, `/var/www` or `/usr/local`; this desk's checkouts are skipped). It removes every
+systemd unit that names the folder, running processes started from it, its cron lines and pm2 entries, then the
+folder itself. What it removed is written to `/var/lib/meridian-trade/gemini-removed.txt` and shown under Account →
+Dhan login. If something else keeps cancelling the token (3 times in 2 hours), the desk logs in again each time and
+sends one alert a day: "Another app is using your Dhan login".
+
 Owner, Monday 9:02: the desk showed "Dhan rejected the access token … 808 Authentication Failed" and had no prices.
 Renewing only works while a token is still valid, and Dhan can stop accepting a token at any time (for example when
 a new one is made on web.dhan.co). Chosen fix: the desk logs in again by itself.
