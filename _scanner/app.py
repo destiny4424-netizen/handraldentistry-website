@@ -817,11 +817,57 @@ LOCK = threading.Lock()
 WAKE = threading.Event()
 
 
+# NSE trading holidays (weekdays only). The market was shut on 25 Dec 2026 and the scanner still gave picks from the
+# 24th's candles (owner: "Today market is closed how u are giving trades"). A day missing here is still caught:
+# traded_today() checks that NIFTY has a candle from today.
+# Only fixed-date holidays are listed (festival dates move each year: the NIFTY check covers those).
+NSE_HOLIDAYS = {"2026-12-25", "2027-01-26", "2027-03-26", "2027-04-14"}
+TRADED = {}                                            # IST date -> (traded?, final?); "t" -> last check
+
+
+def trading_day(d):
+    """A weekday that isn't on the NSE holiday list."""
+    return d.weekday() < 5 and d.isoformat() not in NSE_HOLIDAYS
+
+
+def traded_today():
+    """Has NIFTY traded today? From 9:25 on a trading day: does Dhan have a NIFTY candle from today?
+    (A holiday that isn't in NSE_HOLIDAYS shows up here.) Until 10:00 the answer is checked again every
+    10 minutes (Dhan's first candles can come late); after 10:00 "traded" is final and "closed" is checked
+    every 30 minutes. While it isn't known, or Dhan doesn't answer, the day counts as open."""
+    now = datetime.now(IST)
+    today = now.date()
+    if not trading_day(today):
+        return False
+    known = TRADED.get(today)
+    if known and known[1]:
+        return known[0]
+    if DEMO or (now.hour, now.minute) < (9, 25):
+        return True
+    wait = 600 if (now.hour, now.minute) < (10, 0) or not known else 1800
+    if time.time() - TRADED.get("t", 0) < wait:
+        return known[0] if known else True
+    TRADED["t"] = time.time()
+    try:
+        cs = dhan_candles(INDEXES["NIFTY"], "5", "IDX_I", "INDEX")
+    except Exception:                                  # Dhan down: don't stop the scanner over it
+        return known[0] if known else True
+    if not cs:
+        return known[0] if known else True
+    traded = datetime.fromtimestamp(cs[-1]["t"], IST).date() == today
+    TRADED[today] = (traded, traded and (now.hour, now.minute) >= (10, 0))
+    if not traded and not known:
+        warn("market", "NIFTY has no candle today: the market is closed (holiday). No new picks today.")
+    return traded
+
+
 def market_open(now=None):
     now = now or datetime.now(IST)
-    if now.weekday() >= 5:
+    if not trading_day(now.date()):
         return False
-    return (9, 15) <= (now.hour, now.minute) <= (15, 35)
+    if not (9, 15) <= (now.hour, now.minute) <= (15, 35):
+        return False
+    return now.date() != datetime.now(IST).date() or traded_today()
 
 
 def set_state(**kw):
@@ -2706,6 +2752,8 @@ def scan_once():
         if st["blocked"]:
             blocked.append({"symbol": c["symbol"], "side": c["side"], "why": st["blocked"]})
             continue
+        if not demo and not traded_today():
+            continue                                   # holiday / weekend: yesterday's candles, not a trade
         c["mood"] = mood_now()                         # recorded with the trade, for the Learning journal
         c["locked_new"] = TRADES.record(c, book_now)
         if c["locked_new"] and not demo:
