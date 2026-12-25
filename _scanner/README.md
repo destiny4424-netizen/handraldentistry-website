@@ -777,3 +777,17 @@ each time followed by "back to normal".
     - nothing: it crashed or was killed, often the droplet running out of memory
   - **Scanner health** lists today's restarts.
   - **An alert goes out** when, in market hours, the scanner comes back after a crash.
+
+## Holidays (25 Dec 2026)
+
+Owner, Christmas morning: "Today market is closed how u are giving trades". The scanner only knew weekends. On a
+holiday it scanned at the usual times, took the last session's (24 Dec) candles for today's and locked picks. The
+Trading Desk then relayed them as "Meridian pick" alerts.
+
+- `NSE_HOLIDAYS` lists fixed-date holidays (25 Dec 2026; 26 Jan, Good Friday 26 Mar and 14 Apr 2027). Festival dates
+  move each year, so they aren't guessed. Instead, `traded_today()` asks Dhan for NIFTY's 5-minute candles from 9:25:
+  - no candle from today means the market is closed
+  - until 10:00 it checks again every 10 minutes, in case Dhan's first candles are late
+  - if Dhan doesn't answer, the day counts as open
+- `market_open()` is false on such a day: no scheduled scans, no swing or Bank Nifty lock-in and no trade tracking.
+  A scan that still runs (at start, or Scan now) locks no intraday picks, so the Desk gets nothing to relay.
