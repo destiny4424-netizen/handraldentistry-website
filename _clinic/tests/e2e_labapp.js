@@ -147,6 +147,59 @@ async function waitFor(fn, msg) { for (let i = 0; i < 150; i++) { if (await fn()
   const tok3 = (await call("/api/login", { username: "doctor", password: "doctor-pw" })).token, key3 = (await call("/api/lab/links", { name: "Phone" }, tok3)).key;
   const l = await open({}, "#key=" + key3); await l.waitForSelector("text=1 case copied"); assert(!l.url().includes("key="), "an earlier private link brings the cases in");
 
+  // Work emailed to the lab, read through the owner's Gmail script (pretend emails)
+  const day = n => Date.now() - n * 864e5, helios = o => "https://helios.sifary.com/orderForm/share?ms=" + Buffer.from(o + "#1799").toString("base64");
+  const to = "Demo Dental Lab <demo.lab@example.com>", mail = (id, subject, body, x) => Object.assign({ id, thread: "t" + id, date: day(2), to, subject, text: body, file: false }, x);
+  let mails = [
+    mail("a1", "SAMPLE ALPHA PT", helios("1_11") + "\r\nPFM CROWN W.R.T 15,35\r\nA2 SHADE\r\nFLEXIBLE RPD W.R.T 36,37,46,47"),
+    mail("a2", "SAMPLE BETA PT", helios("1_12") + "\nDMLS JOINT CROWN WRT 27 15 YRS WARRANTY\nSHADE : A3\nIN CASE OF LESS CLEARANCE,EXPOSE METAL"),
+    mail("a3", "repeat sample gamma pt", helios("1_13") + "\nMETAL CROWN W.RT 36"),
+    mail("a4", "SAMPLE DELTA", helios("1_14") + "\nDMKS WR,T 45,46,47\nA2\n15 YEARS\nMETAL EXPOSURE WRT 47 IN CASE OF LESS CLEARANCE"),
+    mail("a5", "SAMPLE EPSILON PT", helios("1_15")),
+    mail("a6", "Re: SAMPLE EPSILON PT", "WRT 11,21,22 ( BRIDGE)\n\nOn Fri, Oct 23, 2026 at 8:42 PM SOMEONE <x@example.com>\nwrote:\n> " + helios("1_99"), { thread: "ta5", date: day(1) }),
+    mail("a7", "Fwd: Zeta Scan", "\n\nBegin forwarded message:\n\n> From: x <x@example.com>\n> Subject: Zeta Scan", { file: true }),
+    mail("a8", "SAMPLE ALPHA", helios("1_11") + "\nPLEASE SEND SOON"),
+    mail("a9", "Bill", "Payment done"), mail("b1", "TOO OLD PT", helios("1_16"), { date: day(40) }),
+    mail("b2", "<img src=x onerror=alert(1)> PT", "javascript:alert(1) PFM BRIDGE WRT 14,15 AND 43,44\nA2 SHADE")];
+  const g = await b.newContext({ viewport: { width: 390, height: 844 } }); await g.addInitScript(api => localStorage.setItem("lab_api", api), API);
+  const GURL = "https://script.google.com/macros/s/AKtest_1-x/exec"; let up = true;
+  await g.route("https://script.google.com/**", r => up ? r.fulfill({ headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify({ app: "handral-lab-mail", mails }) }) : r.abort());
+  const m = await g.newPage(); m.setDefaultTimeout(8000); m.on("pageerror", e => errors.push(String(e)));
+  await m.goto(`http://127.0.0.1:${WEB}/lab/#settings`); await m.waitForSelector("#mail_url");
+  await m.fill("#mail_url", "https://example.com/exec"); await m.click("#mailBtn"); await m.waitForSelector("text=Paste the whole link");
+  await m.fill("#mail_url", GURL); await shot("mail-connect", m); await m.click("#mailBtn"); await m.waitForSelector("text=7 cases added from email");
+  const by = async n => (await casesOn(m)).filter(c => c.patient.includes(n));
+  const A = (await by("Alpha"))[0], B = (await by("Beta"))[0], G = (await by("Gamma"))[0], D = (await by("Delta"))[0], E = (await by("Epsilon"))[0];
+  assert(A.work === "PFM crown + Flexible RPD" && A.tooth === "15,35 + 36,37,46,47" && A.shade === "A2" && A.clinic === "navanagar" && A.status === "sent" && A.dueDate > A.sentDate && A.patient === "Sample Alpha", "email read: patient, two works, teeth, shade");
+  assert((await by("Alpha")).length === 1 && A.notes.includes("PLEASE SEND SOON"), "the same scan sent again stays one case");
+  assert(B.work === "DMLS joint crown" && B.tooth === "27" && B.shade === "A3" && B.notes.includes("15 YRS"), "warranty years are not a tooth");
+  assert(G.tooth === "36" && G.work === "Metal crown" && G.notes.startsWith("REPEAT"), "repeat work marked");
+  assert(D.work === "DMLS" && D.tooth === "45,46,47", "typing mistakes and instructions handled " + D.work + D.tooth);
+  assert(E.work === "Bridge" && E.tooth === "11,21,22" && !E.notes.includes("wrote") && E.order === "1_15", "a reply fills in its case");
+  assert((await by("Zeta")).length === 1 && !(await by("Bill")).length && !(await by("Too Old")).length, "forwarded scan added; other messages and old emails are not");
+  assert((await casesOn(m)).find(c => c.tooth === "14,15,43,44").link === "" && await m.evaluate(() => all("labs").length === 1 && all("labs")[0].name === "Demo Dental Lab"), "one lab, only Helios links kept");
+  await m.click("#bnav >> text=Cases"); await m.waitForSelector("text=Sample Alpha"); await shot("mail-cases", m);
+  await m.click("#clist >> text=Sample Alpha"); assert((await m.getAttribute('.sheet a:has-text("Open the scan in Helios")', "href")) === helios("1_11"), "scan link on the case"); await shot("mail-case", m);
+  // Nothing twice, a deleted case stays deleted, a case typed by hand is reused, new work comes in on opening
+  await m.evaluate(() => { closeSheet(); remove("cases", all("cases").find(c => c.patient.includes("Zeta")).id); setCase(all("cases").find(c => c.patient.includes("Beta")).id, "received");
+    const p = put("patients", { name: "Sample Eta" }); put("cases", { patientId: p.id, patient: p.name, work: "My words", status: "sent", scanDate: today(), sentDate: today(), notes: "" }); });
+  mails = mails.concat(mail("c1", "SAMPLE ETA PT", helios("1_21") + "\nPFM CROWN WRT 16", { date: Date.now() }), mail("c2", "SAMPLE THETA PT", helios("1_22") + "\nZIRCONIA CROWN WRT 11", { date: Date.now() }));
+  await m.waitForFunction(() => !writing); await m.reload(); await m.waitForSelector("text=1 case added from email");
+  assert(!(await by("Zeta")).length && (await by("Alpha")).length === 1 && (await by("Beta"))[0].status === "received", "opening again adds nothing twice and keeps changes");
+  const H = await by("Eta"); assert(H.filter(c => c.patient === "Sample Eta").length === 1 && H.find(c => c.patient === "Sample Eta").work === "My words" && H.find(c => c.patient === "Sample Eta").tooth === "16", "a case already typed in is not doubled");
+  up = false; await m.evaluate(() => { localStorage.lab_mailok = Date.now() - 3 * 864e5; }); await m.goto(`http://127.0.0.1:${WEB}/lab/#home`); await m.reload();
+  await m.waitForFunction(() => M.last && !M.busy); await m.evaluate(() => render()); await m.waitForSelector("text=Lab emails are not coming in"); assert(true, "says so when emails stop coming in");
+  // The set-up page, and the script run against a pretend Gmail
+  const s = await g.newPage(); s.on("pageerror", e => errors.push(String(e))); up = true;
+  await s.goto(`http://127.0.0.1:${WEB}/lab/connect.html`); await s.fill("#labs", "Demo.Lab@example.com"); await s.waitForFunction(() => document.querySelector("#code").textContent.includes('"demo.lab@example.com"'));
+  await s.fill("#url", GURL); await s.click("#test"); await s.waitForSelector("text=It works:"); await shot("connect", s);
+  const gs = await s.textContent("#code"), msg = (id, from, tos, body) => ({ isDraft: () => false, isInTrash: () => false, getDate: () => new Date(), getFrom: () => from, getTo: () => tos, getPlainBody: () => body, getSubject: () => id, getId: () => id });
+  const th = [{ getId: () => "T", ms: [msg("ok", "Me <me@example.com>", to, "x"), msg("reply", to, "me@example.com", helios("1_1")), msg("other", "me@example.com", "friend@example.com", "private"), msg("scan", "me@example.com", "new@example.com", helios("1_2"))] }];
+  const res = new Function("GmailApp", "Session", "ContentService", gs + ";return doGet({parameter:{days:'500'}})")(
+    { search: q => { assert(q.startsWith("in:sent newer_than:91d "), "script asks only for sent mail, 90 days at most"); return th; }, getMessagesForThreads: l => l.map(t => t.ms) },
+    { getEffectiveUser: () => ({ getEmail: () => "me@example.com" }) }, { MimeType: {}, createTextOutput: t => ({ setMimeType: () => t }) });
+  assert(JSON.parse(res).mails.map(x => x.id).join() === "ok,scan", "script gives out only work sent to labs");
+
   // iPhone: told to use the Home Screen icon first
   const { devices } = require("playwright"); const ios = await open(devices["iPhone 13"]);
   await ios.waitForSelector("text=Add Handral Lab to the Home Screen before you enter cases"); await shot("iphone", ios); assert(true, "iPhone notice");
