@@ -74,7 +74,7 @@ class Desk(unittest.TestCase):
         trade.sync = lambda *a, **k: None
         trade.login_alert = lambda t, b: self.alerts.append((t, b))
         trade.AUTO.update(last_try=0.0, next_ok=0.0, window=None, stop="", note="", warned=None, checked=None,
-                          renew_at=0.0, no_renew=None)
+                          renew_at=0.0, no_renew=None, rejected_logins=[], fight_warned=None)
         trade.save_settings(client_id=mockdhan.CLIENT, access_token=mockdhan.TOKEN, dhan_pin=None, dhan_totp=None)
         trade.D.client_id, trade.D.token, trade.D.rejected = mockdhan.CLIENT, mockdhan.TOKEN, None
 
@@ -124,6 +124,31 @@ class Desk(unittest.TestCase):
         self.assertIn("set up TOTP again", err)
         self.assertNotIn(other, err)
         self.assertNotIn(mockdhan.PIN, err)
+
+    def test_another_app_making_tokens_is_named_once(self):
+        """Owner, 25 Dec 2026: "end this access token issue permanently". Dhan keeps one token per account; when
+        something else keeps making new ones, the desk logs in again each time and says so once a day."""
+        trade.save_settings(dhan_pin=mockdhan.PIN, dhan_totp=mockdhan.TOTP_KEY)
+        for i in range(4):
+            tok = trade.D.token
+            mockdhan.TOKENS.discard(tok)
+            with self.assertRaises(dhan.DhanError):
+                trade.D.funds()
+            trade.AUTO["next_ok"], trade.AUTO["window"] = 0.0, None
+            trade.dhan_token_check()
+            self.assertNotEqual(trade.D.token, tok)
+        fights = [a for a in self.alerts if "Another app" in a[0]]
+        self.assertEqual(len(fights), 1)
+        self.assertIn("only this desk", fights[0][1])
+
+    def test_removal_report_in_status(self):
+        f = trade.DATA / "gemini-removed.txt"
+        try:
+            f.write_text("25 Dec 2026 10:42 Gemini scanner removed: service stockai.service; deleted /opt/x;\n")
+            self.assertIn("Gemini scanner removed", trade.status()["gemini_removed"])
+        finally:
+            f.unlink()
+        self.assertEqual(trade.status()["gemini_removed"], "")
 
     def test_without_auto_login_one_alert_to_paste(self):
         self.reject()

@@ -54,7 +54,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "24 Dec 2026 · Invalid TOTP shows the code the desk sent"
+VERSION = "25 Dec 2026 · Gemini scanner found and removed; alert if another app uses the Dhan login"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -194,7 +194,7 @@ def share_token_loop():
 # there was nothing to trade with; chosen: log in again by itself with the Dhan PIN and the authenticator's setup key).
 # The PIN and key stay in settings.json on the server (owner-only file, never in git, never sent to the app).
 AUTO = {"last_try": 0.0, "next_ok": 0.0, "wake": threading.Event(), "window": None, "stop": "", "note": "", "at": None, "warned": None, "renew_at": 0.0, "checked": None,
-        "no_renew": None}
+        "no_renew": None, "rejected_logins": [], "fight_warned": None}
 AUTO_LOCK = threading.Lock()
 
 
@@ -253,6 +253,7 @@ def auto_login(why, cid=None, pin=None, secret=None, force=False):
             return msg
         save_settings(client_id=cid, access_token=tok, saved_at=now().strftime("%d %b %Y %H:%M"))
         D.client_id, D.token, D.rejected = cid, tok, None
+        token_fight(why)
         AUTO["next_ok"] = time.time() + 30             # after a success: a new rejection is acted on in 30 s
         STATUS["token_source"] = "own"
         AUTO.update(stop="", at=now().strftime("%d %b %H:%M"), note="")
@@ -261,6 +262,29 @@ def auto_login(why, cid=None, pin=None, secret=None, force=False):
         TOKEN_SHARE["wake"].set()                      # the screener gets it straight away
         audit("dhan_auto_login", why=why)
         threading.Thread(target=sync, daemon=True).start()
+        return ""
+
+
+def token_fight(why):
+    """Dhan keeps one token per account: a token rejected again and again soon after a login means another app or
+    device keeps making new ones (owner, 25 Dec 2026). Three such logins in 2 hours: one alert a day naming it."""
+    t = time.time()
+    AUTO["rejected_logins"] = [x for x in AUTO["rejected_logins"] if t - x < 7200] + ([t] if why == "token rejected" else [])
+    day = now().strftime("%Y-%m-%d")
+    if len(AUTO["rejected_logins"]) >= 3 and AUTO["fight_warned"] != day:
+        AUTO["fight_warned"] = day
+        audit("dhan_token_fight", logins=len(AUTO["rejected_logins"]))
+        login_alert("Another app is using your Dhan login",
+                    "Dhan cancelled this desk's token 3 times in 2 hours: something else is making new Dhan tokens "
+                    "(another app or script with your PIN + TOTP, or a token made on web.dhan.co). The desk logs in "
+                    "again each time, but stop the other one: only this desk should log in to Dhan.")
+
+
+def gemini_note():
+    try:
+        lines = (DATA / "gemini-removed.txt").read_text().strip().splitlines()
+        return lines[-1] if lines else ""
+    except OSError:
         return ""
 
 
@@ -2764,6 +2788,7 @@ def status():
     return {**kite, "screener": SCANNER_ON, "broker": BROKER, "broker_name": BROKER_NAME, "version": VERSION, "build": build_id(), "demo": DEMO, "connected": D.ready, "client": mask(D.client_id),
             "token_source": STATUS["token_source"], "token_note": STATUS["token_note"],
             "auto_login": auto_ready(), "auto_note": AUTO["stop"] or AUTO["note"], "auto_at": AUTO["at"],
+            "gemini_removed": gemini_note(),
             "token_expires": datetime.fromtimestamp(exp, IST).strftime("%d %b %H:%M") if exp else None,
             "ip": PUBLIC_IP, "limits": limits(), "instruments": len(INST.by_key), "inst_error": INST.error,
             "sync": STATUS["sync"], "sync_at": STATUS["sync_at"], "feed_error": STATUS["feed_error"],

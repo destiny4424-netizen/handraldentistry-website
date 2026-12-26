@@ -53,23 +53,61 @@ ensure_packages() {
 
 log() { echo "$*"; }
 
-# Owner, 23 Dec 2026: "completely delete the recent scanner made from Gemini AI". That scanner
-# (dhan-scanner.service, /opt/dhan-live-scanner, port 8000) could make its own Dhan token with the PIN + TOTP, and
-# Dhan keeps one token per account, so each one it made cancelled the desk's ("808 Authentication Failed").
-# Stop it, remove its service and its folder (its .env held the PIN and TOTP key), then restart the desk so it
-# logs in again cleanly. Does nothing once it's gone.
+# Owner, 23 and 25 Dec 2026: "completely delete the recent scanner made from Gemini AI" / "end this access token
+# issue permanently". That scanner (dhan-live-scanner: token_manager.py + index_scanner.py) can make its own Dhan
+# token with the PIN + TOTP, and Dhan keeps one token per account, so each one it made cancelled the desk's
+# ("808 Authentication Failed"). Its service was not called dhan-scanner on the droplet, so find it by its files,
+# wherever it was put and whatever runs it (systemd, cron, pm2, screen/nohup), stop it and delete it (its .env held
+# the PIN and TOTP key). Report: /var/lib/meridian-trade/gemini-removed.txt (shown in Account). Nothing to do once gone.
+gemini_dirs() {
+  local f d
+  for f in $(find /opt /root /home /srv /var/www /usr/local -maxdepth 4 -name token_manager.py \
+               -not -path "*/site-packages/*" -not -path "*/node_modules/*" 2>/dev/null); do
+    d=$(dirname "$f")
+    case "$d" in */meridian-trade/*|*/handral-*|*/repo/_*) continue ;; esac
+    [ -f "$d/index_scanner.py" ] || [ -f "$d/scanner.py" ] || continue
+    grep -q "generateAccessToken" "$f" 2>/dev/null || continue
+    echo "$d"
+  done | sort -u
+}
+
 retire_gemini_scanner() {
-  local unit=/etc/systemd/system/dhan-scanner.service dir=/opt/dhan-live-scanner
-  [ -e "$unit" ] || [ -d "$dir" ] || systemctl list-unit-files dhan-scanner.service 2>/dev/null | grep -q dhan-scanner \
-    || return 0
-  log "Removing the Gemini scanner (dhan-scanner): it made its own Dhan tokens and cancelled the desk's."
-  systemctl disable --now dhan-scanner.service >/dev/null 2>&1
-  rm -f "$unit"
+  local dirs d u pid what="" rep="${STATE:-/var/lib/meridian-trade}/gemini-removed.txt"
+  dirs=$(gemini_dirs)
+  [ -n "$dirs" ] || [ -e /etc/systemd/system/dhan-scanner.service ] || return 0
+  for d in $dirs /opt/dhan-live-scanner; do
+    for u in $(grep -lsF "$d" /etc/systemd/system/*.service /lib/systemd/system/*.service 2>/dev/null); do
+      systemctl disable --now "$(basename "$u")" >/dev/null 2>&1
+      rm -f "$u"; what="$what service $(basename "$u");"
+    done
+    for pid in $(ls /proc 2>/dev/null | grep -E '^[0-9]+$'); do
+      case "$(readlink "/proc/$pid/cwd" 2>/dev/null)/$( { tr '\0' ' ' < "/proc/$pid/cmdline"; } 2>/dev/null)" in
+        "$d"*|*" $d/"*|*"$d/venv"*) kill "$pid" 2>/dev/null && what="$what stopped process $pid;" ;;
+      esac
+    done
+    if crontab -l 2>/dev/null | grep -qF "$d"; then
+      crontab -l 2>/dev/null | grep -vF "$d" | crontab - && what="$what cron line;"
+    fi
+    if command -v pm2 >/dev/null 2>&1; then
+      for u in $(pm2 jlist 2>/dev/null | D="$d" python3 -c 'import json,os,sys
+try: print(" ".join(str(a["name"]) for a in json.load(sys.stdin) if str(a.get("pm2_env",{}).get("pm_cwd","")).startswith(os.environ["D"])))
+except Exception: pass'); do
+        pm2 delete "$u" >/dev/null 2>&1 && what="$what pm2 $u;"
+      done
+      pm2 save >/dev/null 2>&1
+    fi
+    if [ -d "$d" ]; then rm -rf -- "$d"; what="$what deleted $d;"; fi
+  done
+  if [ -e /etc/systemd/system/dhan-scanner.service ]; then
+    systemctl disable --now dhan-scanner.service >/dev/null 2>&1; rm -f /etc/systemd/system/dhan-scanner.service
+    what="$what service dhan-scanner.service;"
+  fi
   systemctl daemon-reload
-  systemctl reset-failed dhan-scanner.service >/dev/null 2>&1
-  case "$dir" in /opt/dhan-live-scanner) rm -rf -- "$dir" ;; esac
+  [ -n "$what" ] || return 0
+  echo "$(date '+%d %b %Y %H:%M') Gemini scanner removed:$what" >> "$rep"
+  log "Gemini scanner removed:$what"
   systemctl restart meridian-trade.service
-  healthy && log "Gemini scanner removed; the desk restarted and logs in to Dhan again by itself."
+  healthy && log "The desk restarted and logs in to Dhan again by itself."
 }
 
 # Every app's web address must stay in Caddy's main file. On 5 Dec 2026 a hand-made site replaced
