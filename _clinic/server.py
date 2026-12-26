@@ -76,7 +76,7 @@ ORIGINS = {o.strip().rstrip("/") for o in os.environ.get(
 COLLECTIONS = {
     "patients", "appointments", "invoices", "payments", "transactions", "attendance",
     "staff", "consultants", "consultcases", "photos", "settings", "requests",
-    "chats", "waitlist",
+    "chats", "waitlist", "labcases",
 }
 CHAT_FIELDS = ("paused", "needsStaff", "staffReason", "unread", "name", "updatedAt", "updatedBy")
 MAX_BODY = 25 * 1024 * 1024

@@ -70,6 +70,13 @@ once it is.
 - Every change is also kept in a history table, with who made it and when.
 - Website booking requests are sent to the same server; if it can't be reached the visitor is sent to WhatsApp.
 
+### Lab work
+
+**Lab work** in the clinic app tracks scans sent to the dental lab from the DEXIS software: To send → At lab →
+Ready to fit → Fitted, with the IS Connect case number, due date and late cases. The Today page lists what needs
+following up. DEXIS has no public way for other apps to read case status, so staff update it by hand. Test with
+`node _clinic/tests/e2e_lab.js` from the repository root.
+
 ## WhatsApp & Instagram assistant (part of the clinic server)
 
 `_clinic/assistant.py` answers patients on WhatsApp and Instagram, day and night: it quotes your
