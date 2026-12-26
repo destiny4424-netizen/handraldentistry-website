@@ -67,6 +67,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -82,7 +83,8 @@ ORIGINS = {o.strip().rstrip("/") for o in os.environ.get(
 COLLECTIONS = {
     "patients", "appointments", "invoices", "payments", "transactions", "attendance",
     "staff", "consultants", "consultcases", "photos", "settings", "requests",
-    "chats", "waitlist", "labcases",
+    "chats", "waitlist",
+    "labcases",  # no longer in the clinic app: still accepted from devices with unsent ones, then moved to Handral Lab
 }
 CHAT_FIELDS = ("paused", "needsStaff", "staffReason", "unread", "name", "updatedAt", "updatedBy")
 MAX_BODY = 25 * 1024 * 1024
@@ -380,6 +382,8 @@ def save(h, con, q):
                         (cur, col, did, js, int(deleted), now, u["name"]))
             saved.append({"col": col, "id": did, "rev": cur})
         con.commit()
+    if any(x["col"] == "labcases" for x in saved):
+        move_lab_cases()
     for old, new in changed_appts:
         try:
             assistant.appointment_changed(old, new)
@@ -648,6 +652,93 @@ def lab_save(h, con, q):
     finally:
         lc.close()
     h.send_json(200, {"rev": rev})
+
+
+LAB_MOVED = "Moved from the clinic app"
+
+
+def move_lab_cases():
+    """Copy the clinic app's old lab cases, with their patients and labs, into Handral Lab.
+    Safe to run any time: a case already changed or deleted in Handral Lab is left alone. The clinic
+    app's own copies stay in clinic.db."""
+    try:
+        with _lock:
+            con, lc = db(), labdb()
+            try:
+                _move_lab_cases(con, lc)
+                lc.commit()
+            finally:
+                con.close()
+                lc.close()
+    except Exception as e:  # the rest of the server runs without it; tried again at the next start
+        sys.stderr.write("lab case move: %r\n" % (e,))
+
+
+def _move_lab_cases(con, lc):
+    def digits(p):
+        return re.sub(r"\D", "", str(p or ""))[-10:]
+
+    def name_key(n):
+        return str(n or "").strip().lower()
+
+    def clinic(col):
+        return [json.loads(r[0]) for r in con.execute("SELECT data FROM docs WHERE col=? AND deleted=0", (col,))]
+
+    old = clinic("labcases")
+    if not old:
+        return
+    here = {(r["col"], r["id"]): r for r in lc.execute("SELECT * FROM docs")}
+    live = {k: json.loads(r["data"]) for k, r in here.items() if not r["deleted"]}
+    pats = {p["id"]: p for p in clinic("patients")}
+    today = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d")
+    visits = sorted((a for a in clinic("appointments") if str(a.get("treatment") or "").startswith("Fitting")
+                     and str(a.get("date") or "") >= today and a.get("status") not in ("cancelled", "done", "noshow")),
+                    key=lambda a: (str(a.get("date")), str(a.get("time") or "")))
+    rev = lc.execute("SELECT COALESCE(MAX(rev),0) FROM history").fetchone()[0]
+    now = time.time()
+
+    def put(col, d):
+        nonlocal rev
+        rev += 1
+        js = json.dumps(d, separators=(",", ":"))
+        lc.execute("INSERT OR REPLACE INTO docs(col,id,data,deleted,rev,updated,updated_by) VALUES(?,?,?,0,?,?,?)",
+                   (col, d["id"], js, rev, now, LAB_MOVED))
+        lc.execute("INSERT INTO history(rev,col,id,data,deleted,at,by) VALUES(?,?,?,?,0,?,?)", (rev, col, d["id"], js, now, LAB_MOVED))
+        live[(col, d["id"])] = d
+
+    def find(col, test):
+        return next((d for (c, _), d in live.items() if c == col and test(d)), None)
+
+    for x in old:
+        was = here.get(("cases", x["id"]))
+        if was and (was["deleted"] or was["updated_by"] != LAB_MOVED):
+            continue
+        cp = pats.get(x.get("patientId")) or {"id": x.get("patientId") or "p-" + x["id"], "name": x.get("patient"), "clinic": x.get("clinic")}
+        p = live.get(("patients", cp["id"])) or find("patients", lambda d: name_key(d.get("name")) == name_key(cp.get("name"))
+                                                     and digits(d.get("phone")) == digits(cp.get("phone")))
+        no = str(x.get("caseNo") or "").strip()
+        if p and no and find("cases", lambda d: d["id"] != x["id"] and d.get("patientId") == p["id"] and str(d.get("caseNo") or "").strip() == no):
+            continue   # the same case was already typed into Handral Lab
+        if not p:
+            p = {"id": cp["id"], "name": cp.get("name") or "Unknown", "phone": cp.get("phone") or "", "clinic": cp.get("clinic") or ""}
+            put("patients", p)
+        lab_name = str(x.get("lab") or "").strip() or "Unknown lab"
+        lab = find("labs", lambda d: name_key(d.get("name")) == name_key(lab_name))
+        if not lab:
+            lab = {"id": "l-" + x["id"], "name": lab_name, "phone": x.get("labPhone") or ""}
+            put("labs", lab)
+        elif x.get("labPhone") and not lab.get("phone"):
+            put("labs", dict(lab, phone=x["labPhone"]))
+        d = {k: v for k, v in x.items() if k != "labPhone"}
+        d.update(patientId=p["id"], patient=p["name"], labId=lab["id"], lab=lab["name"])
+        v = next((a for a in visits if a.get("patientId") == x.get("patientId")), None)
+        if v and x.get("status") not in ("fitted", "cancelled"):
+            d.update(fitDate=v["date"], fitTime=v.get("time") or "")
+        elif was:   # moved earlier: keep the fitting date it came with
+            before = live[("cases", x["id"])]
+            d.update({k: before[k] for k in ("fitDate", "fitTime") if k in before})
+        if live.get(("cases", x["id"])) != d:
+            put("cases", d)
 
 
 # ── Ortho Assess sync ───────────────────────────────────────────────────────
@@ -1141,6 +1232,7 @@ def main():
     init_db()
     init_ortho_db()
     init_lab_db()
+    move_lab_cases()
     assistant.setup(db, _lock, meta_get, meta_set)
     assistant.start()
     global MAIL

@@ -8,6 +8,7 @@
 - `lab/` — Handral Lab (handraldentistry.com/lab): tracks cases sent to dental labs from the DEXIS scanner software.
   Separate from the clinic app, with its own patients, cases and labs in `lab.db` on the droplet; it only shares the logins
   and the server (`/api/lab/` in `_clinic/server.py`). Backed up with the clinic records.
+  The clinic app's former Lab work cases are copied into it by the server (`move_lab_cases`).
 - `ortho/` — only a redirect: Ortho Assess lives in its own repository, destiny4424-netizen/ortho-assess
   (https://destiny4424-netizen.github.io/ortho-assess/), separate from the clinic website, app and server.
 - `_clinic/` — the cloud server for the clinic app (runs on the droplet; not published)
@@ -72,13 +73,6 @@ once it is.
 - Served at https://clinicapi.handraldentistry.com via Caddy (automatic certificate).
 - Every change is also kept in a history table, with who made it and when.
 - Website booking requests are sent to the same server; if it can't be reached the visitor is sent to WhatsApp.
-
-### Lab work
-
-**Lab work** in the clinic app tracks scans sent to the dental lab from the DEXIS software: To send → At lab →
-Ready to fit → Fitted, with the IS Connect case number, due date and late cases. The Today page lists what needs
-following up. DEXIS has no public way for other apps to read case status, so staff update it by hand. Test with
-`node _clinic/tests/e2e_lab.js` from the repository root.
 
 ## WhatsApp & Instagram assistant (part of the clinic server)
 
