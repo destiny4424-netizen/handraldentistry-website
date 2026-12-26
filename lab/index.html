@@ -30,14 +30,6 @@ a{color:inherit}
 @media(max-width:600px){.hide-sm{display:none!important}}
 svg.i{width:20px;height:20px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 
-/* ── Login ── */
-#login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:linear-gradient(160deg,#0d3a54,#1b7aa8)}
-.login-card{background:#fff;border-radius:20px;padding:32px 26px;width:100%;max-width:380px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
-.login-card .logo{width:56px;height:56px;border-radius:16px;background:var(--brand);display:grid;place-items:center;margin-bottom:16px}
-.login-card h1{font-size:22px;margin-bottom:4px}
-.login-card p.sub{color:var(--muted);margin-bottom:22px}
-.login-err{background:var(--red-soft);color:var(--red);padding:10px 12px;border-radius:10px;margin-bottom:14px;font-size:14px}
-
 /* ── Shell ── */
 .top{position:sticky;top:0;z-index:30;background:var(--brand);color:#fff;padding:10px 16px;padding-top:max(10px,env(safe-area-inset-top));display:flex;align-items:center;gap:12px}
 .top .brand{display:flex;align-items:center;gap:10px;min-width:0}
@@ -200,33 +192,15 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
   <symbol id="i-building" viewBox="0 0 24 24"><path d="M5 21V4h10v17M15 9h4v12M3 21h18M8.5 8h3M8.5 12h3M8.5 16h3"/></symbol>
 </svg>
 
-<!-- ── Sign in ── -->
-<div id="login" class="hidden">
-  <form class="login-card" id="loginForm" autocomplete="on">
-    <div class="logo"><svg class="i" style="width:30px;height:30px;stroke:#fff"><use href="#i-lab"/></svg></div>
-    <h1>Handral Lab</h1>
-    <p class="sub">Track cases sent to the dental lab. Use your clinic app login, or open your private link.</p>
-    <div class="login-err hidden" id="loginErr"></div>
-    <label class="f"><span>Username</span><input id="lgUser" name="username" autocomplete="username" autocapitalize="none" required/></label>
-    <label class="f"><span>Password</span><input id="lgPass" name="password" type="password" autocomplete="current-password" required/></label>
-    <button class="btn block" id="lgBtn" type="submit">Sign in</button>
-    <details style="margin-top:18px;font-size:13.5px;color:var(--muted)">
-      <summary style="cursor:pointer">Server address</summary>
-      <input id="lgServer" style="margin-top:8px" placeholder="https://clinicapi.handraldentistry.com"/>
-      <p style="margin-top:6px">Only change this if the setup told you to.</p>
-    </details>
-  </form>
-</div>
-
 <!-- ── App ── -->
-<div id="app" class="hidden">
+<div id="app">
   <header class="top">
     <div class="brand">
       <svg class="i" style="width:28px;height:28px"><use href="#i-lab"/></svg>
-      <div><b>Handral Lab</b><small id="whoami"></small></div>
+      <div><b>Handral Lab</b><small>Handral Dentistry</small></div>
     </div>
     <div class="grow"></div>
-    <div class="sync" id="sync" title="Cloud status"><span class="dot"></span><span id="syncTxt">Saved</span></div>
+    <div class="sync" id="sync" title="Where records are kept"><span class="dot"></span><span id="syncTxt">Saved</span></div>
   </header>
   <div class="clinicbar" id="clinicbar"></div>
   <div class="layout">
@@ -241,13 +215,12 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
 
 <script>
 'use strict';
-// Handral Lab: tracks cases sent to dental labs from the DEXIS scanner software. Independent of the clinic app:
-// its records are in lab.db on the droplet (/api/lab/ in _clinic/server.py); only the logins are shared.
+// Handral Lab: tracks cases sent to dental labs from the DEXIS scanner software. Used on one device, without a login:
+// records are kept only in this browser. The clinic server is used only to copy in cases kept there before.
 const CLINICS = {bagalkot:'Bagalkot', vidyagiri:'Vidyagiri', navanagar:'Navanagar'};
 const CCOLOR = {bagalkot:'var(--c-bagalkot)', vidyagiri:'var(--c-vidyagiri)', navanagar:'var(--c-navanagar)'};
 const COLS = ['patients', 'cases', 'labs'];
 const AVC = ['#0f766e','#1d4ed8','#7c3aed','#b45309','#be123c','#15803d','#0e7490','#4d7c0f'];
-const API_DEFAULT = 'https://clinicapi.handraldentistry.com';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -276,224 +249,171 @@ function toast(msg, undo) {
 }
 
 // ════════════════════════════════════════════════════════════════════════
-//  Local cache (IndexedDB) — so the app opens instantly and works offline
+//  Records, kept only in this browser (IndexedDB)
 // ════════════════════════════════════════════════════════════════════════
-const IDB = {
-  db: null,
-  open() {
-    return new Promise((ok, bad) => {
-      const r = indexedDB.open('handral-lab', 1);
-      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('docs'); d.createObjectStore('outbox'); d.createObjectStore('meta'); };
-      r.onsuccess = () => { this.db = r.result; ok(); };
-      r.onerror = () => bad(r.error);
-    });
-  },
-  tx(store, mode, fn) {
-    return new Promise((ok, bad) => {
-      if (!this.db) return ok();
-      const t = this.db.transaction(store, mode); const s = t.objectStore(store); let out;
-      Promise.resolve(fn(s)).then(v => out = v);
-      t.oncomplete = () => ok(out); t.onerror = () => bad(t.error);
-    });
-  },
-  all(store) { return new Promise((ok, bad) => { if (!this.db) return ok([]); const out = []; const c = this.db.transaction(store).objectStore(store).openCursor(); c.onsuccess = () => { const cur = c.result; if (cur) { out.push([cur.key, cur.value]); cur.continue(); } else ok(out); }; c.onerror = () => bad(c.error); }); },
-  put(store, k, v) { return this.tx(store, 'readwrite', s => s.put(v, k)); },
-  del(store, k) { return this.tx(store, 'readwrite', s => s.delete(k)); },
-  clear() { return Promise.all(['docs','outbox','meta'].map(st => this.tx(st, 'readwrite', s => s.clear()))); },
-};
-
-// ════════════════════════════════════════════════════════════════════════
-//  Data store + cloud sync
-// ════════════════════════════════════════════════════════════════════════
-const S = { docs: {}, outbox: new Map(), rev: 0, me: null, loaded: false };
+const openDb = (name, stores) => new Promise((ok, bad) => {
+  const r = indexedDB.open(name, 1);
+  r.onupgradeneeded = () => stores.forEach(s => r.result.createObjectStore(s));
+  r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error);
+});
+const readAll = (db, store) => new Promise((ok, bad) => {
+  const out = [], c = db.transaction(store).objectStore(store).openCursor();
+  c.onsuccess = () => { const cur = c.result; if (cur) { out.push([cur.key, cur.value]); cur.continue(); } else ok(out); }; c.onerror = () => bad(c.error);
+});
+const S = { docs: {}, loaded: false };
 COLS.forEach(c => S.docs[c] = new Map());
-let API = localStorage.getItem('lab_api') || API_DEFAULT;
-let TOKEN = localStorage.getItem('lab_token') || '';
-// A private link (…/lab/#key=lk_…) signs this device in. A device already signed in with a password keeps that login.
-const isLink = t => String(t).startsWith('lk_');
-const LINK = (location.hash.match(/^#key=(lk_[\w-]{20,})$/) || [])[1] || '';
-if (LINK && (!TOKEN || isLink(TOKEN))) { TOKEN = LINK; localStorage.setItem('lab_token', TOKEN); }
-
+let DB = null, writing = 0;
 const all = col => [...S.docs[col].values()];
 const get = (col, id) => S.docs[col].get(String(id));
 
+// Writes [[col, id, record or null to delete], …] together: all of them are saved or none.
+function write(list) {
+  writing++;
+  return new Promise((ok, bad) => {
+    const t = DB.transaction('docs', 'readwrite'), s = t.objectStore('docs');
+    list.forEach(([c, id, d]) => d ? s.put(JSON.parse(JSON.stringify(d)), c + '|' + id) : s.delete(c + '|' + id));
+    t.oncomplete = ok; t.onerror = t.onabort = () => bad(t.error || new Error('not saved'));
+  }).finally(() => { writing--; });
+}
+function store(list) {
+  localStorage.setItem('lab_changed', Date.now());
+  write(list).then(() => setSaved(true), () => setSaved(false));
+}
+function setSaved(ok) {
+  $('#sync').className = 'sync ' + (ok ? '' : 'error');
+  $('#syncTxt').textContent = ok ? 'Saved on this device' : 'NOT SAVED';
+  if (!ok) toast('Not saved: this device may be out of space. Save a backup from Settings now.');
+}
 function put(col, obj) {
   obj.id = String(obj.id || uid(col[0]));
   obj.updatedAt = Date.now();
-  if (S.me) obj.updatedBy = S.me.name;
   S.docs[col].set(obj.id, obj);
-  queue(col, obj.id, obj, false);
+  store([[col, obj.id, obj]]);
   return obj;
 }
 function remove(col, id) {
   const old = get(col, id); if (!old) return null;
   S.docs[col].delete(String(id));
-  queue(col, String(id), null, true);
+  store([[col, String(id), null]]);
   return old;
 }
-function queue(col, id, data, deleted) {
-  const k = col + '|' + id;
-  const item = { col, id, data: data ? JSON.parse(JSON.stringify(data)) : null, deleted, stamp: uid() };
-  S.outbox.set(k, item);
-  IDB.put('outbox', k, item);
-  if (deleted) IDB.del('docs', k); else IDB.put('docs', k, item.data);
-  setSync('saving');
-  clearTimeout(queue.t); queue.t = setTimeout(push, 600);
+async function loadDocs() {
+  const rows = await readAll(DB, 'docs');
+  if (writing) return;
+  COLS.forEach(c => S.docs[c].clear());
+  rows.forEach(([k, v]) => { const c = k.slice(0, k.indexOf('|')); if (S.docs[c]) S.docs[c].set(k.slice(c.length + 1), v); });
 }
-
-async function api(path, opts = {}) {
-  const headers = Object.assign({}, opts.headers || {});
-  if (TOKEN) headers.Authorization = 'Bearer ' + TOKEN;
-  if (opts.json !== undefined) { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(opts.json); }
-  let r;
-  try { r = await fetch(API + path, { method: opts.method || (opts.body ? 'POST' : 'GET'), headers, body: opts.body }); }
-  catch (e) { const err = new Error('No internet connection'); err.offline = true; throw err; }
-  if (r.status === 401 && path !== '/api/login') { signedOut(isLink(TOKEN)); throw new Error('Please sign in again'); }
-  if (opts.raw) { if (!r.ok) throw new Error('Could not load'); return r; }
-  let body = {}; try { body = await r.json(); } catch (e) {}
-  if (!r.ok) throw new Error(body.error || ('Server error ' + r.status));
-  return body;
-}
-
-let pushing = false;
-async function push() {
-  if (pushing || !TOKEN) return;
-  if (!S.outbox.size) { setSync('ok'); return; }
-  pushing = true;
-  try {
-    while (S.outbox.size) {
-      const batch = [...S.outbox.values()].slice(0, 150);
-      await api('/api/lab/save', { json: { changes: batch.map(b => ({ col: b.col, id: b.id, data: b.data, deleted: b.deleted })) } });
-      for (const b of batch) {
-        const k = b.col + '|' + b.id;
-        if (S.outbox.get(k) && S.outbox.get(k).stamp === b.stamp) { S.outbox.delete(k); IDB.del('outbox', k); }
-      }
-    }
-    setSync('ok');
-    pull();
-  } catch (e) {
-    setSync(e.offline ? 'offline' : 'error', e.message);
-    clearTimeout(push.retry); push.retry = setTimeout(push, 8000);
-  } finally { pushing = false; }
-}
-
-let pulling = false;
-async function pull() {
-  if (pulling || !TOKEN) return;
-  pulling = true;
-  let changed = false;
-  try {
-    for (let guard = 0; guard < 200; guard++) {
-      const r = await api('/api/lab/changes?since=' + S.rev);
-      for (const d of r.docs) {
-        const k = d.col + '|' + d.id;
-        if (!S.docs[d.col] || S.outbox.has(k)) continue;   // our unsent edit wins until it is saved
-        if (d.deleted) { S.docs[d.col].delete(d.id); IDB.del('docs', k); }
-        else { S.docs[d.col].set(d.id, d.data); IDB.put('docs', k, d.data); }
-        changed = true;
-      }
-      S.rev = r.rev; IDB.put('meta', 'rev', S.rev); S.synced = true;
-      if (!r.more) break;
-    }
-    if (!S.outbox.size) setSync('ok');
-  } catch (e) {
-    setSync(e.offline ? 'offline' : 'error', e.message);
-  } finally { pulling = false; }
-  if (changed && S.loaded) softRender();
-  return changed;
-}
-
-function setSync(state, msg) {
-  const el = $('#sync'); if (!el) return;
-  el.className = 'sync ' + (state === 'ok' ? '' : state);
-  const n = S.outbox.size;
-  $('#syncTxt').textContent = state === 'ok' ? 'Saved to cloud' : state === 'saving' ? 'Saving…'
-    : state === 'offline' ? (n ? `Offline · ${n} to save` : 'Offline') : 'Not saved — retrying';
-  el.title = msg || '';
-}
-
-async function loadCache() {
-  try {
-    await IDB.open();
-    const owner = (await IDB.all('meta')).find(([k]) => k === 'user');
-    if (owner && S.me && owner[1] !== S.me.username) { await IDB.clear(); }
-    for (const [k, v] of await IDB.all('docs')) { const [c, id] = k.split('|'); if (S.docs[c]) S.docs[c].set(id, v); }
-    for (const [k, v] of await IDB.all('outbox')) S.outbox.set(k, v);
-    const m = Object.fromEntries(await IDB.all('meta'));
-    S.rev = m.rev || 0;
-    if (S.me) IDB.put('meta', 'user', S.me.username);
-  } catch (e) { console.warn('Cache unavailable', e); }
-}
-
-// ════════════════════════════════════════════════════════════════════════
-//  Sign in / out
-// ════════════════════════════════════════════════════════════════════════
-$('#lgServer').value = localStorage.getItem('lab_api') || '';
-$('#loginForm').onsubmit = async e => {
-  e.preventDefault();
-  const srv = $('#lgServer').value.trim().replace(/\/+$/, '');
-  API = srv || API_DEFAULT;
-  if (srv) localStorage.setItem('lab_api', srv); else localStorage.removeItem('lab_api');
-  $('#lgBtn').disabled = true; $('#lgBtn').textContent = 'Signing in…'; $('#loginErr').classList.add('hidden');
-  try {
-    const r = await api('/api/login', { json: { username: $('#lgUser').value.trim(), password: $('#lgPass').value } });
-    TOKEN = r.token; localStorage.setItem('lab_token', TOKEN);
-    $('#lgPass').value = '';
-    await start();
-  } catch (err) {
-    if (err.offline) $('#loginErr').textContent = 'Could not reach the server. Check the internet connection.';
-    else $('#loginErr').textContent = err.message;
-    $('#loginErr').classList.remove('hidden');
-  }
-  $('#lgBtn').disabled = false; $('#lgBtn').textContent = 'Sign in';
-};
-
-function signedOut(cancelled) {
-  if (cancelled) {   // the link was cancelled (e.g. a lost phone): leave no records on this device
-    IDB.open().then(() => IDB.clear()).catch(() => {});
-    COLS.forEach(c => S.docs[c].clear()); S.outbox.clear(); S.rev = 0; S.loaded = false; localStorage.removeItem('lab_me'); $('#main').innerHTML = '';
-    if (LINK) history.replaceState(null, '', location.pathname);
-    $('#loginErr').textContent = 'This private link no longer works. Ask the doctor for a new one.'; $('#loginErr').classList.remove('hidden');
-  }
-  TOKEN = ''; localStorage.removeItem('lab_token');
-  $('#app').classList.add('hidden'); $('#login').classList.remove('hidden');
-  closeSheet();
-}
-async function signOut() {
-  if (S.outbox.size && !confirm(`${S.outbox.size} change(s) are not saved to the cloud yet (no internet). Sign out anyway and lose them?`)) return;
-  try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
-  await IDB.clear().catch(() => {});
-  COLS.forEach(c => S.docs[c].clear()); S.outbox.clear(); S.rev = 0; S.me = null; S.loaded = false;
-  signedOut();
+// Adds records from a backup or the server: new ones, and (newer = true) later copies of ones already here.
+async function addRecords(list, newer) {
+  const add = list.filter(([c, id, d]) => { const cur = get(c, id); return !cur || (newer && (d.updatedAt || 0) > (cur.updatedAt || 0)); });
+  if (add.length) { await write(add); add.forEach(([c, id, d]) => S.docs[c].set(id, d)); localStorage.setItem('lab_changed', Date.now()); }
+  return add.filter(r => r[0] === 'cases').length;
 }
 
 async function start() {
-  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
-  $('#main').innerHTML = '<div class="loading"><div class="spin"></div>Opening lab cases…</div>';
-  let me;
-  try { me = await api(isLink(TOKEN) ? '/api/lab/me' : '/api/me'); }
-  catch (e) {
-    if (!TOKEN) return;
-    const cached = JSON.parse(localStorage.getItem('lab_me') || 'null');
-    if (!cached) { signedOut(); $('#loginErr').textContent = e.message; $('#loginErr').classList.remove('hidden'); return; }
-    me = cached; setSync('offline');
-  }
-  S.me = me.user; localStorage.setItem('lab_me', JSON.stringify(me));
-  await loadCache();
-  $('#whoami').textContent = S.me.name;
-  renderNav(); renderClinicBar();
-  if (!S.rev) { $('#main').innerHTML = '<div class="loading"><div class="spin"></div>Downloading lab cases…</div>'; await pull(); }
-  else pull();
-  push();
-  if (!TOKEN) return;   // the link was cancelled while opening
+  try { DB = await openDb('handral-lab-local', ['docs']); await loadDocs(); }
+  catch (e) { $('#main').innerHTML = '<div class="empty">This browser can’t keep records (private browsing?). Open Handral Lab in a normal Safari or Chrome window.</div>'; return; }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  renderNav(); renderClinicBar(); setSaved(true);
+  if (location.hash.startsWith('#key=')) history.replaceState(null, '', location.pathname);
   S.loaded = true;
-  // Opened from a link in the browser: the address must still hold the link while it is added to the
-  // Home Screen, because an iPhone keeps a Home Screen app's sign-in apart from Safari's.
-  if (LINK && location.hash === '#key=' + LINK) {
-    if (TOKEN === LINK && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches) { renderNav(); $('#main').innerHTML = linkWelcome(); return; }
-    history.replaceState(null, '', location.pathname);
-  }
   route();
+  bringOver().catch(e => console.warn('Old records not brought over yet', e));
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Cases from the clinic server (where Handral Lab kept them before)
+// ════════════════════════════════════════════════════════════════════════
+const API = localStorage.getItem('lab_api') || 'https://clinicapi.handraldentistry.com';
+const LINK = (location.hash.match(/^#key=(lk_[\w-]{20,})$/) || [])[1] || '';
+async function api(path, token, json) {
+  let r;
+  try { r = await fetch(API + path, { method: json ? 'POST' : 'GET', headers: Object.assign({}, token && { Authorization: 'Bearer ' + token }, json && { 'Content-Type': 'application/json' }), body: json && JSON.stringify(json) }); }
+  catch (e) { throw new Error('No internet connection, or the clinic server can’t be reached'); }
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(b.error || 'Server error ' + r.status); e.status = r.status; throw e; }
+  return b;
+}
+async function serverRecords(token) {
+  const m = new Map();
+  for (let since = 0, more = true; more;) {
+    const r = await api('/api/lab/changes?since=' + since, token);
+    r.docs.forEach(d => { const k = d.col + '|' + d.id; if (d.deleted) m.delete(k); else if (S.docs[d.col]) m.set(k, [d.col, d.id, d.data]); });
+    since = r.rev; more = r.more;
+  }
+  return m;
+}
+// A device that was signed in before this version: copy its cases in by itself, once.
+async function bringOver() {
+  const old = localStorage.getItem('lab_token') || '';
+  const token = old || (localStorage.getItem('lab_linkdone') === LINK ? '' : LINK);
+  if (!token) return;
+  let m = new Map(), done = true;
+  const db = old ? await openDb('handral-lab', ['docs', 'outbox', 'meta']) : null;
+  try { m = await serverRecords(token); }
+  catch (e) {
+    done = e.status === 401;   // otherwise try again next time the app is opened
+    if (db) (await readAll(db, 'docs')).forEach(([k, v]) => { const c = k.slice(0, k.indexOf('|')); if (S.docs[c]) m.set(k, [c, k.slice(c.length + 1), v]); });
+  }
+  if (db) { (await readAll(db, 'outbox')).forEach(([k, v]) => { if (v.deleted) m.delete(k); else m.set(k, [v.col, v.id, v.data]); }); db.close(); }
+  const n = await addRecords([...m.values()], true);
+  if (done) {
+    if (old) {
+      localStorage.removeItem('lab_token'); localStorage.removeItem('lab_me'); indexedDB.deleteDatabase('handral-lab');
+      if (!old.startsWith('lk_')) api('/api/logout', old, {}).catch(() => {});
+    }
+    if (LINK) localStorage.setItem('lab_linkdone', LINK);
+  }
+  if (n) { softRender(); toast(`${n} case${n === 1 ? '' : 's'} copied to this device`); }
+}
+function importServer() {
+  sheet('Bring in cases from the server', `<p style="margin-bottom:12px">Copies the lab cases you already had on the clinic server to this device. You need your clinic app username and password this one time; they are not kept.</p>
+    <label class="f"><span>Username</span><input id="im_user" autocomplete="username" autocapitalize="none"/></label>
+    <label class="f"><span>Password</span><input id="im_pass" type="password" autocomplete="current-password"/></label>`,
+  { saveText: 'Bring in cases', onSave: async () => {
+      const { token } = await api('/api/login', '', { username: need(val('im_user'), 'Enter the username'), password: need($('#im_pass').value, 'Enter the password') });
+      let n;
+      try { n = await addRecords([...(await serverRecords(token)).values()], true); } finally { api('/api/logout', token, {}).catch(() => {}); }
+      render(); toast(n ? `${n} case${n === 1 ? '' : 's'} copied to this device` : 'Nothing new on the server');
+  } });
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Backup
+// ════════════════════════════════════════════════════════════════════════
+async function saveBackup() {
+  const name = `handral-lab-backup-${today()}.json`;
+  const text = JSON.stringify({ app: 'handral-lab', version: 1, saved: new Date().toISOString(), docs: Object.fromEntries(COLS.map(c => [c, all(c)])) });
+  const at = Date.now(), file = new File([text], name, { type: 'application/json' });
+  if (navigator.maxTouchPoints > 0 && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); }
+    catch (e) { if (e.name === 'AbortError') return; download(file, name); }
+  } else download(file, name);
+  localStorage.setItem('lab_backup', at); render(); toast('Backup saved');
+}
+function download(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function restoreBackup(input) {
+  const f = input.files[0]; input.value = ''; if (!f) return;
+  try {
+    let b; try { b = JSON.parse(await f.text()); } catch (e) {}
+    if (!b || b.app !== 'handral-lab' || !b.docs) throw new Error('This is not a Handral Lab backup file');
+    const list = COLS.flatMap(c => (Array.isArray(b.docs[c]) ? b.docs[c] : []).filter(d => d && d.id).map(d => [c, String(d.id), d]));
+    const n = await addRecords(list, true);
+    render(); toast(n ? `${n} case${n === 1 ? '' : 's'} restored` : 'Everything in this backup is already here');
+  } catch (e) { toast(e.message); }
+}
+const lastBackup = () => Number(localStorage.getItem('lab_backup')) || 0;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// An iPhone keeps a Home Screen app's records apart from Safari's, and Safari clears a site's after a week without use.
+function notices() {
+  if (isIOS && !navigator.standalone) return `<div class="banner alert"><div><b>Add Handral Lab to the Home Screen before you enter cases.</b><br>Tap Share, then “Add to Home Screen”, and always open it from that icon. Cases entered here in Safari don’t show in the icon, and Safari can delete them after a week.</div></div>`;
+  const changed = Number(localStorage.getItem('lab_changed')) || 0;
+  if (all('cases').length && changed > lastBackup() && Date.now() - lastBackup() > 7 * 864e5)
+    return `<div class="banner warn" style="align-items:center"><div style="flex:1"><b>Save a backup.</b> Cases are only on this device${lastBackup() ? '; the last backup was ' + fmtDate(dstr(new Date(lastBackup()))) : ''}.</div><button class="btn sm" onclick="saveBackup()">Save backup</button></div>`;
+  return '';
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -515,11 +435,7 @@ function renderClinicBar() {
 function setClinic(c) { CLINIC = c; localStorage.setItem('lab_clinic', c); renderClinicBar(); render(); }
 const curView = () => (location.hash.slice(1).split('/')[0]) || 'home';
 function go(v, id) { const h = '#' + [v, id].filter(Boolean).join('/'); if (location.hash === h) render(); else location.hash = h; }
-window.addEventListener('hashchange', () => { if (location.hash.startsWith('#key=')) location.reload(); else route(); });
-const linkWelcome = () => `<div class="card" style="max-width:520px;margin:20px auto"><div class="card-b"><h2 class="title">This device is signed in</h2>
-  <p style="margin:10px 0">No username or password is needed here any more.</p>
-  <p style="margin:0 0 16px"><b>On a phone, add it to the Home Screen now</b>, before you continue: tap the browser's Share or ⋮ menu, then “Add to Home Screen”. After that, open Handral Lab from its icon.</p>
-  <button class="btn block" onclick="history.replaceState(null,'',location.pathname);route()">Open Handral Lab</button></div></div>`;
+window.addEventListener('hashchange', route);
 function route() { if (!S.loaded) return; closeSheet(); renderNav(); render(); window.scrollTo(0, 0); }
 function render() {
   const [v, id] = location.hash.slice(1).split('/');
@@ -527,7 +443,6 @@ function render() {
 }
 // Re-render after cloud changes, but never while someone is typing.
 function softRender() {
-  if (location.hash.startsWith('#key=')) return;
   const a = document.activeElement;
   if ($('#sheetRoot').innerHTML || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && $('#main').contains(a))) { softRender.pending = true; return; }
   render();
@@ -598,6 +513,7 @@ VIEWS.home = () => {
   const todo = list.filter(isOpen).sort(byUrgency).map(x => [x, followUp(x)]).filter(x => x[1]);
   const stat = (k, l, c) => `<button class="stat" style="text-align:left" onclick="tab='${k}';search='';go('cases')"><b ${c ? 'style="color:var(--red)"' : ''}>${n(TABS.find(t => t[0] === k)[2])}</b><span>${l}</span></button>`;
   return `<div class="head"><div class="grow"><h2 class="title">Lab cases</h2><p class="muted">${fmtDay(today())}</p></div><button class="btn" onclick="editCase()">${icon('plus')}New case</button></div>
+  ${notices()}
   <div class="stats">${stat('send', 'To send')}${stat('lab', 'At the lab')}${stat('late', 'Late', n(isLate))}${stat('fit', 'Ready to fit')}</div>
   <div class="card"><div class="card-h"><h3>To follow up</h3>${todo.length ? `<span class="muted">${todo.length}</span>` : ''}</div><div class="list">
     ${todo.length ? todo.slice(0, 50).map(([x, w]) => row(x, w)).join('') : `<div class="empty">${icon('check')}<div>${list.length ? 'Nothing to follow up.' : 'No cases yet. After you send a scan from the DEXIS software, tap “New case”.'}</div></div>`}</div></div>`;
@@ -652,7 +568,7 @@ function setCase(id, status) {
   if (status === 'received' && !x.receivedDate) x.receivedDate = t;
   x.fittedDate = status === 'fitted' ? t : '';
   x.status = status;
-  x.log = (x.log || []).concat({ s: status, d: t, by: S.me.name });
+  x.log = (x.log || []).concat({ s: status, d: t });
   put('cases', x); render();
   toast(`${nameOf(x)}: ${ST[status][0].toLowerCase()}`, () => { put('cases', was); render(); });
 }
@@ -723,7 +639,7 @@ function editCase(x) {
       else if (ph && ph !== l.phone) { l.phone = ph; put('labs', l); }
       const rec = Object.assign({}, x, { patientId: pt.id, patient: pt.name, work, tooth: val('f_tooth'), shade: val('f_shade'), material: val('f_mat'), labId: l.id, lab: l.name,
         caseNo: val('f_caseno'), scanDate, dueDate, fitDate, fitTime: fitDate === x.fitDate ? x.fitTime || '' : '', doctor: val('f_doc'), clinic, notes: val('f_notes') });
-      if (isNew) { rec.status = val('f_sent'); rec.sentDate = rec.status === 'sent' ? scanDate : ''; rec.log = [{ s: rec.status, d: today(), by: S.me.name }]; }
+      if (isNew) { rec.status = val('f_sent'); rec.sentDate = rec.status === 'sent' ? scanDate : ''; rec.log = [{ s: rec.status, d: today() }]; }
       else rec.sentDate = val('f_sentd');
       put('cases', rec); render(); toast(isNew ? 'Case added' : 'Saved');
   } });
@@ -841,72 +757,29 @@ function deleteLab(id) {
 // ════════════════════════════════════════════════════════════════════════
 //  Settings
 // ════════════════════════════════════════════════════════════════════════
-VIEWS.settings = () => { if (S.me.role === 'admin') setTimeout(loadLinks); return `<h2 class="title" style="margin-bottom:14px">Settings</h2>
-  <div class="card"><div class="card-h"><h3>My login</h3></div><div class="card-b"><p style="margin-bottom:12px">${S.me.role === 'link' ? `Signed in with the private link for <b>${esc(S.me.name)}</b>. If you sign out, you need the link again.` : `Signed in as <b>${esc(S.me.name)}</b> (${esc(S.me.username)}), with the same username and password as the clinic app.`}</p>
-    <button class="btn danger" onclick="signOut()">${icon('out')}Sign out</button></div></div>
-  ${S.me.role === 'admin' ? `<div class="card"><div class="card-h"><h3>Private links</h3><button class="btn sm soft" onclick="makeLink()">${icon('plus')}New link</button></div>
-    <div class="card-b muted" style="font-size:14px;padding-bottom:4px">A private link opens Handral Lab on a device without a username or password. Anyone who has the link can see and change the lab cases (not the clinic app), so make one for each person and cancel it if a phone is lost.</div>
-    <div class="list" id="linkList"><div class="empty" style="padding:14px">Loading…</div></div></div>` : ''}
+VIEWS.settings = () => `<h2 class="title" style="margin-bottom:14px">Settings</h2>
+  <div class="card"><div class="card-h"><h3>Backup</h3></div><div class="card-b"><p style="margin-bottom:12px">Cases, patients and labs are kept <b>only on this device</b>. If it is lost, or the browser's data is cleared, a backup is the only way to get them back. Save one every week, in iCloud Drive or Google Drive.</p>
+    <p class="muted" style="margin-bottom:12px">${lastBackup() ? 'Last backup: ' + fmtDate(dstr(new Date(lastBackup()))) : 'No backup saved yet'}</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" onclick="saveBackup()">Save backup</button><button class="btn ghost" onclick="$('#restoreFile').click()">Restore a backup</button></div>
+    <input type="file" id="restoreFile" accept=".json,application/json" class="hidden" onchange="restoreBackup(this)"/></div></div>
+  <div class="card"><div class="card-h"><h3>Cases from the clinic server</h3></div><div class="card-b"><p style="margin-bottom:12px">Copy in the lab cases you had before the app moved to this device. Needed only once.</p>
+    <button class="btn ghost" onclick="importServer()">Bring in cases</button></div></div>
   <div class="card"><div class="card-h"><h3>Export</h3></div><div class="card-b"><p style="margin-bottom:12px">Download every case as a spreadsheet file (opens in Excel).</p>
-    <button class="btn ghost" onclick="exportCsv()">Download cases</button></div></div>
-  <div class="card"><div class="card-h"><h3>Where records are kept</h3></div><div class="card-b muted" style="font-size:14px">Cases, patients and labs are kept on your own server, apart from the clinic app's records, and appear on every device that signs in. Without internet, keep working: changes are sent when it is back.<br>
-    ${S.outbox.size ? S.outbox.size + ' change(s) waiting to be sent' : 'Everything is saved.'}</div></div>`; };
-let LINKS = [];
-async function loadLinks() {
-  let html;
-  try {
-    LINKS = (await api('/api/lab/links')).links;
-    html = LINKS.map(l => `<div class="row"><div class="rmain"><b>${esc(l.name)}</b><small>Made ${fmtDate(dstr(new Date(l.created * 1000)))} · ${l.seen ? 'last used ' + fmtDate(dstr(new Date(l.seen * 1000))) : 'not used yet'}</small></div>
-      <button class="btn sm danger" onclick="cancelLink(${Number(l.id)})">Cancel link</button></div>`).join('') || '<div class="empty" style="padding:14px">No private links yet.</div>';
-  } catch (e) { html = `<div class="empty" style="padding:14px">${esc(e.message)}</div>`; }
-  const el = $('#linkList'); if (el) el.innerHTML = html;
-}
-function makeLink() {
-  sheet('New private link', `<label class="f"><span>Who is it for? *</span><input id="f_lname" placeholder="e.g. Doctor's phone, front desk tablet"/></label>
-    <p class="muted" style="font-size:13px">This name is shown in the history of each case they change.</p>`,
-  { saveText: 'Make link', onSave: async () => {
-      const r = await api('/api/lab/links', { json: { name: need(val('f_lname'), 'Say who the link is for') } });
-      showLink(location.origin + location.pathname + '#key=' + r.key, r.name); loadLinks(); return false;
-  } });
-}
-function showLink(url, name) {
-  sheet('Link for ' + name, `<p style="margin-bottom:12px">Send this only to the person it is for. <b>It is shown only once</b>; if it gets lost, cancel it and make a new one.</p>
-    <textarea id="linkUrl" readonly rows="4" onclick="this.select()">${esc(url)}</textarea>
-    <div style="display:grid;gap:10px;margin-top:12px"><button class="btn" onclick="copyLink()">Copy link</button>
-    ${navigator.share ? `<button class="btn ghost" onclick="navigator.share({title:'Handral Lab',url:$('#linkUrl').value}).catch(()=>{})">Share…</button>` : ''}</div>
-    <p class="muted" style="font-size:13px;margin-top:12px">To use it on this device, sign out first and then open the link. You stay signed in here with your password, which is what lets you make and cancel links.</p>`, { focus: false });
-}
-async function copyLink() {
-  try { await navigator.clipboard.writeText($('#linkUrl').value); toast('Link copied'); }
-  catch (e) { $('#linkUrl').select(); toast('Press and hold the link to copy it'); }
-}
-async function cancelLink(id) {
-  const l = LINKS.find(x => x.id === id);
-  if (!confirm(`Cancel the link for ${l ? l.name : 'this device'}? Devices using it are signed out.`)) return;
-  try { await api('/api/lab/links/cancel', { json: { id } }); toast('Link cancelled'); } catch (e) { toast(e.message); }
-  loadLinks();
-}
+    <button class="btn ghost" onclick="exportCsv()">Download cases</button></div></div>`;
 function csvText() {
   const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const rows = all('cases').sort((a, b) => String(a.scanDate).localeCompare(b.scanDate)).map(x => [nameOf(x), phoneOf(x), CLINICS[x.clinic], x.doctor, x.work, x.tooth, x.shade, x.material, labOf(x).name, x.caseNo,
     (ST[x.status] || [''])[0], x.scanDate, x.sentDate, x.dueDate, x.receivedDate, x.fitDate, x.fittedDate, x.notes]);
   return '\ufeff' + [['Patient', 'Phone', 'Clinic', 'Doctor', 'Work', 'Tooth', 'Shade', 'Material', 'Lab', 'Case number', 'Status', 'Scanned', 'Sent', 'Due', 'Received', 'Fitting visit', 'Fitted', 'Notes'], ...rows].map(r => r.map(cell).join(',')).join('\r\n');
 }
-function exportCsv() {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csvText()], { type: 'text/csv' })); a.download = `lab-cases-${today()}.csv`; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
+function exportCsv() { download(new Blob([csvText()], { type: 'text/csv' }), `lab-cases-${today()}.csv`); }
 
 // ════════════════════════════════════════════════════════════════════════
-//  Keep in step with other devices
+//  Two windows open on the same device: show what the other one saved
 // ════════════════════════════════════════════════════════════════════════
-setInterval(() => { if (S.loaded && document.visibilityState === 'visible') { pull(); if (S.outbox.size) push(); } }, 15000);
-document.addEventListener('visibilitychange', () => { if (S.loaded && document.visibilityState === 'visible') { pull(); push(); } });
-window.addEventListener('online', () => { if (S.loaded) { push(); pull(); } });
-window.addEventListener('offline', () => setSync('offline'));
-window.addEventListener('beforeunload', e => { if (S.outbox.size && !navigator.onLine) { e.preventDefault(); e.returnValue = ''; } });
+document.addEventListener('visibilitychange', async () => { if (S.loaded && document.visibilityState === 'visible' && !writing) { await loadDocs(); softRender(); } });
 
-if (TOKEN) start(); else $('#login').classList.remove('hidden');
+start();
 </script>
 </body>
 </html>
