@@ -1,3 +1,6 @@
+lab.db
+lab.db-wal
+lab.db-shm
 clinic.db
 clinic.db-wal
 clinic.db-shm

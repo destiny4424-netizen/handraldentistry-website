@@ -28,7 +28,29 @@ PY
   chmod 640 "$dest"
   ls -1t "$dir"/clinic-"$tag"-*.db 2>/dev/null | tail -n +$((keep + 1)) | xargs -r rm -f
   echo "Backed up to $dest"
+  backup_lab "$data" "$dir" "$tag" "$keep"
   backup_ortho "$data" "$dir" "$tag"
+}
+
+# Handral Lab cases: small, so backed up every time like the clinic records.
+backup_lab() {
+  local src="$1/lab.db" dir="$2" tag="$3" keep="$4"
+  [ -f "$src" ] || return 0
+  local dest="$dir/lab-$tag-$(date +%Y-%m-%d_%H%M%S).db"
+  python3 - "$src" "$dest" <<'PY'
+import sqlite3, sys
+src = sqlite3.connect(sys.argv[1], timeout=60)
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)
+ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
+dst.close(); src.close()
+if ok != "ok":
+    sys.exit("Lab backup integrity check failed: " + ok)
+PY
+  chown clinic:clinic "$dest" 2>/dev/null || true
+  chmod 640 "$dest"
+  ls -1t "$dir"/lab-"$tag"-*.db 2>/dev/null | tail -n +$((keep + 1)) | xargs -r rm -f
+  echo "Backed up lab cases to $dest"
 }
 
 # Ortho Assess cases (with their scans and X-rays) are big: back them up once a day and

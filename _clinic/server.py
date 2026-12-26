@@ -39,7 +39,13 @@ same logins; each login sees only its own cases (kept in ortho.db next to clinic
   GET/POST /api/ortho/mail          report PDFs emailed to yourself are assessed by Claude and answered
                                     with a report (ortho_mail.py; Gmail app password; doctor's login)
 
+Handral Lab (https://handraldentistry.com/lab/) tracks cases sent to dental labs, with the same
+logins and its own records (lab.db next to clinic.db), shared by everyone who signs in:
+  GET  /api/lab/changes?since=N     records changed after revision N
+  POST /api/lab/save                {changes: [{col, id, data, deleted}]}
+
 Settings (environment):
+  CLINIC_LAB_DB   Handral Lab database (default lab.db next to CLINIC_DB)
   CLINIC_DB       database file   (default ./clinic.db)
   CLINIC_ORTHO_DB Ortho Assess database (default ortho.db next to CLINIC_DB)
   CLINIC_HOST     listen address  (default 127.0.0.1)
@@ -568,6 +574,82 @@ def public_request(h, con, q):
 
 
 
+# ── Handral Lab ─────────────────────────────────────────────────────────────
+# Its own app (lab/) and its own database, so nothing in it touches the clinic app's records.
+LAB_DB = os.environ.get("CLINIC_LAB_DB", os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "lab.db"))
+LAB_COLLECTIONS = {"patients", "cases", "labs"}
+
+
+def labdb():
+    con = sqlite3.connect(LAB_DB, timeout=30)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")
+    return con
+
+
+def init_lab_db():
+    con = labdb()
+    con.executescript("""
+    CREATE TABLE IF NOT EXISTS docs(
+      col TEXT NOT NULL, id TEXT NOT NULL, data TEXT, deleted INTEGER NOT NULL DEFAULT 0,
+      rev INTEGER NOT NULL, updated REAL NOT NULL, updated_by TEXT, PRIMARY KEY(col, id));
+    CREATE INDEX IF NOT EXISTS docs_rev ON docs(rev);
+    CREATE TABLE IF NOT EXISTS history(
+      rev INTEGER PRIMARY KEY, col TEXT, id TEXT, data TEXT, deleted INTEGER, at REAL, by TEXT);
+    """)
+    con.commit()
+    con.close()
+
+
+def lab_changes(h, con, q):
+    h.auth(con)
+    try:
+        since = int(q.get("since") or 0)
+    except ValueError:
+        since = 0
+    lc = labdb()
+    try:
+        rows = lc.execute("SELECT col,id,data,deleted,rev FROM docs WHERE rev>? ORDER BY rev LIMIT 3001", (since,)).fetchall()
+    finally:
+        lc.close()
+    more = len(rows) > 3000
+    rows = rows[:3000]
+    out = [{"col": r["col"], "id": r["id"], "rev": r["rev"], "deleted": bool(r["deleted"]),
+            "data": None if r["deleted"] else json.loads(r["data"])} for r in rows]
+    h.send_json(200, {"docs": out, "rev": rows[-1]["rev"] if rows else since, "more": more})
+
+
+def lab_save(h, con, q):
+    u = h.auth(con)
+    b = h.read_json()
+    items = b.get("changes") if isinstance(b, dict) else None
+    if not isinstance(items, list) or len(items) > 2000:
+        raise ApiError(400, "Bad changes")
+    clean = []
+    for c in items:   # check everything first: a batch is saved whole or not at all
+        if not isinstance(c, dict):
+            raise ApiError(400, "Bad record")
+        col, did, deleted, data = c.get("col"), str(c.get("id") or ""), bool(c.get("deleted")), c.get("data")
+        if not isinstance(col, str) or col not in LAB_COLLECTIONS or not did or len(did) > 100 or (not deleted and not isinstance(data, dict)):
+            raise ApiError(400, "Bad record")
+        clean.append((col, did, None if deleted else json.dumps(dict(data, id=did), separators=(",", ":")), int(deleted)))
+    now = time.time()
+    lc = labdb()
+    try:
+        with _lock:
+            rev = lc.execute("SELECT COALESCE(MAX(rev),0) FROM history").fetchone()[0]
+            for col, did, js, deleted in clean:
+                rev += 1
+                lc.execute("INSERT OR REPLACE INTO docs(col,id,data,deleted,rev,updated,updated_by) VALUES(?,?,?,?,?,?,?)",
+                           (col, did, js, deleted, rev, now, u["name"]))
+                lc.execute("INSERT INTO history(rev,col,id,data,deleted,at,by) VALUES(?,?,?,?,?,?,?)",
+                           (rev, col, did, js, deleted, now, u["name"]))
+            lc.commit()
+    finally:
+        lc.close()
+    h.send_json(200, {"rev": rev})
+
+
 # ── Ortho Assess sync ───────────────────────────────────────────────────────
 # Ortho Assess (https://destiny4424-netizen.github.io/ortho-assess/) keeps its cases on the
 # device; when the doctor signs in with a clinic login they are also kept here, so every
@@ -1022,6 +1104,8 @@ ROUTES = {
     ("GET", "/api/ai-key"): ai_key,
     ("POST", "/api/ai-key"): ai_key,
     ("POST", "/api/ai/read"): ai_read,
+    ("GET", "/api/lab/changes"): lab_changes,
+    ("POST", "/api/lab/save"): lab_save,
     ("GET", "/api/ortho/cases"): ortho_cases_get,
     ("POST", "/api/ortho/cases"): ortho_cases_post,
     ("GET", "/api/ortho/blobs"): ortho_blob_keys,
@@ -1056,6 +1140,7 @@ def main():
         return
     init_db()
     init_ortho_db()
+    init_lab_db()
     assistant.setup(db, _lock, meta_get, meta_set)
     assistant.start()
     global MAIL

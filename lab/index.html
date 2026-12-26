@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+<meta name="robots" content="noindex, nofollow"/>
+<meta name="theme-color" content="#134e6f"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-title" content="Handral Lab"/>
+<title>Handral Lab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23134e6f'/%3E%3Cpath d='M20 18c-6 0-9 5-8 11 1 5 3 8 4 14 1 4 2 7 4 7s3-4 4-9c1-3 2-5 4-5s3 2 4 5c1 5 2 9 4 9s3-3 4-7c1-6 3-9 4-14 1-6-2-11-8-11-4 0-6 2-8 2s-4-2-8-2z' fill='%23fff'/%3E%3C/svg%3E"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<style>
+:root{
+  --brand:#134e6f;--brand2:#1b7aa8;--brand-soft:#e6f1f7;--brand-ink:#0d3a54;
+  --bg:#f5f7f6;--card:#ffffff;--line:#e3e8e5;--ink:#15211b;--muted:#5d6b64;--faint:#8a968f;
+  --red:#c2322a;--red-soft:#fdecea;--amber:#b45309;--amber-soft:#fef3e2;--blue:#1d4ed8;--blue-soft:#e8eefc;
+  --violet:#6d28d9;--violet-soft:#f1eafd;--wa:#1fa855;
+  --c-bagalkot:#15803d;--c-vidyagiri:#1d4ed8;--c-navanagar:#6d28d9;
+  --r:14px;--shadow:0 1px 2px rgba(16,24,20,.06),0 4px 14px rgba(16,24,20,.05);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;min-height:100vh}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+a{color:inherit}
+.hidden{display:none!important}
+@media(max-width:600px){.hide-sm{display:none!important}}
+svg.i{width:20px;height:20px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+
+/* ── Login ── */
+#login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:linear-gradient(160deg,#0d3a54,#1b7aa8)}
+.login-card{background:#fff;border-radius:20px;padding:32px 26px;width:100%;max-width:380px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.login-card .logo{width:56px;height:56px;border-radius:16px;background:var(--brand);display:grid;place-items:center;margin-bottom:16px}
+.login-card h1{font-size:22px;margin-bottom:4px}
+.login-card p.sub{color:var(--muted);margin-bottom:22px}
+.login-err{background:var(--red-soft);color:var(--red);padding:10px 12px;border-radius:10px;margin-bottom:14px;font-size:14px}
+
+/* ── Shell ── */
+.top{position:sticky;top:0;z-index:30;background:var(--brand);color:#fff;padding:10px 16px;padding-top:max(10px,env(safe-area-inset-top));display:flex;align-items:center;gap:12px}
+.top .brand{display:flex;align-items:center;gap:10px;min-width:0}
+.top .brand b{font-size:16px;white-space:nowrap}
+.top .brand small{display:block;font-size:12px;opacity:.8;white-space:nowrap}
+.top .grow{flex:1}
+.sync{display:flex;align-items:center;gap:6px;font-size:12.5px;background:rgba(255,255,255,.14);padding:5px 10px;border-radius:99px;white-space:nowrap}
+.sync .dot{width:8px;height:8px;border-radius:50%;background:#7ee2a8}
+.sync.saving .dot{background:#fcd34d}.sync.offline .dot,.sync.error .dot{background:#fca5a5}
+.clinicbar{background:#fff;border-bottom:1px solid var(--line);padding:8px 16px;display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;position:sticky;top:56px;z-index:25}
+.clinicbar::-webkit-scrollbar{display:none}
+.cchip{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:99px;border:1.5px solid var(--line);font-weight:600;font-size:14px;white-space:nowrap;background:#fff}
+.cchip .d{width:9px;height:9px;border-radius:50%}
+.cchip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.layout{display:flex;min-height:calc(100vh - 110px)}
+.side{display:none}
+main{flex:1;min-width:0;padding:16px 16px 100px;max-width:1100px;margin:0 auto;width:100%}
+.bnav{position:fixed;left:0;right:0;bottom:0;z-index:30;background:#fff;border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+.bnav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:9px 2px 8px;font-size:11.5px;font-weight:600;color:var(--faint)}
+.bnav button.on{color:var(--brand)}
+@media(min-width:900px){
+  .bnav{display:none}
+  .side{display:flex;flex-direction:column;gap:2px;width:220px;flex-shrink:0;padding:16px 10px;border-right:1px solid var(--line);background:#fff;position:sticky;top:110px;height:calc(100vh - 110px);overflow:auto}
+  .side button{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;font-weight:600;color:var(--muted);text-align:left}
+  .side button:hover{background:var(--bg)}
+  .side button.on{background:var(--brand-soft);color:var(--brand)}
+  .side hr{border:0;border-top:1px solid var(--line);margin:8px 6px}
+  main{padding:24px 28px 60px}
+}
+
+/* ── Building blocks ── */
+h2.title{font-size:22px;font-weight:700;margin-bottom:4px}
+p.lead{color:var(--muted);margin-bottom:16px}
+.head{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.head .grow{flex:1;min-width:160px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);margin-bottom:14px}
+.card-h{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.card-h h3{font-size:15.5px;flex:1}
+.card-b{padding:16px}
+.btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 18px;border-radius:11px;font-weight:600;font-size:15px;background:var(--brand);color:#fff;min-height:44px;white-space:nowrap}
+.btn:hover{background:var(--brand-ink)}
+.btn:disabled{opacity:.55;cursor:default}
+.btn.ghost{background:#fff;color:var(--ink);border:1.5px solid var(--line)}
+.btn.ghost:hover{background:var(--bg)}
+.btn.soft{background:var(--brand-soft);color:var(--brand)}
+.btn.wa{background:var(--wa)}
+.btn.danger{background:#fff;color:var(--red);border:1.5px solid #f3c4c0}
+.btn.sm{padding:7px 12px;min-height:36px;font-size:13.5px;border-radius:9px}
+.btn.block{width:100%}
+.iconbtn{width:40px;height:40px;border-radius:10px;display:inline-grid;place-items:center;color:var(--muted)}
+.iconbtn:hover{background:var(--bg)}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:16px}
+@media(min-width:700px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--shadow)}
+.stat b{display:block;font-size:24px;font-weight:700;letter-spacing:-.5px}
+.stat span{color:var(--muted);font-size:13px}
+.list .row{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.list .row:last-child{border-bottom:0}
+.list .row.tap{cursor:pointer}
+.list .row.tap:hover{background:#fafcfb}
+.av{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff;flex-shrink:0;font-size:15px}
+.rmain{flex:1;min-width:0}
+.rmain b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rmain small{display:block;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rend{text-align:right;flex-shrink:0;display:flex;align-items:center;gap:6px}
+.time{width:58px;flex-shrink:0;font-weight:700;font-size:14px;color:var(--brand)}
+.time small{display:block;font-weight:500;color:var(--faint);font-size:11px}
+.tag{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap}
+.tag.booked{background:var(--blue-soft);color:var(--blue)}
+.tag.arrived{background:var(--amber-soft);color:var(--amber)}
+.tag.done,.tag.paid{background:var(--brand-soft);color:var(--brand)}
+.tag.noshow,.tag.cancelled,.tag.due{background:var(--red-soft);color:var(--red)}
+.tag.partly{background:var(--amber-soft);color:var(--amber)}
+.cdot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.empty{padding:36px 16px;text-align:center;color:var(--muted)}
+.empty svg{width:40px;height:40px;stroke:var(--faint);margin-bottom:8px}
+.search{position:relative;margin-bottom:14px}
+.search input{padding-left:44px;height:50px;font-size:16px;border-radius:12px}
+.search svg{position:absolute;left:14px;top:15px;color:var(--faint)}
+.seg{display:inline-flex;background:#e9eeeb;border-radius:11px;padding:3px;gap:2px;margin-bottom:14px;flex-wrap:wrap}
+.seg button{padding:7px 14px;border-radius:9px;font-weight:600;font-size:14px;color:var(--muted)}
+.seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.banner{border-radius:var(--r);padding:14px 16px;margin-bottom:14px;display:flex;gap:12px;align-items:flex-start}
+.banner.info{background:var(--blue-soft);color:#1e3a8a}
+.banner.warn{background:var(--amber-soft);color:#7c2d12}
+.banner.alert{background:var(--red-soft);color:#7f1d1d}
+.money{font-variant-numeric:tabular-nums;font-weight:700}
+.muted{color:var(--muted)}
+
+/* ── Forms ── */
+label.f{display:block;margin-bottom:12px}
+label.f>span{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:5px}
+input,select,textarea{width:100%;border:1.5px solid var(--line);border-radius:10px;padding:11px 12px;background:#fff;font-size:16px;min-height:46px;outline:none}
+textarea{min-height:80px;resize:vertical}
+input:focus,select:focus,textarea:focus{border-color:var(--brand2);box-shadow:0 0 0 3px rgba(27,122,168,.15)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 10px}
+@media(max-width:520px){.grid3{grid-template-columns:1fr 1fr}}
+.pills{display:flex;flex-wrap:wrap;gap:8px}
+.pill{padding:8px 13px;border-radius:99px;border:1.5px solid var(--line);font-weight:600;font-size:14px;background:#fff}
+.pill.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.picker{position:relative}
+.picker .opts{position:absolute;left:0;right:0;top:100%;margin-top:4px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.12);z-index:5;max-height:260px;overflow:auto}
+.picker .opts button{display:block;width:100%;text-align:left;padding:10px 14px;border-bottom:1px solid var(--line)}
+.picker .opts button:hover{background:var(--bg)}
+.picked{display:flex;align-items:center;gap:10px;background:var(--brand-soft);border-radius:10px;padding:9px 12px;margin-bottom:12px}
+.picked b{flex:1}
+
+/* ── Sheet (modal) ── */
+.sheet-bg{position:fixed;inset:0;background:rgba(10,20,15,.45);z-index:60;display:flex;align-items:flex-end;justify-content:center;animation:fade .15s}
+.sheet{background:#fff;width:100%;max-width:600px;max-height:92vh;border-radius:20px 20px 0 0;display:flex;flex-direction:column;animation:up .2s ease-out}
+@media(min-width:700px){.sheet-bg{align-items:center}.sheet{border-radius:20px;max-height:88vh}}
+.sheet-h{display:flex;align-items:center;gap:8px;padding:14px 12px 12px 20px;border-bottom:1px solid var(--line)}
+.sheet-h h3{flex:1;font-size:18px}
+.sheet-b{padding:18px 20px;overflow:auto;flex:1}
+.sheet-f{padding:12px 20px;padding-bottom:max(12px,env(safe-area-inset-bottom));border-top:1px solid var(--line);display:flex;gap:10px}
+.sheet-f .btn{flex:1}
+@keyframes up{from{transform:translateY(40px);opacity:.4}}
+@keyframes fade{from{opacity:0}}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#14201a;color:#fff;padding:12px 16px;border-radius:12px;z-index:80;display:flex;align-items:center;gap:14px;font-weight:500;box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:calc(100% - 32px)}
+.toast button{color:#86efac;font-weight:700}
+@media(min-width:900px){.toast{bottom:30px}}
+
+/* ── Patient profile ── */
+.phero{display:flex;gap:14px;align-items:center;padding:18px 16px}
+.phero .av{width:58px;height:58px;font-size:21px}
+.phero h2{font-size:20px}
+.phero .meta{color:var(--muted);font-size:14px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;padding:0 16px 16px}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:8px 12px;font-size:14.5px}
+.kv dt{color:var(--muted)}
+table.t{width:100%;border-collapse:collapse;font-size:14px}
+table.t th,table.t td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left}
+table.t th{color:var(--muted);font-weight:600;font-size:12.5px;background:#fafcfb}
+table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
+.scroll-x{overflow-x:auto}
+.loading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:50vh;color:var(--muted)}
+.spin{width:34px;height:34px;border:3.5px solid var(--brand-soft);border-top-color:var(--brand);border-radius:50%;animation:sp 0.8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 010 6.8M18 14.8c2 .7 3.2 2.4 3.5 5.2"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2"/></symbol>
+  <symbol id="i-wa" viewBox="0 0 24 24"><path d="M4 20l1.3-4A8 8 0 1112 20a8 8 0 01-4-1z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.5-2-1-1 .8a4 4 0 01-1.8-1.8l.8-1-1-2z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 01-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 010-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 014 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 010 4h-.1a1.7 1.7 0 00-1.5 1z"/></symbol>
+  <symbol id="i-lab" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 006 21h12a1.7 1.7 0 001.5-2.5L14 9V3M7.5 15h9"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></symbol>
+  <symbol id="i-building" viewBox="0 0 24 24"><path d="M5 21V4h10v17M15 9h4v12M3 21h18M8.5 8h3M8.5 12h3M8.5 16h3"/></symbol>
+</svg>
+
+<!-- ── Sign in ── -->
+<div id="login" class="hidden">
+  <form class="login-card" id="loginForm" autocomplete="on">
+    <div class="logo"><svg class="i" style="width:30px;height:30px;stroke:#fff"><use href="#i-lab"/></svg></div>
+    <h1>Handral Lab</h1>
+    <p class="sub">Track cases sent to the dental lab. Use your clinic app login.</p>
+    <div class="login-err hidden" id="loginErr"></div>
+    <label class="f"><span>Username</span><input id="lgUser" name="username" autocomplete="username" autocapitalize="none" required/></label>
+    <label class="f"><span>Password</span><input id="lgPass" name="password" type="password" autocomplete="current-password" required/></label>
+    <button class="btn block" id="lgBtn" type="submit">Sign in</button>
+    <details style="margin-top:18px;font-size:13.5px;color:var(--muted)">
+      <summary style="cursor:pointer">Server address</summary>
+      <input id="lgServer" style="margin-top:8px" placeholder="https://clinicapi.handraldentistry.com"/>
+      <p style="margin-top:6px">Only change this if the setup told you to.</p>
+    </details>
+  </form>
+</div>
+
+<!-- ── App ── -->
+<div id="app" class="hidden">
+  <header class="top">
+    <div class="brand">
+      <svg class="i" style="width:28px;height:28px"><use href="#i-lab"/></svg>
+      <div><b>Handral Lab</b><small id="whoami"></small></div>
+    </div>
+    <div class="grow"></div>
+    <div class="sync" id="sync" title="Cloud status"><span class="dot"></span><span id="syncTxt">Saved</span></div>
+  </header>
+  <div class="clinicbar" id="clinicbar"></div>
+  <div class="layout">
+    <nav class="side" id="side"></nav>
+    <main id="main"></main>
+  </div>
+  <nav class="bnav" id="bnav"></nav>
+</div>
+
+<div id="sheetRoot"></div>
+<div id="toastRoot"></div>
+
+<script>
+'use strict';
+// Handral Lab: tracks cases sent to dental labs from the DEXIS scanner software. Independent of the clinic app:
+// its records are in lab.db on the droplet (/api/lab/ in _clinic/server.py); only the logins are shared.
+const CLINICS = {bagalkot:'Bagalkot', vidyagiri:'Vidyagiri', navanagar:'Navanagar'};
+const CCOLOR = {bagalkot:'var(--c-bagalkot)', vidyagiri:'var(--c-vidyagiri)', navanagar:'var(--c-navanagar)'};
+const COLS = ['patients', 'cases', 'labs'];
+const AVC = ['#0f766e','#1d4ed8','#7c3aed','#b45309','#be123c','#15803d','#0e7490','#4d7c0f'];
+const API_DEFAULT = 'https://clinicapi.handraldentistry.com';
+
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const icon = (n, st='') => `<svg class="i" style="${st}"><use href="#i-${n}"/></svg>`;
+const uid = p => (p||'') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const pad = n => String(n).padStart(2, '0');
+const dstr = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const today = () => dstr(new Date());
+const addDays = (s, n) => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() + n); return dstr(d); };
+const fmtDate = s => { if (!s) return ''; const d = new Date(String(s).slice(0,10) + 'T12:00'); return isNaN(d) ? String(s) : d.toLocaleDateString('en-IN', {day:'numeric', month:'short', year:'numeric'}); };
+const fmtDay = s => { const d = new Date(s + 'T12:00'); return d.toLocaleDateString('en-IN', {weekday:'long', day:'numeric', month:'long'}); };
+const fmtTime = t => { if (!t) return ''; const [h, m] = String(t).split(':'); const H = +h; if (isNaN(H)) return t; return `${H % 12 || 12}:${(m||'00').slice(0,2)} ${H >= 12 ? 'PM' : 'AM'}`; };
+const num = v => Number(String(v ?? '').replace(/[^\d.-]/g, '')) || 0;
+const initials = n => String(n || '?').trim().split(/\s+/).filter(w => !/^dr\.?$/i.test(w)).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+const avColor = s => AVC[[...String(s || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % AVC.length];
+const digits = p => String(p || '').replace(/\D/g, '');
+const waNum = p => { let d = digits(p); if (d.length === 10) d = '91' + d; if (d.length === 11 && d[0] === '0') d = '91' + d.slice(1); return d; };
+const clinicTag = c => c && CLINICS[c] ? `<span class="cdot" style="background:${CCOLOR[c]}"></span> ${CLINICS[c]}` : '';
+
+function toast(msg, undo) {
+  const r = $('#toastRoot');
+  r.innerHTML = `<div class="toast"><span>${esc(msg)}</span>${undo ? '<button id="undoBtn">Undo</button>' : ''}</div>`;
+  if (undo) $('#undoBtn').onclick = () => { undo(); r.innerHTML = ''; };
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => r.innerHTML = '', undo ? 6000 : 2800);
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Local cache (IndexedDB) — so the app opens instantly and works offline
+// ════════════════════════════════════════════════════════════════════════
+const IDB = {
+  db: null,
+  open() {
+    return new Promise((ok, bad) => {
+      const r = indexedDB.open('handral-lab', 1);
+      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('docs'); d.createObjectStore('outbox'); d.createObjectStore('meta'); };
+      r.onsuccess = () => { this.db = r.result; ok(); };
+      r.onerror = () => bad(r.error);
+    });
+  },
+  tx(store, mode, fn) {
+    return new Promise((ok, bad) => {
+      if (!this.db) return ok();
+      const t = this.db.transaction(store, mode); const s = t.objectStore(store); let out;
+      Promise.resolve(fn(s)).then(v => out = v);
+      t.oncomplete = () => ok(out); t.onerror = () => bad(t.error);
+    });
+  },
+  all(store) { return new Promise((ok, bad) => { if (!this.db) return ok([]); const out = []; const c = this.db.transaction(store).objectStore(store).openCursor(); c.onsuccess = () => { const cur = c.result; if (cur) { out.push([cur.key, cur.value]); cur.continue(); } else ok(out); }; c.onerror = () => bad(c.error); }); },
+  put(store, k, v) { return this.tx(store, 'readwrite', s => s.put(v, k)); },
+  del(store, k) { return this.tx(store, 'readwrite', s => s.delete(k)); },
+  clear() { return Promise.all(['docs','outbox','meta'].map(st => this.tx(st, 'readwrite', s => s.clear()))); },
+};
+
+// ════════════════════════════════════════════════════════════════════════
+//  Data store + cloud sync
+// ════════════════════════════════════════════════════════════════════════
+const S = { docs: {}, outbox: new Map(), rev: 0, me: null, loaded: false };
+COLS.forEach(c => S.docs[c] = new Map());
+let API = localStorage.getItem('lab_api') || API_DEFAULT;
+let TOKEN = localStorage.getItem('lab_token') || '';
+
+const all = col => [...S.docs[col].values()];
+const get = (col, id) => S.docs[col].get(String(id));
+
+function put(col, obj) {
+  obj.id = String(obj.id || uid(col[0]));
+  obj.updatedAt = Date.now();
+  if (S.me) obj.updatedBy = S.me.name;
+  S.docs[col].set(obj.id, obj);
+  queue(col, obj.id, obj, false);
+  return obj;
+}
+function remove(col, id) {
+  const old = get(col, id); if (!old) return null;
+  S.docs[col].delete(String(id));
+  queue(col, String(id), null, true);
+  return old;
+}
+function queue(col, id, data, deleted) {
+  const k = col + '|' + id;
+  const item = { col, id, data: data ? JSON.parse(JSON.stringify(data)) : null, deleted, stamp: uid() };
+  S.outbox.set(k, item);
+  IDB.put('outbox', k, item);
+  if (deleted) IDB.del('docs', k); else IDB.put('docs', k, item.data);
+  setSync('saving');
+  clearTimeout(queue.t); queue.t = setTimeout(push, 600);
+}
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  if (TOKEN) headers.Authorization = 'Bearer ' + TOKEN;
+  if (opts.json !== undefined) { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(opts.json); }
+  let r;
+  try { r = await fetch(API + path, { method: opts.method || (opts.body ? 'POST' : 'GET'), headers, body: opts.body }); }
+  catch (e) { const err = new Error('No internet connection'); err.offline = true; throw err; }
+  if (r.status === 401 && path !== '/api/login') { signedOut(); throw new Error('Please sign in again'); }
+  if (opts.raw) { if (!r.ok) throw new Error('Could not load'); return r; }
+  let body = {}; try { body = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(body.error || ('Server error ' + r.status));
+  return body;
+}
+
+let pushing = false;
+async function push() {
+  if (pushing || !TOKEN) return;
+  if (!S.outbox.size) { setSync('ok'); return; }
+  pushing = true;
+  try {
+    while (S.outbox.size) {
+      const batch = [...S.outbox.values()].slice(0, 150);
+      await api('/api/lab/save', { json: { changes: batch.map(b => ({ col: b.col, id: b.id, data: b.data, deleted: b.deleted })) } });
+      for (const b of batch) {
+        const k = b.col + '|' + b.id;
+        if (S.outbox.get(k) && S.outbox.get(k).stamp === b.stamp) { S.outbox.delete(k); IDB.del('outbox', k); }
+      }
+    }
+    setSync('ok');
+    pull();
+  } catch (e) {
+    setSync(e.offline ? 'offline' : 'error', e.message);
+    clearTimeout(push.retry); push.retry = setTimeout(push, 8000);
+  } finally { pushing = false; }
+}
+
+let pulling = false;
+async function pull() {
+  if (pulling || !TOKEN) return;
+  pulling = true;
+  let changed = false;
+  try {
+    for (let guard = 0; guard < 200; guard++) {
+      const r = await api('/api/lab/changes?since=' + S.rev);
+      for (const d of r.docs) {
+        const k = d.col + '|' + d.id;
+        if (!S.docs[d.col] || S.outbox.has(k)) continue;   // our unsent edit wins until it is saved
+        if (d.deleted) { S.docs[d.col].delete(d.id); IDB.del('docs', k); }
+        else { S.docs[d.col].set(d.id, d.data); IDB.put('docs', k, d.data); }
+        changed = true;
+      }
+      S.rev = r.rev; IDB.put('meta', 'rev', S.rev); S.synced = true;
+      if (!r.more) break;
+    }
+    if (!S.outbox.size) setSync('ok');
+  } catch (e) {
+    setSync(e.offline ? 'offline' : 'error', e.message);
+  } finally { pulling = false; }
+  if (changed && S.loaded) softRender();
+  return changed;
+}
+
+function setSync(state, msg) {
+  const el = $('#sync'); if (!el) return;
+  el.className = 'sync ' + (state === 'ok' ? '' : state);
+  const n = S.outbox.size;
+  $('#syncTxt').textContent = state === 'ok' ? 'Saved to cloud' : state === 'saving' ? 'Saving…'
+    : state === 'offline' ? (n ? `Offline · ${n} to save` : 'Offline') : 'Not saved — retrying';
+  el.title = msg || '';
+}
+
+async function loadCache() {
+  try {
+    await IDB.open();
+    const owner = (await IDB.all('meta')).find(([k]) => k === 'user');
+    if (owner && S.me && owner[1] !== S.me.username) { await IDB.clear(); }
+    for (const [k, v] of await IDB.all('docs')) { const [c, id] = k.split('|'); if (S.docs[c]) S.docs[c].set(id, v); }
+    for (const [k, v] of await IDB.all('outbox')) S.outbox.set(k, v);
+    const m = Object.fromEntries(await IDB.all('meta'));
+    S.rev = m.rev || 0;
+    if (S.me) IDB.put('meta', 'user', S.me.username);
+  } catch (e) { console.warn('Cache unavailable', e); }
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Sign in / out
+// ════════════════════════════════════════════════════════════════════════
+$('#lgServer').value = localStorage.getItem('lab_api') || '';
+$('#loginForm').onsubmit = async e => {
+  e.preventDefault();
+  const srv = $('#lgServer').value.trim().replace(/\/+$/, '');
+  API = srv || API_DEFAULT;
+  if (srv) localStorage.setItem('lab_api', srv); else localStorage.removeItem('lab_api');
+  $('#lgBtn').disabled = true; $('#lgBtn').textContent = 'Signing in…'; $('#loginErr').classList.add('hidden');
+  try {
+    const r = await api('/api/login', { json: { username: $('#lgUser').value.trim(), password: $('#lgPass').value } });
+    TOKEN = r.token; localStorage.setItem('lab_token', TOKEN);
+    $('#lgPass').value = '';
+    await start();
+  } catch (err) {
+    if (err.offline) $('#loginErr').textContent = 'Could not reach the server. Check the internet connection.';
+    else $('#loginErr').textContent = err.message;
+    $('#loginErr').classList.remove('hidden');
+  }
+  $('#lgBtn').disabled = false; $('#lgBtn').textContent = 'Sign in';
+};
+
+function signedOut() {
+  TOKEN = ''; localStorage.removeItem('lab_token');
+  $('#app').classList.add('hidden'); $('#login').classList.remove('hidden');
+  closeSheet();
+}
+async function signOut() {
+  if (S.outbox.size && !confirm(`${S.outbox.size} change(s) are not saved to the cloud yet (no internet). Sign out anyway and lose them?`)) return;
+  try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
+  await IDB.clear().catch(() => {});
+  COLS.forEach(c => S.docs[c].clear()); S.outbox.clear(); S.rev = 0; S.me = null; S.loaded = false;
+  signedOut();
+}
+
+async function start() {
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  $('#main').innerHTML = '<div class="loading"><div class="spin"></div>Opening lab cases…</div>';
+  let me;
+  try { me = await api('/api/me'); }
+  catch (e) {
+    if (!TOKEN) return;
+    const cached = JSON.parse(localStorage.getItem('lab_me') || 'null');
+    if (!cached) { signedOut(); $('#loginErr').textContent = e.message; $('#loginErr').classList.remove('hidden'); return; }
+    me = cached; setSync('offline');
+  }
+  S.me = me.user; localStorage.setItem('lab_me', JSON.stringify(me));
+  await loadCache();
+  $('#whoami').textContent = S.me.name;
+  renderNav(); renderClinicBar();
+  if (!S.rev) { $('#main').innerHTML = '<div class="loading"><div class="spin"></div>Downloading lab cases…</div>'; await pull(); }
+  else pull();
+  push();
+  S.loaded = true;
+  route();
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Navigation
+// ════════════════════════════════════════════════════════════════════════
+const NAV = [['home', 'Home', 'home'], ['cases', 'Cases', 'lab'], ['patients', 'Patients', 'users'], ['labs', 'Labs', 'building'], ['settings', 'Settings', 'gear']];
+let CLINIC = localStorage.getItem('lab_clinic') || 'all';
+const inClinic = r => CLINIC === 'all' || !r.clinic || r.clinic === CLINIC;
+const defClinic = () => CLINIC === 'all' ? 'bagalkot' : CLINIC;
+function renderNav() {
+  const v = ({ patient: 'patients', case: 'cases', lab: 'labs' })[curView()] || curView();
+  const b = sz => NAV.map(([k, l, i]) => `<button class="${v === k ? 'on' : ''}" onclick="go('${k}')">${icon(i, sz)}${l}</button>`).join('');
+  $('#side').innerHTML = b(''); $('#bnav').innerHTML = b('width:23px;height:23px');
+}
+function renderClinicBar() {
+  $('#clinicbar').innerHTML = [['all', 'All clinics']].concat(Object.entries(CLINICS)).map(([k, l]) =>
+    `<button class="cchip ${CLINIC === k ? 'on' : ''}" onclick="setClinic('${k}')">${k === 'all' ? '' : `<span class="d" style="background:${CCOLOR[k]}"></span>`}${l}</button>`).join('');
+}
+function setClinic(c) { CLINIC = c; localStorage.setItem('lab_clinic', c); renderClinicBar(); render(); }
+const curView = () => (location.hash.slice(1).split('/')[0]) || 'home';
+function go(v, id) { const h = '#' + [v, id].filter(Boolean).join('/'); if (location.hash === h) render(); else location.hash = h; }
+window.addEventListener('hashchange', route);
+function route() { if (!S.loaded) return; closeSheet(); renderNav(); render(); window.scrollTo(0, 0); }
+function render() {
+  const [v, id] = location.hash.slice(1).split('/');
+  $('#main').innerHTML = (VIEWS[v || 'home'] || VIEWS.home)(id && decodeURIComponent(id)) || '';
+}
+// Re-render after cloud changes, but never while someone is typing.
+function softRender() {
+  const a = document.activeElement;
+  if ($('#sheetRoot').innerHTML || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && $('#main').contains(a))) { softRender.pending = true; return; }
+  render();
+}
+setInterval(() => { if (softRender.pending) { softRender.pending = false; softRender(); } }, 3000);
+
+let sheetSave = null;
+function sheet(title, body, opts = {}) {
+  sheetSave = opts.onSave || null;
+  $('#sheetRoot').innerHTML = `<div class="sheet-bg" onclick="if(event.target===this)closeSheet()"><div class="sheet" role="dialog" aria-label="${esc(title)}">
+    <div class="sheet-h"><h3>${esc(title)}</h3><button class="iconbtn" onclick="closeSheet()" aria-label="Close">${icon('x')}</button></div>
+    <div class="sheet-b">${body}</div>
+    ${opts.onSave || opts.footer ? `<div class="sheet-f">${opts.footer || ''}${opts.onSave ? `<button class="btn" id="sheetSaveBtn" onclick="doSheetSave()">${esc(opts.saveText || 'Save')}</button>` : ''}</div>` : ''}
+  </div></div>`;
+  const first = $('#sheetRoot').querySelector('input:not([type=hidden]):not([type=file]),textarea');
+  if (first && opts.focus !== false && window.innerWidth > 700) setTimeout(() => first.focus(), 50);
+}
+async function doSheetSave() {
+  if (!sheetSave) return;
+  const b = $('#sheetSaveBtn'); b.disabled = true;
+  try { const keep = await sheetSave(); if (keep !== false) closeSheet(); }
+  catch (e) { toast(e.message); }
+  if (b) b.disabled = false;
+}
+function closeSheet() { $('#sheetRoot').innerHTML = ''; sheetSave = null; if (softRender.pending) { softRender.pending = false; render(); } }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+const need = (v, msg) => { if (!v) throw new Error(msg); return v; };
+
+// ════════════════════════════════════════════════════════════════════════
+//  Lookups
+// ════════════════════════════════════════════════════════════════════════
+const WORK = ['Crown', 'Bridge', 'Veneer', 'Inlay / onlay', 'Implant crown', 'Denture', 'Clear aligners', 'Retainer', 'Night guard', 'Surgical guide', 'Study model'];
+const MATERIAL = ['Zirconia', 'E.max', 'PFM', 'Metal', 'PMMA (temporary)', 'Acrylic'];
+const ST = { scanned: ['To send', 'arrived'], sent: ['At lab', 'booked'], remake: ['Sent back', 'due'], received: ['Ready to fit', 'done'], fitted: ['Fitted', 'paid'], cancelled: ['Cancelled', 'cancelled'] };
+const DAYS = 7;   // usual days at the lab, until the lab has its own number
+const patientOf = x => get('patients', x.patientId);
+const nameOf = x => (patientOf(x) || {}).name || x.patient || '';
+const phoneOf = x => (patientOf(x) || {}).phone || '';
+const labOf = x => get('labs', x.labId) || { name: x.lab || '' };
+const labDays = l => num(l && l.days) || DAYS;
+const isOpen = x => !['fitted', 'cancelled'].includes(x.status);
+const atLab = x => x.status === 'sent' || x.status === 'remake';
+const isLate = x => atLab(x) && !!x.dueDate && x.dueDate < today();
+const what = x => esc(x.work) + (x.tooth ? ' · tooth ' + esc(x.tooth) : '');
+const visit = x => x.fitDate && x.fitDate >= today() ? fmtDate(x.fitDate) + (x.fitTime ? ', ' + fmtTime(x.fitTime) : '') : '';
+const waLink = (phone, text) => `https://wa.me/${waNum(phone)}?text=${encodeURIComponent(text)}`;
+const casesOf = pid => all('cases').filter(x => x.patientId === pid).sort((a, b) => String(b.scanDate).localeCompare(a.scanDate));
+const byUrgency = (a, b) => isLate(b) - isLate(a) || String(a.dueDate || '9').localeCompare(b.dueDate || '9') || String(b.scanDate).localeCompare(a.scanDate);
+const clinicSelect = (id, v) => `<select id="${id}">${Object.entries(CLINICS).map(([k, l]) => `<option value="${k}" ${k === (v || defClinic()) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+const opt = (list, v) => list.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
+
+// ════════════════════════════════════════════════════════════════════════
+//  Home
+// ════════════════════════════════════════════════════════════════════════
+const VIEWS = {};
+function followUp(x) {
+  const t = today();
+  if ((atLab(x) || x.status === 'scanned') && x.fitDate && x.fitDate >= t && x.fitDate <= addDays(t, 1)) return `Coming ${x.fitDate === t ? 'today' : 'tomorrow'}, but the work is not back`;
+  if (isLate(x)) return 'Late: was due ' + fmtDate(x.dueDate);
+  if (atLab(x) && x.dueDate === t) return 'Due back today';
+  if (x.status === 'scanned') return 'Scanned, not sent to the lab yet';
+  if (x.status === 'received') return x.fitDate === t ? 'Fitting today' : visit(x) ? '' : x.fitDate ? 'Fitting was ' + fmtDate(x.fitDate) + ': mark it fitted or give a new date' : 'Arrived: book the fitting';
+  return '';
+}
+VIEWS.home = () => {
+  const list = all('cases').filter(inClinic), n = f => list.filter(f).length;
+  const todo = list.filter(isOpen).sort(byUrgency).map(x => [x, followUp(x)]).filter(x => x[1]);
+  const stat = (k, l, c) => `<button class="stat" style="text-align:left" onclick="tab='${k}';search='';go('cases')"><b ${c ? 'style="color:var(--red)"' : ''}>${n(TABS.find(t => t[0] === k)[2])}</b><span>${l}</span></button>`;
+  return `<div class="head"><div class="grow"><h2 class="title">Lab cases</h2><p class="muted">${fmtDay(today())}</p></div><button class="btn" onclick="editCase()">${icon('plus')}New case</button></div>
+  <div class="stats">${stat('send', 'To send')}${stat('lab', 'At the lab')}${stat('late', 'Late', n(isLate))}${stat('fit', 'Ready to fit')}</div>
+  <div class="card"><div class="card-h"><h3>To follow up</h3>${todo.length ? `<span class="muted">${todo.length}</span>` : ''}</div><div class="list">
+    ${todo.length ? todo.slice(0, 50).map(([x, w]) => row(x, w)).join('') : `<div class="empty">${icon('check')}<div>${list.length ? 'Nothing to follow up.' : 'No cases yet. After you send a scan from the DEXIS software, tap “New case”.'}</div></div>`}</div></div>`;
+};
+
+// ════════════════════════════════════════════════════════════════════════
+//  Cases
+// ════════════════════════════════════════════════════════════════════════
+let tab = 'open', search = '';
+const TABS = [['open', 'All open', isOpen], ['send', 'To send', x => x.status === 'scanned'], ['lab', 'At lab', atLab], ['late', 'Late', isLate],
+  ['fit', 'Ready to fit', x => x.status === 'received'], ['done', 'Finished', x => !isOpen(x)]];
+VIEWS.cases = () => {
+  const list = all('cases').filter(inClinic);
+  return `<div class="head"><div class="grow"><h2 class="title">Cases</h2></div><button class="btn" onclick="editCase()">${icon('plus')}New case</button></div>
+  <div class="seg">${TABS.map(([k, l, f]) => { const n = list.filter(f).length; return `<button class="${tab === k ? 'on' : ''}" onclick="tab='${k}';search='';render()">${l}${k !== 'done' && n ? ` (${n})` : ''}</button>`; }).join('')}</div>
+  <div class="search">${icon('search')}<input id="csearch" type="search" placeholder="Patient, phone, lab or case no." value="${esc(search)}" oninput="search=this.value;$('#clist').innerHTML=caseList()"/></div>
+  <div class="card list" id="clist">${caseList()}</div>`;
+};
+// Searching looks through every case, whichever tab is open.
+function caseList() {
+  const q = search.trim().toLowerCase();
+  let list = all('cases').filter(inClinic);
+  list = q ? list.filter(x => [nameOf(x), phoneOf(x), labOf(x).name, x.caseNo, x.work].join(' ').toLowerCase().includes(q)) : list.filter(TABS.find(t => t[0] === tab)[2]);
+  list.sort(tab === 'done' && !q ? (a, b) => String(b.fittedDate || b.scanDate).localeCompare(a.fittedDate || a.scanDate) : byUrgency);
+  if (!list.length) return `<div class="empty">${icon('lab')}<div>${q ? 'No case matches “' + esc(search) + '”.' : 'Nothing here.'}</div></div>`;
+  return list.slice(0, 200).map(x => row(x)).join('') + (list.length > 200 ? `<div class="empty">Showing 200 of ${list.length}. Search to find others.</div>` : '');
+}
+function when(x) {
+  if (x.status === 'scanned') return 'Scanned ' + fmtDate(x.scanDate);
+  if (atLab(x)) return [x.sentDate && 'Sent ' + fmtDate(x.sentDate), x.dueDate && 'due ' + fmtDate(x.dueDate)].filter(Boolean).join(' · ');
+  if (x.status === 'received') return 'Received ' + fmtDate(x.receivedDate) + (visit(x) ? ' · fitting ' + visit(x) : '');
+  return x.status === 'fitted' ? 'Fitted ' + fmtDate(x.fittedDate) : 'Cancelled';
+}
+function row(x, note) {
+  const st = ST[x.status] || ST.scanned, late = isLate(x), id = esc(x.id);
+  const btn = (s, l) => `<button class="btn sm soft" onclick="event.stopPropagation();setCase('${id}','${s}')">${l}</button>`;
+  const next = x.status === 'scanned' ? btn('sent', 'Mark sent') : atLab(x) ? btn('received', 'Received')
+    : x.status === 'received' ? (x.fitDate ? btn('fitted', 'Fitted') : `<button class="btn sm" onclick="event.stopPropagation();bookFit('${id}')">Book fitting</button>`) : '';
+  return `<div class="row tap" onclick="openCase('${id}')"><div class="rmain"><b>${esc(nameOf(x))}</b>
+    <small>${[what(x), esc(labOf(x).name), x.caseNo ? '#' + esc(x.caseNo) : ''].filter(Boolean).join(' · ')}</small>
+    <small style="white-space:normal;${note ? 'color:var(--ink);font-weight:600' : ''}">${note || when(x)}</small></div>
+    <div class="rend" style="flex-direction:column;align-items:flex-end"><span class="tag ${late ? 'due' : st[1]}">${late ? 'Late' : st[0]}</span>${next}</div></div>`;
+}
+function setCase(id, status) {
+  const x = get('cases', id); if (!x || x.status === status) return;
+  const was = JSON.parse(JSON.stringify(x)), t = today();
+  if (status === 'scanned') x.sentDate = '';
+  if (status === 'sent' && !x.sentDate) x.sentDate = t;
+  if (status === 'remake') x.sentDate = t;
+  if ((status === 'remake' || (status === 'sent' && was.status === 'scanned')) && (!x.dueDate || x.dueDate <= t)) x.dueDate = addDays(t, labDays(labOf(x)));
+  if (['scanned', 'sent', 'remake'].includes(status)) x.receivedDate = '';
+  if (status === 'received' && !x.receivedDate) x.receivedDate = t;
+  x.fittedDate = status === 'fitted' ? t : '';
+  x.status = status;
+  x.log = (x.log || []).concat({ s: status, d: t, by: S.me.name });
+  put('cases', x); render();
+  toast(`${nameOf(x)}: ${ST[status][0].toLowerCase()}`, () => { put('cases', was); render(); });
+}
+function bookFit(id) {
+  const x = get('cases', id);
+  sheet('Fitting visit', `<p class="muted" style="margin-bottom:14px">${esc(nameOf(x))} · ${what(x)}</p>
+    <div class="grid2"><label class="f"><span>Date</span><input id="f_date" type="date" value="${esc(x.fitDate)}"/></label><label class="f"><span>Time</span><input id="f_time" type="time" value="${esc(x.fitTime)}"/></label></div>`,
+  { onSave: () => { x.fitDate = need(val('f_date'), 'Pick a date'); x.fitTime = val('f_time'); put('cases', x); render(); toast('Fitting date saved'); } });
+}
+function openCase(id) {
+  const x = get('cases', id); if (!x) return;
+  const p = patientOf(x), ph = phoneOf(x), lab = labOf(x), i = esc(x.id), kv = (k, t) => t ? `<dt>${k}</dt><dd>${t}</dd>` : '';
+  const ask = `Hello, this is Handral Dentistry. Please tell us the status of ${x.caseNo ? 'case ' + x.caseNo : 'the case for ' + nameOf(x)} (${x.work}${x.tooth ? ', tooth ' + x.tooth : ''})${x.sentDate ? ', sent on ' + fmtDate(x.sentDate) : ''}.`;
+  const tell = `Hello ${nameOf(x)}, your ${x.work.toLowerCase()} has arrived from the lab at Handral Dentistry${CLINICS[x.clinic] ? ' (' + CLINICS[x.clinic] + ')' : ''}. ${visit(x) ? 'We will see you on ' + visit(x) + '.' : 'Please tell us when you can come for the fitting.'}`;
+  sheet(nameOf(x), `
+    <dl class="kv" style="margin-bottom:16px">${kv('Work', what(x))}${kv('Shade', esc(x.shade))}${kv('Material', esc(x.material))}${kv('Lab', esc(lab.name))}${kv('Case number', esc(x.caseNo))}
+      ${kv('Scanned', fmtDate(x.scanDate))}${kv('Sent', fmtDate(x.sentDate))}${kv('Due back', x.dueDate ? fmtDate(x.dueDate) + (isLate(x) ? ' <span class="tag due">Late</span>' : '') : '')}${kv('Received', fmtDate(x.receivedDate))}
+      ${kv('Fitting visit', x.fitDate ? fmtDate(x.fitDate) + (x.fitTime ? ', ' + fmtTime(x.fitTime) : '') : '')}${kv('Fitted', fmtDate(x.fittedDate))}${kv('Doctor', esc(x.doctor))}${kv('Clinic', clinicTag(x.clinic))}${kv('Notes', esc(x.notes))}</dl>
+    <div class="pills" style="margin-bottom:16px">${Object.entries(ST).map(([k, l]) => `<button class="pill ${x.status === k ? 'on' : ''}" onclick="closeSheet();setCase('${i}','${k}')">${k === 'remake' ? 'Sent back to lab' : l[0]}</button>`).join('')}</div>
+    <div style="display:grid;gap:10px">
+      ${atLab(x) && lab.phone ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(waLink(lab.phone, ask))}">${icon('wa')}Ask the lab on WhatsApp</a>` : ''}
+      ${x.status === 'received' && ph ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(waLink(ph, tell))}">${icon('wa')}Tell the patient it has arrived</a>` : ''}
+      ${isOpen(x) ? `<button class="btn ghost" onclick="bookFit('${i}')">${icon('cal')}${x.fitDate ? 'Change the fitting date' : 'Book the fitting visit'}</button>` : ''}
+      ${p ? `<button class="btn ghost" onclick="closeSheet();go('patient','${esc(p.id)}')">${icon('users')}Open patient</button>` : ''}
+      <button class="btn ghost" onclick="editCase(get('cases','${i}'))">${icon('edit')}Edit details</button>
+    </div>
+    ${(x.log || []).length ? `<p class="muted" style="font-size:13px;margin-top:14px">${x.log.map(l => `${fmtDate(l.d)}: ${esc((ST[l.s] || [l.s])[0])}${l.by ? ' (' + esc(l.by) + ')' : ''}`).join('<br>')}</p>` : ''}`);
+}
+
+const labByName = n => all('labs').find(l => l.name.toLowerCase() === n.trim().toLowerCase());
+let dueTouched = false;
+function caseHints() {   // the lab's phone and usual days fill in by themselves
+  const l = labByName(val('f_lab'));
+  if (l && l.phone && !val('f_labph')) $('#f_labph').value = l.phone;
+  if (!dueTouched && val('f_scan')) $('#f_due').value = addDays(val('f_scan'), labDays(l));
+}
+function editCase(x) {
+  x = x || {}; const isNew = !x.id;
+  const recent = all('cases').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+  const lab = isNew ? (recent ? labOf(recent) : all('labs')[0] || {}) : labOf(x), p = patientOf(x);
+  const docs = [...new Set(['Dr. R.K. Handral', ...all('cases').map(c => c.doctor).filter(Boolean)])];
+  dueTouched = !isNew;
+  sheet(isNew ? 'New case' : 'Edit case', `
+    ${pickerHTML(x.patientId, x.patient)}
+    <div class="grid2"><label class="f"><span>Work *</span><input id="f_work" list="dl1" value="${esc(x.work)}" placeholder="e.g. Crown"/><datalist id="dl1">${opt(WORK)}</datalist></label>
+    <label class="f"><span>Tooth number(s)</span><input id="f_tooth" value="${esc(x.tooth)}" placeholder="e.g. 36"/></label></div>
+    <div class="grid2"><label class="f"><span>Shade</span><input id="f_shade" value="${esc(x.shade)}" placeholder="e.g. A2"/></label>
+    <label class="f"><span>Material</span><input id="f_mat" list="dl2" value="${esc(x.material)}" placeholder="e.g. Zirconia"/><datalist id="dl2">${opt(MATERIAL)}</datalist></label></div>
+    <div class="grid2"><label class="f"><span>Lab *</span><input id="f_lab" list="dl3" value="${esc(lab.name)}" onchange="$('#f_labph').value='';caseHints()"/><datalist id="dl3">${opt(all('labs').map(l => l.name))}</datalist></label>
+    <label class="f"><span>Lab WhatsApp</span><input id="f_labph" type="tel" inputmode="tel" value="${esc(lab.phone)}"/></label></div>
+    <label class="f"><span>Case number in DEXIS IS Connect</span><input id="f_caseno" value="${esc(x.caseNo)}" autocomplete="off"/></label>
+    ${isNew ? `<label class="f"><span>Sent to the lab?</span><select id="f_sent"><option value="sent">Yes, sent from DEXIS</option><option value="scanned">Not yet, only scanned</option></select></label>` : ''}
+    <div class="grid2"><label class="f"><span>Scan date</span><input id="f_scan" type="date" value="${esc(x.scanDate || today())}" onchange="caseHints()"/></label>
+    ${isNew ? '' : `<label class="f"><span>Sent date</span><input id="f_sentd" type="date" value="${esc(x.sentDate)}"/></label>`}
+    <label class="f"><span>Due back from lab</span><input id="f_due" type="date" value="${esc(isNew ? addDays(today(), labDays(lab)) : x.dueDate)}" onchange="dueTouched=true"/></label>
+    <label class="f"><span>Fitting visit (if booked)</span><input id="f_fit" type="date" value="${esc(x.fitDate)}"/></label></div>
+    <div class="grid2"><label class="f"><span>Doctor</span><input id="f_doc" list="dl4" value="${esc(isNew ? 'Dr. R.K. Handral' : x.doctor)}"/><datalist id="dl4">${opt(docs)}</datalist></label>
+    <label class="f"><span>Clinic</span>${clinicSelect('f_clinic', x.clinic || (p && p.clinic))}</label></div>
+    <label class="f"><span>Notes</span><input id="f_notes" value="${esc(x.notes)}"/></label>
+    ${isNew ? '' : `<button class="btn danger block" type="button" onclick="const o=remove('cases','${esc(x.id)}');closeSheet();render();toast('Case deleted',()=>{put('cases',o);render()})">${icon('trash')}Delete case</button>`}`,
+  { saveText: isNew ? 'Add case' : 'Save', onSave: () => {
+      const work = need(val('f_work'), 'Enter the work, e.g. Crown'), labn = need(val('f_lab'), 'Enter the lab name');
+      const scanDate = val('f_scan') || today(), dueDate = val('f_due'), clinic = val('f_clinic'), fitDate = val('f_fit');
+      if (dueDate && dueDate < scanDate) throw new Error('The due date is before the scan date');
+      const pt = pkResolve(clinic);
+      let l = labByName(labn); const ph = val('f_labph');
+      if (!l) l = put('labs', { name: labn, phone: ph });
+      else if (ph && ph !== l.phone) { l.phone = ph; put('labs', l); }
+      const rec = Object.assign({}, x, { patientId: pt.id, patient: pt.name, work, tooth: val('f_tooth'), shade: val('f_shade'), material: val('f_mat'), labId: l.id, lab: l.name,
+        caseNo: val('f_caseno'), scanDate, dueDate, fitDate, fitTime: fitDate === x.fitDate ? x.fitTime || '' : '', doctor: val('f_doc'), clinic, notes: val('f_notes') });
+      if (isNew) { rec.status = val('f_sent'); rec.sentDate = rec.status === 'sent' ? scanDate : ''; rec.log = [{ s: rec.status, d: today(), by: S.me.name }]; }
+      else rec.sentDate = val('f_sentd');
+      put('cases', rec); render(); toast(isNew ? 'Case added' : 'Saved');
+  } });
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Patients
+// ════════════════════════════════════════════════════════════════════════
+function pickerHTML(pid, name, phone) {
+  const p = pid && get('patients', pid);
+  return `<div id="pk"><input type="hidden" id="pk_id" value="${esc(p ? p.id : '')}"/>
+    <div id="pk_sel" class="picked ${p ? '' : 'hidden'}">${icon('users')}<b id="pk_selname">${esc(p ? p.name : '')}</b><button class="btn sm ghost" type="button" onclick="pkClear()">Change</button></div>
+    <div id="pk_new" class="${p ? 'hidden' : ''}">
+      <label class="f picker"><span>Patient name</span><input id="pk_name" autocomplete="off" placeholder="Type to search or add new" value="${esc(name || '')}" oninput="pkSearch()"/><div class="opts hidden" id="pk_opts"></div></label>
+      <label class="f"><span>Phone</span><input id="pk_phone" type="tel" inputmode="tel" value="${esc(phone || '')}" placeholder="10-digit mobile"/></label>
+    </div></div>`;
+}
+function pkSearch() {
+  const q = val('pk_name').toLowerCase(); const o = $('#pk_opts');
+  if (q.length < 2) { o.classList.add('hidden'); return; }
+  const hits = all('patients').filter(p => (p.name || '').toLowerCase().includes(q) || digits(p.phone).includes(digits(q) || '~')).slice(0, 8);
+  if (!hits.length) { o.classList.add('hidden'); return; }   // a new name: keep the phone box clear
+  o.innerHTML = hits.map(p => `<button type="button" onclick="pkPick('${esc(p.id)}')"><b>${esc(p.name)}</b> <span class="muted">${esc(p.phone || '')}</span></button>`).join('')
+    + `<button type="button" onclick="$('#pk_opts').classList.add('hidden')" class="muted">+ New patient “${esc(val('pk_name'))}”</button>`;
+  o.classList.remove('hidden');
+}
+function pkPick(id) { const p = get('patients', id); $('#pk_id').value = id; $('#pk_selname').textContent = p.name; $('#pk_sel').classList.remove('hidden'); $('#pk_new').classList.add('hidden'); }
+function pkClear() { $('#pk_id').value = ''; $('#pk_sel').classList.add('hidden'); $('#pk_new').classList.remove('hidden'); }
+// Returns the chosen patient, creating a new one if a new name was typed.
+function pkResolve(clinic) {
+  const id = val('pk_id'); if (id) return get('patients', id);
+  const name = need(val('pk_name'), 'Enter the patient name');
+  const phone = val('pk_phone');
+  const same = all('patients').find(p => p.name.toLowerCase() === name.toLowerCase() && (!phone || digits(p.phone) === digits(phone)));
+  if (same) return same;
+  return put('patients', { name, phone, clinic: clinic || defClinic() });
+}
+
+let pSearch = '';
+VIEWS.patients = () => `<div class="head"><div class="grow"><h2 class="title">Patients</h2></div><button class="btn" onclick="editPatient()">${icon('plus')}New patient</button></div>
+  <div class="search">${icon('search')}<input id="psearch" type="search" placeholder="Search by name or phone number" value="${esc(pSearch)}" oninput="pSearch=this.value;$('#plist').innerHTML=patientList()"/></div>
+  <div class="card list" id="plist">${patientList()}</div>`;
+function patientList() {
+  const q = pSearch.trim().toLowerCase(), qd = digits(q);
+  let list = all('patients').filter(inClinic);
+  if (q) list = list.filter(p => (p.name || '').toLowerCase().includes(q) || (qd.length >= 3 && digits(p.phone).includes(qd)));
+  list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  if (!list.length) return `<div class="empty">${icon('users')}<div>${q ? 'No patient matches “' + esc(pSearch) + '”.' : 'No patients yet. They are added when you add a case.'}</div></div>`;
+  return list.slice(0, 200).map(p => { const open = casesOf(p.id).filter(isOpen).length;
+    return `<div class="row tap" onclick="go('patient','${esc(p.id)}')"><div class="av" style="background:${avColor(p.name)}">${esc(initials(p.name))}</div>
+      <div class="rmain"><b>${esc(p.name)}</b><small>${esc(p.phone || '')} ${clinicTag(p.clinic)}</small></div>${open ? `<span class="tag booked">${open} open</span>` : ''}</div>`; }).join('')
+    + (list.length > 200 ? `<div class="empty">Showing 200 of ${list.length}. Search to find others.</div>` : '');
+}
+VIEWS.patient = id => {
+  const p = get('patients', id);
+  if (!p) return `<div class="empty">This patient is not in the records.<br><br><button class="btn" onclick="go('patients')">Back to patients</button></div>`;
+  const list = casesOf(id);
+  return `<button class="btn sm ghost" style="margin-bottom:12px" onclick="go('patients')">${icon('back')}Patients</button>
+  <div class="card"><div class="phero"><div class="av" style="background:${avColor(p.name)}">${esc(initials(p.name))}</div>
+    <div style="flex:1;min-width:0"><h2>${esc(p.name)}</h2><div class="meta">${esc(p.phone || '')} ${clinicTag(p.clinic)}</div>${p.notes ? `<div class="meta">${esc(p.notes)}</div>` : ''}</div>
+    <button class="iconbtn" onclick="editPatient(get('patients','${esc(id)}'))" aria-label="Edit">${icon('edit')}</button></div>
+    <div class="actions"><button class="btn sm" onclick="editCase({patientId:'${esc(id)}'})">${icon('plus')}New case</button>
+      ${p.phone ? `<a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(p.phone, 'Hello ' + p.name + ', '))}">${icon('wa')}WhatsApp</a><a class="btn sm ghost" href="tel:${esc(digits(p.phone))}">${icon('phone')}Call</a>` : ''}</div></div>
+  <div class="card list">${list.length ? list.map(x => row(x)).join('') : '<div class="empty">No cases for this patient.</div>'}</div>`;
+};
+function editPatient(p) {
+  p = p || {}; const isNew = !p.id;
+  sheet(isNew ? 'New patient' : 'Edit patient', `<label class="f"><span>Full name *</span><input id="f_name" value="${esc(p.name)}" autocapitalize="words"/></label>
+    <div class="grid2"><label class="f"><span>Mobile</span><input id="f_phone" type="tel" inputmode="tel" value="${esc(p.phone)}"/></label><label class="f"><span>Clinic</span>${clinicSelect('f_clinic', p.clinic)}</label></div>
+    <label class="f"><span>Notes</span><input id="f_notes" value="${esc(p.notes)}"/></label>
+    ${isNew ? '' : `<button class="btn danger block" type="button" onclick="deletePatient('${esc(p.id)}')">${icon('trash')}Delete patient</button>`}`,
+  { saveText: isNew ? 'Add patient' : 'Save', onSave: () => {
+      const name = need(val('f_name'), 'Enter the patient name'), phone = val('f_phone');
+      if (isNew && all('patients').some(x => x.name.toLowerCase() === name.toLowerCase() && digits(x.phone) === digits(phone))) throw new Error('This patient is already in the list');
+      const rec = put('patients', Object.assign({}, p, { name, phone, clinic: val('f_clinic'), notes: val('f_notes') }));
+      toast('Saved'); if (isNew) go('patient', rec.id); else render();
+  } });
+}
+function deletePatient(id) {
+  if (casesOf(id).length) return toast('Delete this patient’s cases first');
+  const p = remove('patients', id); closeSheet(); go('patients'); toast('Patient deleted', () => { put('patients', p); render(); });
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Labs
+// ════════════════════════════════════════════════════════════════════════
+VIEWS.labs = () => {
+  const labs = all('labs').sort((a, b) => a.name.localeCompare(b.name));
+  return `<div class="head"><div class="grow"><h2 class="title">Labs</h2></div><button class="btn" onclick="editLab()">${icon('plus')}Add lab</button></div>
+  <div class="card list">${labs.length ? labs.map(l => {
+    const cs = all('cases').filter(x => x.labId === l.id && inClinic(x)), at = cs.filter(atLab).length, late = cs.filter(isLate).length;
+    const took = cs.filter(x => x.sentDate && x.receivedDate && x.receivedDate >= x.sentDate).map(x => Math.round((new Date(x.receivedDate) - new Date(x.sentDate)) / 864e5));
+    return `<div class="row tap" onclick="editLab(get('labs','${esc(l.id)}'))"><div class="av" style="background:${avColor(l.name)}">${esc(initials(l.name))}</div>
+      <div class="rmain"><b>${esc(l.name)}</b><small>${[l.phone, l.contact].filter(Boolean).map(esc).join(' · ')}</small><small style="white-space:normal">${cs.length} case${cs.length === 1 ? '' : 's'}${took.length ? ` · takes ${Math.round(took.reduce((a, b) => a + b, 0) / took.length)} days on average` : ''}</small></div>
+      <div class="rend">${late ? `<span class="tag due">${late} late</span>` : ''}${at ? `<span class="tag booked">${at} at lab</span>` : ''}</div></div>`; }).join('') : `<div class="empty">${icon('building')}<div>Add the labs you send work to.</div></div>`}</div>`;
+};
+function editLab(l) {
+  l = l || {}; const isNew = !l.id;
+  sheet(isNew ? 'Add lab' : 'Edit lab', `<label class="f"><span>Lab name *</span><input id="f_name" value="${esc(l.name)}"/></label>
+    <div class="grid2"><label class="f"><span>WhatsApp number</span><input id="f_phone" type="tel" inputmode="tel" value="${esc(l.phone)}"/></label><label class="f"><span>Contact person</span><input id="f_contact" value="${esc(l.contact)}"/></label></div>
+    <label class="f"><span>Usual days to return work (sets the due date)</span><input id="f_days" inputmode="numeric" value="${esc(l.days || DAYS)}"/></label>
+    <label class="f"><span>Notes</span><input id="f_notes" value="${esc(l.notes)}"/></label>
+    ${isNew ? '' : `<button class="btn danger block" type="button" onclick="deleteLab('${esc(l.id)}')">${icon('trash')}Delete lab</button>`}`,
+  { onSave: () => {
+      const name = need(val('f_name'), 'Enter the lab name'), same = labByName(name);
+      if (same && same.id !== l.id) throw new Error('This lab is already in the list');
+      put('labs', Object.assign({}, l, { name, phone: val('f_phone'), contact: val('f_contact'), days: Math.min(120, Math.max(1, Math.round(num(val('f_days'))) || DAYS)), notes: val('f_notes') })); render(); toast('Saved');
+  } });
+}
+function deleteLab(id) {
+  if (all('cases').some(x => x.labId === id)) return toast('This lab has cases, so it can’t be deleted');
+  const l = remove('labs', id); closeSheet(); render(); toast('Lab deleted', () => { put('labs', l); render(); });
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Settings
+// ════════════════════════════════════════════════════════════════════════
+VIEWS.settings = () => `<h2 class="title" style="margin-bottom:14px">Settings</h2>
+  <div class="card"><div class="card-h"><h3>My login</h3></div><div class="card-b"><p style="margin-bottom:12px">Signed in as <b>${esc(S.me.name)}</b> (${esc(S.me.username)}). Use the same username and password as the clinic app; add staff logins there.</p>
+    <button class="btn danger" onclick="signOut()">${icon('out')}Sign out</button></div></div>
+  <div class="card"><div class="card-h"><h3>Export</h3></div><div class="card-b"><p style="margin-bottom:12px">Download every case as a spreadsheet file (opens in Excel).</p>
+    <button class="btn ghost" onclick="exportCsv()">Download cases</button></div></div>
+  <div class="card"><div class="card-h"><h3>Where records are kept</h3></div><div class="card-b muted" style="font-size:14px">Cases, patients and labs are kept on your own server, apart from the clinic app's records, and appear on every device that signs in. Without internet, keep working: changes are sent when it is back.<br>
+    ${S.outbox.size ? S.outbox.size + ' change(s) waiting to be sent' : 'Everything is saved.'}</div></div>`;
+function csvText() {
+  const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const rows = all('cases').sort((a, b) => String(a.scanDate).localeCompare(b.scanDate)).map(x => [nameOf(x), phoneOf(x), CLINICS[x.clinic], x.doctor, x.work, x.tooth, x.shade, x.material, labOf(x).name, x.caseNo,
+    (ST[x.status] || [''])[0], x.scanDate, x.sentDate, x.dueDate, x.receivedDate, x.fitDate, x.fittedDate, x.notes]);
+  return '\ufeff' + [['Patient', 'Phone', 'Clinic', 'Doctor', 'Work', 'Tooth', 'Shade', 'Material', 'Lab', 'Case number', 'Status', 'Scanned', 'Sent', 'Due', 'Received', 'Fitting visit', 'Fitted', 'Notes'], ...rows].map(r => r.map(cell).join(',')).join('\r\n');
+}
+function exportCsv() {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csvText()], { type: 'text/csv' })); a.download = `lab-cases-${today()}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// ════════════════════════════════════════════════════════════════════════
+//  Keep in step with other devices
+// ════════════════════════════════════════════════════════════════════════
+setInterval(() => { if (S.loaded && document.visibilityState === 'visible') { pull(); if (S.outbox.size) push(); } }, 15000);
+document.addEventListener('visibilitychange', () => { if (S.loaded && document.visibilityState === 'visible') { pull(); push(); } });
+window.addEventListener('online', () => { if (S.loaded) { push(); pull(); } });
+window.addEventListener('offline', () => setSync('offline'));
+window.addEventListener('beforeunload', e => { if (S.outbox.size && !navigator.onLine) { e.preventDefault(); e.returnValue = ''; } });
+
+if (TOKEN) start(); else $('#login').classList.remove('hidden');
+</script>
+</body>
+</html>
