@@ -5,6 +5,9 @@
 - `clinic/` — Staff clinic management app (handraldentistry.com/clinic). Records are kept in the cloud
   on the droplet (see "Handral Clinic cloud" below), so every tablet, phone and laptop that signs in
   sees the same patients, appointments and bills. Booking requests from the website appear on its Today page.
+- `lab/` — Handral Lab (handraldentistry.com/lab): tracks cases sent to dental labs from the DEXIS scanner software.
+  Separate from the clinic app, with its own patients, cases and labs in `lab.db` on the droplet; it only shares the logins
+  and the server (`/api/lab/` in `_clinic/server.py`). Backed up with the clinic records.
 - `ortho/` — only a redirect: Ortho Assess lives in its own repository, destiny4424-netizen/ortho-assess
   (https://destiny4424-netizen.github.io/ortho-assess/), separate from the clinic website, app and server.
 - `_clinic/` — the cloud server for the clinic app (runs on the droplet; not published)
