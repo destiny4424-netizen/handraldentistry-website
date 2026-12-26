@@ -205,7 +205,7 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
   <form class="login-card" id="loginForm" autocomplete="on">
     <div class="logo"><svg class="i" style="width:30px;height:30px;stroke:#fff"><use href="#i-lab"/></svg></div>
     <h1>Handral Lab</h1>
-    <p class="sub">Track cases sent to the dental lab. Use your clinic app login.</p>
+    <p class="sub">Track cases sent to the dental lab. Use your clinic app login, or open your private link.</p>
     <div class="login-err hidden" id="loginErr"></div>
     <label class="f"><span>Username</span><input id="lgUser" name="username" autocomplete="username" autocapitalize="none" required/></label>
     <label class="f"><span>Password</span><input id="lgPass" name="password" type="password" autocomplete="current-password" required/></label>
@@ -309,6 +309,10 @@ const S = { docs: {}, outbox: new Map(), rev: 0, me: null, loaded: false };
 COLS.forEach(c => S.docs[c] = new Map());
 let API = localStorage.getItem('lab_api') || API_DEFAULT;
 let TOKEN = localStorage.getItem('lab_token') || '';
+// A private link (…/lab/#key=lk_…) signs this device in. A device already signed in with a password keeps that login.
+const isLink = t => String(t).startsWith('lk_');
+const LINK = (location.hash.match(/^#key=(lk_[\w-]{20,})$/) || [])[1] || '';
+if (LINK && (!TOKEN || isLink(TOKEN))) { TOKEN = LINK; localStorage.setItem('lab_token', TOKEN); }
 
 const all = col => [...S.docs[col].values()];
 const get = (col, id) => S.docs[col].get(String(id));
@@ -344,7 +348,7 @@ async function api(path, opts = {}) {
   let r;
   try { r = await fetch(API + path, { method: opts.method || (opts.body ? 'POST' : 'GET'), headers, body: opts.body }); }
   catch (e) { const err = new Error('No internet connection'); err.offline = true; throw err; }
-  if (r.status === 401 && path !== '/api/login') { signedOut(); throw new Error('Please sign in again'); }
+  if (r.status === 401 && path !== '/api/login') { signedOut(isLink(TOKEN)); throw new Error('Please sign in again'); }
   if (opts.raw) { if (!r.ok) throw new Error('Could not load'); return r; }
   let body = {}; try { body = await r.json(); } catch (e) {}
   if (!r.ok) throw new Error(body.error || ('Server error ' + r.status));
@@ -444,7 +448,13 @@ $('#loginForm').onsubmit = async e => {
   $('#lgBtn').disabled = false; $('#lgBtn').textContent = 'Sign in';
 };
 
-function signedOut() {
+function signedOut(cancelled) {
+  if (cancelled) {   // the link was cancelled (e.g. a lost phone): leave no records on this device
+    IDB.open().then(() => IDB.clear()).catch(() => {});
+    COLS.forEach(c => S.docs[c].clear()); S.outbox.clear(); S.rev = 0; S.loaded = false; localStorage.removeItem('lab_me'); $('#main').innerHTML = '';
+    if (LINK) history.replaceState(null, '', location.pathname);
+    $('#loginErr').textContent = 'This private link no longer works. Ask the doctor for a new one.'; $('#loginErr').classList.remove('hidden');
+  }
   TOKEN = ''; localStorage.removeItem('lab_token');
   $('#app').classList.add('hidden'); $('#login').classList.remove('hidden');
   closeSheet();
@@ -461,7 +471,7 @@ async function start() {
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#main').innerHTML = '<div class="loading"><div class="spin"></div>Opening lab cases…</div>';
   let me;
-  try { me = await api('/api/me'); }
+  try { me = await api(isLink(TOKEN) ? '/api/lab/me' : '/api/me'); }
   catch (e) {
     if (!TOKEN) return;
     const cached = JSON.parse(localStorage.getItem('lab_me') || 'null');
@@ -475,7 +485,14 @@ async function start() {
   if (!S.rev) { $('#main').innerHTML = '<div class="loading"><div class="spin"></div>Downloading lab cases…</div>'; await pull(); }
   else pull();
   push();
+  if (!TOKEN) return;   // the link was cancelled while opening
   S.loaded = true;
+  // Opened from a link in the browser: the address must still hold the link while it is added to the
+  // Home Screen, because an iPhone keeps a Home Screen app's sign-in apart from Safari's.
+  if (LINK && location.hash === '#key=' + LINK) {
+    if (TOKEN === LINK && !navigator.standalone && !matchMedia('(display-mode: standalone)').matches) { renderNav(); $('#main').innerHTML = linkWelcome(); return; }
+    history.replaceState(null, '', location.pathname);
+  }
   route();
 }
 
@@ -498,7 +515,11 @@ function renderClinicBar() {
 function setClinic(c) { CLINIC = c; localStorage.setItem('lab_clinic', c); renderClinicBar(); render(); }
 const curView = () => (location.hash.slice(1).split('/')[0]) || 'home';
 function go(v, id) { const h = '#' + [v, id].filter(Boolean).join('/'); if (location.hash === h) render(); else location.hash = h; }
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => { if (location.hash.startsWith('#key=')) location.reload(); else route(); });
+const linkWelcome = () => `<div class="card" style="max-width:520px;margin:20px auto"><div class="card-b"><h2 class="title">This device is signed in</h2>
+  <p style="margin:10px 0">No username or password is needed here any more.</p>
+  <p style="margin:0 0 16px"><b>On a phone, add it to the Home Screen now</b>, before you continue: tap the browser's Share or ⋮ menu, then “Add to Home Screen”. After that, open Handral Lab from its icon.</p>
+  <button class="btn block" onclick="history.replaceState(null,'',location.pathname);route()">Open Handral Lab</button></div></div>`;
 function route() { if (!S.loaded) return; closeSheet(); renderNav(); render(); window.scrollTo(0, 0); }
 function render() {
   const [v, id] = location.hash.slice(1).split('/');
@@ -506,6 +527,7 @@ function render() {
 }
 // Re-render after cloud changes, but never while someone is typing.
 function softRender() {
+  if (location.hash.startsWith('#key=')) return;
   const a = document.activeElement;
   if ($('#sheetRoot').innerHTML || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && $('#main').contains(a))) { softRender.pending = true; return; }
   render();
@@ -819,13 +841,51 @@ function deleteLab(id) {
 // ════════════════════════════════════════════════════════════════════════
 //  Settings
 // ════════════════════════════════════════════════════════════════════════
-VIEWS.settings = () => `<h2 class="title" style="margin-bottom:14px">Settings</h2>
-  <div class="card"><div class="card-h"><h3>My login</h3></div><div class="card-b"><p style="margin-bottom:12px">Signed in as <b>${esc(S.me.name)}</b> (${esc(S.me.username)}). Use the same username and password as the clinic app; add staff logins there.</p>
+VIEWS.settings = () => { if (S.me.role === 'admin') setTimeout(loadLinks); return `<h2 class="title" style="margin-bottom:14px">Settings</h2>
+  <div class="card"><div class="card-h"><h3>My login</h3></div><div class="card-b"><p style="margin-bottom:12px">${S.me.role === 'link' ? `Signed in with the private link for <b>${esc(S.me.name)}</b>. If you sign out, you need the link again.` : `Signed in as <b>${esc(S.me.name)}</b> (${esc(S.me.username)}), with the same username and password as the clinic app.`}</p>
     <button class="btn danger" onclick="signOut()">${icon('out')}Sign out</button></div></div>
+  ${S.me.role === 'admin' ? `<div class="card"><div class="card-h"><h3>Private links</h3><button class="btn sm soft" onclick="makeLink()">${icon('plus')}New link</button></div>
+    <div class="card-b muted" style="font-size:14px;padding-bottom:4px">A private link opens Handral Lab on a device without a username or password. Anyone who has the link can see and change the lab cases (not the clinic app), so make one for each person and cancel it if a phone is lost.</div>
+    <div class="list" id="linkList"><div class="empty" style="padding:14px">Loading…</div></div></div>` : ''}
   <div class="card"><div class="card-h"><h3>Export</h3></div><div class="card-b"><p style="margin-bottom:12px">Download every case as a spreadsheet file (opens in Excel).</p>
     <button class="btn ghost" onclick="exportCsv()">Download cases</button></div></div>
   <div class="card"><div class="card-h"><h3>Where records are kept</h3></div><div class="card-b muted" style="font-size:14px">Cases, patients and labs are kept on your own server, apart from the clinic app's records, and appear on every device that signs in. Without internet, keep working: changes are sent when it is back.<br>
-    ${S.outbox.size ? S.outbox.size + ' change(s) waiting to be sent' : 'Everything is saved.'}</div></div>`;
+    ${S.outbox.size ? S.outbox.size + ' change(s) waiting to be sent' : 'Everything is saved.'}</div></div>`; };
+let LINKS = [];
+async function loadLinks() {
+  let html;
+  try {
+    LINKS = (await api('/api/lab/links')).links;
+    html = LINKS.map(l => `<div class="row"><div class="rmain"><b>${esc(l.name)}</b><small>Made ${fmtDate(dstr(new Date(l.created * 1000)))} · ${l.seen ? 'last used ' + fmtDate(dstr(new Date(l.seen * 1000))) : 'not used yet'}</small></div>
+      <button class="btn sm danger" onclick="cancelLink(${Number(l.id)})">Cancel link</button></div>`).join('') || '<div class="empty" style="padding:14px">No private links yet.</div>';
+  } catch (e) { html = `<div class="empty" style="padding:14px">${esc(e.message)}</div>`; }
+  const el = $('#linkList'); if (el) el.innerHTML = html;
+}
+function makeLink() {
+  sheet('New private link', `<label class="f"><span>Who is it for? *</span><input id="f_lname" placeholder="e.g. Doctor's phone, front desk tablet"/></label>
+    <p class="muted" style="font-size:13px">This name is shown in the history of each case they change.</p>`,
+  { saveText: 'Make link', onSave: async () => {
+      const r = await api('/api/lab/links', { json: { name: need(val('f_lname'), 'Say who the link is for') } });
+      showLink(location.origin + location.pathname + '#key=' + r.key, r.name); loadLinks(); return false;
+  } });
+}
+function showLink(url, name) {
+  sheet('Link for ' + name, `<p style="margin-bottom:12px">Send this only to the person it is for. <b>It is shown only once</b>; if it gets lost, cancel it and make a new one.</p>
+    <textarea id="linkUrl" readonly rows="4" onclick="this.select()">${esc(url)}</textarea>
+    <div style="display:grid;gap:10px;margin-top:12px"><button class="btn" onclick="copyLink()">Copy link</button>
+    ${navigator.share ? `<button class="btn ghost" onclick="navigator.share({title:'Handral Lab',url:$('#linkUrl').value}).catch(()=>{})">Share…</button>` : ''}</div>
+    <p class="muted" style="font-size:13px;margin-top:12px">To use it on this device, sign out first and then open the link. You stay signed in here with your password, which is what lets you make and cancel links.</p>`, { focus: false });
+}
+async function copyLink() {
+  try { await navigator.clipboard.writeText($('#linkUrl').value); toast('Link copied'); }
+  catch (e) { $('#linkUrl').select(); toast('Press and hold the link to copy it'); }
+}
+async function cancelLink(id) {
+  const l = LINKS.find(x => x.id === id);
+  if (!confirm(`Cancel the link for ${l ? l.name : 'this device'}? Devices using it are signed out.`)) return;
+  try { await api('/api/lab/links/cancel', { json: { id } }); toast('Link cancelled'); } catch (e) { toast(e.message); }
+  loadLinks();
+}
 function csvText() {
   const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const rows = all('cases').sort((a, b) => String(a.scanDate).localeCompare(b.scanDate)).map(x => [nameOf(x), phoneOf(x), CLINICS[x.clinic], x.doctor, x.work, x.tooth, x.shade, x.material, labOf(x).name, x.caseNo,
