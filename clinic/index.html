@@ -1468,7 +1468,7 @@ VIEWS.reports = () => {
 };
 
 // ── Read register with AI ──────────────────────────────────────────────
-let scanRows = null, scanClinic = null;
+let scanRows = null, scanClinic = null, scanCut = false;
 VIEWS.scan = () => {
   scanClinic = scanClinic || defClinic();
   if (scanRows) return scanReview();
@@ -1489,50 +1489,181 @@ function scanPick() {
     try {
       const blob = await shrink(file, 1800);
       const b64 = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(blob); });
-      const res = await api('/api/ai/read', { json: { image: b64, mime: blob.type || 'image/jpeg', names: all('patients').map(p => p.name).slice(0, 400) } });
-      scanRows = (res.entries || []).map(e => {
-        const m = e.match ? all('patients').find(p => p.name.toLowerCase() === String(e.match).toLowerCase()) : all('patients').find(p => e.phone && digits(p.phone) === digits(e.phone));
-        return Object.assign({ use: true, pid: m ? m.id : '' }, e);
-      });
+      const res = await api('/api/ai/read', { json: { image: b64, mime: blob.type || 'image/jpeg', names: all('patients').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(p => p.name).slice(0, 400) } });
+      scanCut = !!res.cut; scanRows = (res.entries || []).map(scanRow);
       if (!scanRows.length) { scanRows = null; toast('Could not find any entries on that page'); }
     } catch (e) { toast(e.message); }
     render();
   };
   f.click();
 }
+// One line of the page, as fields. The balance written on the page is what counts: total = paid now + balance.
+function scanRow(e) {
+  const has = v => v !== null && v !== undefined && v !== '', paid = num(e.amount), fee = num(e.total);
+  const due = has(e.due) && !(num(e.due) === 0 && !paid && fee) ? num(e.due) : null;
+  const total = due === null ? fee : paid + due;
+  const r = { name: String(e.name || '').trim(), phone: String(e.phone || ''), age: e.age, gender: e.gender, treatment: String(e.treatment || '').trim(), amount: paid || '', total: total || '',
+    fee: fee || 0, due, payMode: e.payMode, date: /^\d{4}-\d\d-\d\d$/.test(e.date || '') ? e.date : today(), noDate: !e.date, time: /^\d\d:\d\d$/.test(e.time || '') ? e.time : '', notes: e.notes ? String(e.notes) : '', match: e.match };
+  r.pid = scanWho(r).pid;
+  return r;
+}
+const nameN = s => String(s || '').toLowerCase().replace(/^\s*(mr|mrs|ms|miss|smt|shri|sri|dr|master|baby)\b\.?/, '').replace(/[^\p{L}\p{M}\d]+/gu, ' ').trim();
+const ph10 = s => digits(s).slice(-10);
+const phoneOk = (a, b) => ph10(a).length < 10 || ph10(b).length < 10 || ph10(a) === ph10(b);
+const textN = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{M}\d]+/gu, ' ').trim();
+const leftOn = i => num(i.total) - paidOn(i);
+const about = (a, b) => Math.abs(num(a) - num(b)) < 0.5;
+// Which patient a line is about. A family can share one phone, so the phone alone is never enough. '?' = the user must choose.
+function scanWho(e) {
+  const n = nameN(e.name), ps = all('patients'), same = ps.filter(p => n && nameN(p.name) === n && phoneOk(p.phone, e.phone));
+  const phone = ph10(e.phone).length === 10 ? ps.filter(p => ph10(p.phone) === ph10(e.phone)) : [];
+  const ai = e.match ? ps.filter(p => p.name.toLowerCase() === String(e.match).toLowerCase() && phoneOk(p.phone, e.phone)) : [];
+  const near = phone.filter(p => n && nameN(p.name).split(' ')[0] === n.split(' ')[0]), both = same.filter(p => phone.includes(p));
+  const that = same.filter(p => apptsOf(p.id).some(a => a.date === e.date && a.status !== 'cancelled'));
+  const one = [both, same, that, near, same.length ? [] : ai].find(l => l.length === 1);
+  return { list: [...new Set([...same, ...near, ...ai, ...phone])], pid: one ? one[0].id : same.length ? '?' : '' };
+}
+// What saving a line would do, given what is already in the app. `batch`: ids just saved from this same page.
+function scanPlan(e, batch, force) {
+  const p = e.pid && e.pid !== '?' ? get('patients', e.pid) : null, t = today(), d = e.date || t, paid = num(e.amount), total = num(e.total), tr = textN(e.treatment);
+  const mine = x => batch && batch.has(x.id), day = d > t ? t : d;
+  const r = { p, d, day, paid, total, future: d > t || (d === t && !!e.time && !paid && !total), visit: 'add', money: 'none', open: [], msgs: [] };
+  // Bookings from WhatsApp may have no patient file yet: match those by name and phone.
+  const free = a => !a.patientId && nameN(a.name) && phoneOk(a.phone, e.phone) && (nameN(a.name) === nameN(e.name) || (ph10(e.phone).length === 10 && ph10(a.phone) === ph10(e.phone) && nameN(a.name).split(' ')[0] === nameN(e.name).split(' ')[0]));
+  const visits = (p ? apptsOf(p.id) : []).concat(all('appointments').filter(free)).filter(a => a.status !== 'cancelled'), here = force ? [] : visits.filter(a => a.date === d);
+  const covers = a => !tr || textN(a.treatment).includes(tr);
+  const a = r.future ? here.find(x => x.time === e.time) || here[0] : here.find(x => x.status === 'done') || here[0];
+  if (a) {
+    r.appt = a; r.visit = 'skip';
+    if (r.future) {
+      if (e.time && a.time !== e.time && a.status === 'booked') { r.time = true; r.msgs.push(`Already booked that day${a.time ? ' for ' + fmtTime(a.time) : ''}. Tick to change it to ${fmtTime(e.time)}.`); }
+    } else if (a.status !== 'done') { r.visit = 'update'; r.msgs.push('Marks the booked appointment as done.'); }
+    else if (!covers(a)) { r.visit = 'update'; r.msgs.push(`Visit already saved${a.treatment ? ' (' + a.treatment + ')' : ''}. Adds this treatment to it.`); }
+  } else if (!force && e.noDate && !r.future) {   // no date on the page: it may be an older page read again
+    r.like = visits.find(x => x.status === 'done' && x.date < d && x.date >= addDays(d, -10) && x.treatment && covers(x) && (!paid || paymentsOf(p.id).some(y => y.date === x.date && about(y.amount, paid))));
+    if (r.like) r.msgs.push(`No date was read, and the same entry is saved on ${fmtDate(r.like.date)}. If it is a new visit, tick it.`);
+  }
+  if (paid || total) {
+    const bills = p ? invoicesOf(p.id) : [], old = bills.filter(i => !mine(i));
+    const billed = total && !force && old.find(i => i.date === day && about(i.total, total));
+    const again = paid && p && !force && paymentsOf(p.id).find(y => y.date === day && about(y.amount, paid) && !mine(y));
+    if (again) {
+      const i = get('invoices', again.invoiceId);
+      r.money = 'skip';
+      if (i && total && i.date === day && num(i.total) < total - 0.5 && (i.items || []).length === 1 && !num(i.discount)) { r.money = 'raise'; r.bill = i; r.after = leftOn(i) + total - num(i.total); }
+      r.msgs.push(r.money === 'raise' ? `${rs(paid)} is already saved. Changes that bill to ${rs(total)}.` : `${rs(paid)} paid is already saved.`);
+    } else if (billed && !paid) { r.money = 'skip'; r.msgs.push(`The bill of ${rs(total)} is already saved.`); }
+    else {
+      r.open = bills.filter(i => leftOn(i) > 0.5).reverse();
+      const o = r.open.filter(i => !mine(i));
+      const auto = total ? o.find(i => i.date === day && about(i.total, total)) || o.find(i => about(i.total, e.fee || total) || about(leftOn(i), total))
+        : r.open.filter(i => leftOn(i) >= paid - 0.5).sort((x, y) => (tr && textN((y.items || []).map(q => q.desc).join(' ')).includes(tr)) - (tr && textN((x.items || []).map(q => q.desc).join(' ')).includes(tr)))[0];
+      const pick = e.bill === undefined ? auto : r.open.find(i => i.id === e.bill);
+      if (pick) {
+        r.bill = pick; r.after = leftOn(pick) - paid; r.money = paid ? 'pay' : 'skip';
+        if (r.after < -0.5) r.stop = `Paid is more than the ${rs(leftOn(pick))} left on the old bill`;
+        else if (!paid) r.msgs.push('This balance is already in the app.');
+      } else { r.money = 'new'; r.after = total ? total - paid : 0; if (r.after < -0.5) r.stop = 'Paid is more than the total'; }
+    }
+    if (r.money === 'new' && e.due !== null && e.fee > total + 0.5) r.msgs.push(`The page shows a full charge of ${rs(e.fee)}. The bill is only what was paid now plus the balance.`);
+    if (r.money === 'pay' && e.due !== null && !about(r.after, e.due)) r.msgs.push(`The page says ${rs(e.due)} is left, but the app will show ${rs(r.after)}. Check the amounts.`);
+  }
+  r.already = (r.visit === 'skip' || !!r.like) && (!!r.like || r.money === 'skip' || r.money === 'none');
+  if (r.already && !r.like && !r.time) r.msgs = [r.future ? 'Already booked.' : 'Already in the app. Tick only if this is a second visit that day.'];
+  if (!e.name.trim()) r.stop = 'Write the patient’s name';
+  else if (e.pid === '?') r.stop = 'Choose which patient this is';
+  return r;
+}
+const scanSame = (a, b) => a.pid && a.pid !== '?' ? a.pid === b.pid : !b.pid && nameN(a.name) === nameN(b.name) && phoneOk(a.phone, b.phone);
+// Everything the page would do now; a line repeating an earlier one, or already in the app, starts unticked.
+function scanCheck() {
+  const plans = scanRows.map(e => scanPlan(e));
+  scanRows.forEach((e, k) => {
+    const r = plans[k], j = scanRows.findIndex((x, i) => i < k && x.use && scanSame(x, e) && x.date === e.date);
+    if (j >= 0) {
+      const x = scanRows[j];
+      if ((!textN(e.treatment) || textN(x.treatment) === textN(e.treatment)) && about(x.amount, e.amount) && about(x.total, e.total) && x.time === e.time) { r.twin = true; r.msgs = [`Same as entry ${j + 1}.`]; }
+      else r.msgs.push(`Same patient as entry ${j + 1}: kept as one visit.`);
+    }
+    r.saved = r.already || !!r.twin;
+    if (!e.useSet) e.use = !r.saved;
+  });
+  return plans;
+}
+function scanStatus(e, k, r) {
+  const who = scanWho(e).list, left = num(e.total) ? num(e.total) - num(e.amount) : 0;
+  return `${who.length ? `<label class="f"><span>Patient</span><select onchange="scanSet(${k},'pid',this.value)">${e.pid === '?' ? '<option value="?" selected>Choose…</option>' : ''}
+      ${who.map(p => `<option value="${esc(p.id)}" ${p.id === e.pid ? 'selected' : ''}>${esc(p.name)}${p.phone ? ' · ' + esc(p.phone) : ''}</option>`).join('')}<option value="" ${e.pid === '' ? 'selected' : ''}>+ New patient</option></select></label>` : ''}
+    ${r.open.length ? `<label class="f"><span>Payment is for</span><select onchange="scanSet(${k},'bill',this.value)">${r.open.map(i => `<option value="${esc(i.id)}" ${r.bill === i ? 'selected' : ''}>Old bill ${esc(i.no || '')}, ${esc((i.items || []).map(x => x.desc).join(', '))}: ${rs(leftOn(i))} left</option>`).join('')}<option value="" ${r.money === 'new' ? 'selected' : ''}>A new bill</option></select></label>` : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${r.saved ? '<span class="tag arrived">Already saved</span>' : `<span class="tag booked">${e.pid ? 'Existing patient' : 'New patient'}</span>`}
+      ${r.after > 0.5 ? `<span class="tag due">Still to pay ${rs(r.after)}</span>` : (r.money === 'new' || r.money === 'pay') && !r.stop ? '<span class="tag paid">Fully paid</span>' : left > 0.5 && r.money === 'skip' ? `<span class="tag due">Still to pay ${rs(left)}</span>` : ''}</div>
+    ${r.stop && e.use ? `<div style="color:var(--red);font-weight:600;margin-top:8px">${esc(r.stop)}</div>` : ''}
+    ${r.msgs.map(m => `<div class="muted" style="font-size:14px;margin-top:6px">${esc(m)}</div>`).join('')}`;
+}
+const scanBtn = () => { const n = scanRows.filter(e => e.use).length; return `${icon('check')}Save ${n} ${n === 1 ? 'entry' : 'entries'}`; };
 function scanReview() {
+  const plans = scanCheck(), old = plans.filter(r => r.saved).length;
+  const f = (k, key, label, attr) => `<label class="f"><span>${label}</span><input ${attr || ''} value="${esc(scanRows[k][key] || '')}" oninput="scanRows[${k}].${key}=this.value" onchange="scanSet(${k},'${key}',this.value)"/></label>`;
   return `<div class="head"><div class="grow"><h2 class="title">Check what was read</h2><p class="muted">${scanRows.length} entries · ${CLINICS[scanClinic]}. Fix anything wrong, untick rows to skip.</p></div>
     <button class="btn ghost" onclick="scanRows=null;render()">Start again</button></div>
-  ${scanRows.map((e, k) => `<div class="card card-b" style="opacity:${e.use ? 1 : .5}">
-    <label style="display:flex;gap:10px;align-items:center;margin-bottom:10px;font-weight:600"><input type="checkbox" style="width:22px;min-height:22px" ${e.use ? 'checked' : ''} onchange="scanRows[${k}].use=this.checked;render()"/>
-      ${e.pid ? `Existing patient: ${esc((get('patients', e.pid) || {}).name)}` : 'New patient'}</label>
-    <div class="grid2"><label class="f"><span>Name</span><input value="${esc(e.name)}" oninput="scanRows[${k}].name=this.value"/></label><label class="f"><span>Phone</span><input value="${esc(e.phone || '')}" oninput="scanRows[${k}].phone=this.value"/></label></div>
-    <label class="f"><span>Treatment</span><input value="${esc(e.treatment || '')}" oninput="scanRows[${k}].treatment=this.value"/></label>
-    <div class="grid2"><label class="f"><span>Paid ₹</span><input inputmode="numeric" value="${esc(e.amount || '')}" oninput="scanRows[${k}].amount=this.value"/></label>
-    <label class="f"><span>Date</span><input type="date" value="${esc(e.date || today())}" oninput="scanRows[${k}].date=this.value"/></label></div>
-    ${e.time || (e.date && e.date > today()) ? `<label class="f"><span>Appointment time</span><input type="time" value="${esc(e.time || '')}" oninput="scanRows[${k}].time=this.value"/></label>` : ''}
+  ${scanCut ? '<div class="banner warn">This page was too long to read fully, so the last entries are missing. Save these, then take a photo of only the lower half: entries already saved are not added again.</div>' : ''}
+  ${old ? `<div class="banner warn">${old === scanRows.length ? 'Everything on this page is already saved.' : `${old} ${old === 1 ? 'entry is' : 'entries are'} already saved, so ${old === 1 ? 'it is' : 'they are'} not ticked.`}</div>` : ''}
+  ${scanRows.map((e, k) => `<div class="card card-b" id="sr_${k}" style="opacity:${e.use ? 1 : .6}">
+    <label style="display:flex;gap:10px;align-items:center;margin-bottom:10px;font-weight:600"><input type="checkbox" style="width:22px;min-height:22px" ${e.use ? 'checked' : ''} onchange="scanSet(${k},'use',this.checked)"/>Entry ${k + 1}</label>
+    <div class="grid2">${f(k, 'name', 'Name')}${f(k, 'phone', 'Phone', 'inputmode="tel"')}</div>
+    ${f(k, 'treatment', 'Treatment')}
+    <div class="grid2">${f(k, 'total', 'Total ₹', 'inputmode="numeric" placeholder="Same as paid"')}${f(k, 'amount', 'Paid ₹', 'inputmode="numeric"')}</div>
+    <div class="grid2">${f(k, 'date', e.noDate ? 'Date (not on the page, check)' : 'Date', 'type="date"')}${e.time || e.date > today() ? f(k, 'time', 'Appointment time', 'type="time"') : ''}</div>
+    <div class="scanst">${scanStatus(e, k, plans[k])}</div>
   </div>`).join('')}
-  <button class="btn block" style="min-height:56px" onclick="scanSave()">${icon('check')}Save ${scanRows.filter(e => e.use).length} entries</button>`;
+  <button class="btn block" id="scanSaveBtn" style="min-height:56px" onclick="scanSave()">${scanBtn()}</button>`;
+}
+// A field changed: look again at every line, without redrawing the boxes being typed in.
+function scanSet(k, key, v) {
+  const e = scanRows[k]; if (!e) return;
+  e[key] = v;
+  if (key === 'use') e.useSet = true;
+  if (key === 'pid') { e.pidSet = true; e.bill = undefined; }
+  if (key === 'total' || key === 'amount') { e.due = null; e.fee = 0; }
+  if (key === 'date') e.noDate = false;
+  if (['name', 'phone', 'date'].includes(key) && !e.pidSet) { if (key === 'name') e.match = null; const was = e.pid; e.pid = scanWho(e).pid; if (e.pid !== was) e.bill = undefined; }
+  scanCheck().forEach((r, i) => {
+    const c = $('#sr_' + i), x = scanRows[i]; c.style.opacity = x.use ? 1 : .6;
+    c.querySelector('input[type=checkbox]').checked = x.use; c.querySelector('.scanst').innerHTML = scanStatus(x, i, r);
+  });
+  $('#scanSaveBtn').innerHTML = scanBtn();
 }
 function scanSave() {
+  if (!scanRows) return;
+  const first = scanCheck(), rows = scanRows, bad = rows.findIndex((e, k) => e.use && first[k].stop);
+  if (bad >= 0) { $('#sr_' + bad).scrollIntoView({ block: 'center' }); return toast(`Entry ${bad + 1}: ${first[bad].stop}`); }
+  if (!rows.some(e => e.use)) return toast('Nothing is ticked to save');
+  const back = [], batch = new Set(), made = [];
+  const save = (col, id, ch) => { const old = id ? get(col, id) : null, x = put(col, Object.assign({}, old, ch)); back.unshift([col, x.id, old]); if (!old) batch.add(x.id); return x; };
   let n = 0;
-  for (const e of scanRows.filter(e => e.use && e.name)) {
-    let p = e.pid && get('patients', e.pid);
-    if (!p) p = put('patients', { name: e.name.trim(), phone: e.phone || '', age: e.age || '', gender: e.gender || '', complaint: e.treatment || '', clinic: scanClinic, date: e.date || today() });
-    const d = e.date || today();
-    if (d > today() || (e.time && d >= today())) {
-      put('appointments', { patientId: p.id, name: p.name, phone: p.phone, date: d, time: e.time || '', treatment: e.treatment || '', doctor: 'Dr. R.K. Handral', clinic: scanClinic, status: 'booked', notes: e.notes || '' });
-    } else {
-      put('appointments', { patientId: p.id, name: p.name, phone: p.phone, date: d, time: e.time || '', treatment: e.treatment || '', doctor: 'Dr. R.K. Handral', clinic: scanClinic, status: 'done', notes: e.notes || '' });
-      if (num(e.amount) > 0) {
-        const inv = put('invoices', { no: nextBillNo(), patientId: p.id, patient: p.name, phone: p.phone || '', date: d, clinic: scanClinic, items: [{ desc: e.treatment || 'Treatment', qty: 1, price: num(e.amount) }], subtotal: num(e.amount), discount: 0, total: num(e.amount) });
-        put('payments', { patientId: p.id, patient: p.name, invoiceId: inv.id, amount: num(e.amount), mode: e.payMode || 'Cash', date: d, clinic: scanClinic });
-      }
+  rows.forEach((e, k) => {
+    if (!e.use) return;
+    if (!e.pid) { const m = made.find(q => nameN(q.name) === nameN(e.name) && phoneOk(q.phone, e.phone)); if (m) e.pid = m.id; }
+    if (!e.pid) { const q = save('patients', '', { name: e.name.trim(), phone: e.phone.trim(), age: e.age || '', gender: e.gender || '', complaint: e.treatment || '', clinic: scanClinic, date: e.date || today() }); made.push(q); e.pid = q.id; }
+    let r = scanPlan(e, batch); const again = first[k].saved;
+    if (again && !r.time) r = scanPlan(e, batch, true);
+    const p = r.p, tr = e.treatment.trim(), a = r.appt;
+    if (r.time) save('appointments', a.id, { patientId: p.id, time: e.time });
+    else if (r.visit === 'add') save('appointments', '', { patientId: p.id, name: p.name, phone: p.phone, date: r.d, time: e.time || '', treatment: tr, doctor: 'Dr. R.K. Handral', clinic: scanClinic, status: r.future ? 'booked' : 'done', notes: e.notes });
+    else if (r.visit === 'update') {
+      const was = a.treatment || '', all2 = !tr || textN(was).includes(textN(tr)) ? was : !was || textN(tr).includes(textN(was)) ? tr : was + ', ' + tr;
+      save('appointments', a.id, { patientId: p.id, status: 'done', treatment: all2 });
     }
-    if (e.notes) { p.notes = (Array.isArray(p.notes) ? p.notes : []).concat({ id: uid('n'), date: d, text: e.notes, by: 'From register' }); put('patients', p); }
+    let bill = r.bill;
+    if (r.money === 'new') { const sum = r.total || r.paid; bill = save('invoices', '', { no: nextBillNo(), patientId: p.id, patient: p.name, phone: p.phone || '', date: r.day, clinic: scanClinic, items: [{ desc: tr || 'Treatment', qty: 1, price: sum }], subtotal: sum, discount: 0, total: sum }); }
+    if (r.money === 'raise') save('invoices', bill.id, { items: [{ desc: tr || bill.items[0].desc, qty: 1, price: r.total }], subtotal: r.total, total: r.total });
+    if ((r.money === 'new' || r.money === 'pay') && r.paid) save('payments', '', { patientId: p.id, patient: p.name, invoiceId: bill.id, amount: r.paid, mode: e.payMode || 'Cash', date: r.day, clinic: scanClinic });
+    const notes = Array.isArray(p.notes) ? p.notes : p.notes ? [{ id: uid('n'), date: p.date || r.d, text: String(p.notes) }] : [];
+    if (e.notes && !notes.some(x => x.date === r.d && x.text === e.notes)) save('patients', p.id, { notes: notes.concat({ id: uid('n'), date: r.d, text: e.notes, by: 'From register' }) });
     n++;
-  }
-  scanRows = null; toast(n + ' entries saved'); go('today');
+  });
+  scanRows = null; scanCut = false; go('today');
+  toast(`${n} ${n === 1 ? 'entry' : 'entries'} saved`, () => { back.forEach(([col, id, old]) => old ? put(col, old) : remove(col, id)); render(); });
 }
 
 

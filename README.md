@@ -5,6 +5,7 @@
 - `clinic/` — Staff clinic management app (handraldentistry.com/clinic). Records are kept in the cloud
   on the droplet (see "Handral Clinic cloud" below), so every tablet, phone and laptop that signs in
   sees the same patients, appointments and bills. Booking requests from the website appear on its Today page.
+  Read register: a photo of a handwritten page becomes visits, bills and appointments; lines already saved are left unticked.
 - `lab/` — Handral Lab (handraldentistry.com/lab): tracks cases sent to dental labs from the DEXIS scanner software.
   Opens without a login and keeps its patients, cases and labs only in the browser of the one device it is used on:
   save backups from its Settings. On an iPhone, add it to the Home Screen first and use it from there. Cases kept on the
