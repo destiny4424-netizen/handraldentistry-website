@@ -253,7 +253,6 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
   <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H4v-7h16v7h-3"/><rect x="7" y="14" width="10" height="7"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
-  <symbol id="i-lab" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 006 21h12a1.7 1.7 0 001.5-2.5L14 9V3M7.5 15h9"/></symbol>
   <symbol id="i-rupee" viewBox="0 0 24 24"><path d="M7 5h11M7 9h11M7 5c5 0 7 1.5 7 4s-2 4-7 4l8 7"/></symbol>
   <symbol id="i-tooth" viewBox="0 0 24 24"><path d="M7 3c-3 0-4.5 2.5-4 5.5.5 2.5 1.5 4 2 7 .5 2 1 3.5 2 3.5s1.5-2 2-4.5C9.5 13 10.5 12 12 12s2.5 1 3 2.5c.5 2.5 1 4.5 2 4.5s1.5-1.5 2-3.5c.5-3 1.5-4.5 2-7 .5-3-1-5.5-4-5.5-2 0-3 1-5 1S9 3 7 3z"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></symbol>
@@ -307,7 +306,7 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
 // ════════════════════════════════════════════════════════════════════════
 const CLINICS = {bagalkot:'Bagalkot', vidyagiri:'Vidyagiri', navanagar:'Navanagar'};
 const CCOLOR = {bagalkot:'var(--c-bagalkot)', vidyagiri:'var(--c-vidyagiri)', navanagar:'var(--c-navanagar)'};
-const COLS = ['patients','appointments','invoices','payments','transactions','attendance','staff','consultants','consultcases','photos','settings','requests','chats','waitlist','labcases'];
+const COLS = ['patients','appointments','invoices','payments','transactions','attendance','staff','consultants','consultcases','photos','settings','requests','chats','waitlist'];
 const TREATMENTS = ['Consultation','Scaling & polishing','Filling','Root canal (RCT)','Crown / cap','Extraction','Wisdom tooth removal','Braces consultation','Braces adjustment','Clear aligners (Invisalign)','Implant','Bridge','Dentures','Teeth whitening','X-ray','Kids dentistry','Follow-up'];
 const CONDITIONS = [
   {k:'',label:'Healthy',short:''},{k:'caries',label:'Decay',short:'D'},{k:'filling',label:'Filling',short:'F'},
@@ -426,9 +425,7 @@ async function push() {
   pushing = true;
   try {
     while (S.outbox.size) {
-      // Lab cases go last and on their own, so a server not yet updated for them never holds up other records.
-      const waiting = [...S.outbox.values()], others = waiting.filter(b => b.col !== 'labcases');
-      const batch = (others.length ? others : waiting).slice(0, 150);
+      const batch = [...S.outbox.values()].slice(0, 150);
       await api('/api/save', { json: { changes: batch.map(b => ({ col: b.col, id: b.id, data: b.data, deleted: b.deleted })) } });
       for (const b of batch) {
         const k = b.col + '|' + b.id;
@@ -487,8 +484,6 @@ async function loadCache() {
     for (const [k, v] of await IDB.all('outbox')) S.outbox.set(k, v);
     const m = Object.fromEntries(await IDB.all('meta'));
     S.rev = m.rev || 0;
-    // This device last synced with a version that did not know every kind of record: fetch all again once.
-    if (m.cols !== COLS.join()) { S.rev = 0; IDB.put('meta', 'rev', 0); IDB.put('meta', 'cols', COLS.join()); }
     if (S.me) IDB.put('meta', 'user', S.me.username);
   } catch (e) { console.warn('Cache unavailable', e); }
 }
@@ -563,7 +558,6 @@ const NAV = [
   { v: 'calendar', label: 'Appointments', short: 'Appts', icon: 'cal' },
   { v: 'billing', label: 'Bills & cash', short: 'Bills', icon: 'bill' },
   { v: 'more', label: 'More', icon: 'more', mobileOnly: true },
-  { v: 'lab', label: 'Lab work', icon: 'lab', desk: true },
   { v: 'staff', label: 'Staff attendance', icon: 'staff', desk: true },
   { v: 'consultants', label: 'Consultants', icon: 'tooth', desk: true },
   { v: 'reports', label: 'Reports', icon: 'chart', desk: true },
@@ -752,7 +746,6 @@ VIEWS.today = () => {
   <p class="lead">${fmtDay(t)}${CLINIC !== 'all' ? ' · ' + CLINICS[CLINIC] + ' clinic' : ' · all clinics'}</p>
   ${webRequests()}
   ${chatAlerts()}
-  ${labAlerts()}
   <div class="stats">
     <div class="stat"><b>${active.length}</b><span>Appointments today</span></div>
     <div class="stat"><b>${waiting}</b><span>Waiting now</span></div>
@@ -920,7 +913,7 @@ VIEWS.patient = (id, tab) => {
   if (!p) return `<div class="empty">This patient is not in the records (maybe deleted).<br><br><button class="btn" onclick="go('patients')">Back to patients</button></div>`;
   tab = tab || 'overview';
   const bal = balanceOf(p.id);
-  const tabs = [['overview', 'Overview'], ['treatment', 'Treatment'], ['chart', 'Teeth chart'], ['lab', 'Lab work'], ['bills', 'Bills'], ['notes', 'Notes'], ['photos', 'Photos & X-rays']];
+  const tabs = [['overview', 'Overview'], ['treatment', 'Treatment'], ['chart', 'Teeth chart'], ['bills', 'Bills'], ['notes', 'Notes'], ['photos', 'Photos & X-rays']];
   return `<button class="btn sm ghost" style="margin-bottom:12px" onclick="history.length>1?history.back():go('patients')">${icon('back')}Patients</button>
   <div class="card">
     <div class="phero">
@@ -934,7 +927,6 @@ VIEWS.patient = (id, tab) => {
     <div class="actions">
       <button class="btn sm" onclick="editAppt({patientId:'${esc(p.id)}'})">${icon('cal', 'width:17px;height:17px')}Book</button>
       <button class="btn sm soft" onclick="editInvoice({patientId:'${esc(p.id)}'})">${icon('bill', 'width:17px;height:17px')}Bill</button>
-      <button class="btn sm soft" onclick="editLab({patientId:'${esc(p.id)}'})">${icon('lab', 'width:17px;height:17px')}Lab case</button>
       ${bal > 0 ? `<button class="btn sm soft" onclick="addPayment('${esc(p.id)}')">${icon('rupee', 'width:17px;height:17px')}Take payment</button>` : ''}
       ${p.phone ? `<a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(p.phone, 'Hello ' + p.name + ', '))}">${icon('wa', 'width:17px;height:17px')}WhatsApp</a>
       <a class="btn sm ghost" href="tel:${esc(digits(p.phone))}">${icon('phone', 'width:17px;height:17px')}Call</a>` : ''}
@@ -1437,146 +1429,6 @@ function editCase(x) {
       if (isNew) { const c = get('consultants', rec.consultId); p.treatmentPlan = (p.treatmentPlan || []).concat({ id: uid('tp'), tx: rec.procedure, status: 'done', date: rec.date, doneDate: rec.date, cost: 0, notes: 'By ' + (c ? c.name : 'consultant') }); put('patients', p); }
       render();
   } });
-}
-
-// ── Lab work (scans sent to the dental lab) ────────────────────────────
-// The scan itself is sent from the DEXIS software; this keeps track of whose work is where.
-const LAB_WORK = ['Crown', 'Bridge', 'Veneer', 'Inlay / onlay', 'Implant crown', 'Denture', 'Clear aligners', 'Retainer', 'Night guard', 'Surgical guide', 'Study model'];
-const LAB_ST = { scanned: ['To send', 'arrived'], sent: ['At lab', 'booked'], remake: ['Sent back', 'due'], received: ['Ready to fit', 'done'], fitted: ['Fitted', 'paid'], cancelled: ['Cancelled', 'cancelled'] };
-const LAB_DAYS = 7;
-let labTab = 'open', labSearch = '';
-const labName = x => (patientOf(x) || x).name || x.patient || '';
-const labPhoneOf = x => (patientOf(x) || {}).phone || '';
-const atLab = x => x.status === 'sent' || x.status === 'remake';
-const labLate = x => atLab(x) && x.dueDate && x.dueDate < today();
-const labWhat = x => esc(x.work) + (x.tooth ? ' · tooth ' + esc(x.tooth) : '');
-const labNextVisit = x => apptsOf(x.patientId).filter(a => a.date >= today() && !['cancelled', 'done', 'noshow'].includes(a.status)).pop();
-const labSort = (a, b) => labLate(b) - labLate(a) || String(a.dueDate || '9').localeCompare(b.dueDate || '9') || String(b.scanDate).localeCompare(a.scanDate);
-const LAB_TABS = [['open', 'All open', x => !['fitted', 'cancelled'].includes(x.status)], ['send', 'To send', x => x.status === 'scanned'], ['lab', 'At lab', atLab],
-  ['late', 'Late', labLate], ['fit', 'Ready to fit', x => x.status === 'received'], ['done', 'Finished', x => ['fitted', 'cancelled'].includes(x.status)]];
-
-VIEWS.lab = () => {
-  const list = all('labcases').filter(inClinic);
-  return `<div class="head"><div class="grow"><h2 class="title">Lab work</h2><p class="muted">Send the scan from the DEXIS software, then track it here.</p></div>
-    <button class="btn" onclick="editLab()">${icon('plus')}New lab case</button></div>
-  <div class="seg">${LAB_TABS.map(([k, l, f]) => { const n = list.filter(f).length; return `<button class="${labTab === k ? 'on' : ''}" onclick="labTab='${k}';render()">${l}${k !== 'done' && n ? ` (${n})` : ''}</button>`; }).join('')}</div>
-  <div class="search">${icon('search')}<input id="labsearch" type="search" placeholder="Search patient, phone, lab or case number" value="${esc(labSearch)}" oninput="labSearch=this.value;$('#lablist').innerHTML=labList()"/></div>
-  <div class="card list" id="lablist">${labList()}</div>`;
-};
-// Searching looks through every case, whichever tab is open.
-function labList() {
-  const q = labSearch.trim().toLowerCase();
-  let list = all('labcases').filter(inClinic);
-  if (q) list = list.filter(x => [labName(x), labPhoneOf(x), x.lab, x.caseNo, x.work].join(' ').toLowerCase().includes(q));
-  else list = list.filter(LAB_TABS.find(t => t[0] === labTab)[2]);
-  list.sort(labTab === 'done' && !q ? (a, b) => String(b.fittedDate || b.scanDate).localeCompare(a.fittedDate || a.scanDate) : labSort);
-  if (!list.length) return `<div class="empty">${icon('lab')}<div>${q ? 'No lab case matches “' + esc(labSearch) + '”.' : 'Nothing here.'}</div></div>`;
-  return list.slice(0, 200).map(x => labRow(x)).join('') + (list.length > 200 ? `<div class="empty">Showing 200 of ${list.length}. Search to find others.</div>` : '');
-}
-function labWhen(x) {
-  if (x.status === 'scanned') return 'Scanned ' + fmtDate(x.scanDate) + ', not sent yet';
-  if (atLab(x)) return (x.sentDate ? 'Sent ' + fmtDate(x.sentDate) : '') + (x.dueDate ? ' · due ' + fmtDate(x.dueDate) : '');
-  if (x.status === 'received') { const v = labNextVisit(x); return 'Received ' + fmtDate(x.receivedDate) + (v ? ' · visit ' + fmtDate(v.date) : ' · no visit booked'); }
-  return x.status === 'fitted' ? 'Fitted ' + fmtDate(x.fittedDate) : 'Cancelled';
-}
-function labRow(x, noName) {
-  const st = LAB_ST[x.status] || LAB_ST.scanned, late = labLate(x), id = esc(x.id);
-  const btn = (s, l) => `<button class="btn sm soft" onclick="event.stopPropagation();setLab('${id}','${s}')">${l}</button>`;
-  const next = x.status === 'scanned' ? btn('sent', 'Mark sent') : atLab(x) ? btn('received', 'Received')
-    : x.status === 'received' ? (labNextVisit(x) ? btn('fitted', 'Fitted') : `<button class="btn sm" onclick="event.stopPropagation();bookFit('${id}')">Book fitting</button>`) : '';
-  return `<div class="row tap" onclick="labMenu('${id}')"><div class="rmain"><b>${noName ? labWhat(x) : esc(labName(x))}</b>
-    <small>${[noName ? '' : labWhat(x), esc(x.lab), x.caseNo ? '#' + esc(x.caseNo) : ''].filter(Boolean).join(' · ')}</small><small style="white-space:normal">${labWhen(x)}</small></div>
-    <div class="rend" style="flex-direction:column;align-items:flex-end"><span class="tag ${late ? 'due' : st[1]}">${late ? 'Late' : st[0]}</span>${next}</div></div>`;
-}
-function setLab(id, status) {
-  const x = get('labcases', id); if (!x || x.status === status) return;
-  const was = JSON.parse(JSON.stringify(x)), t = today();
-  if (status === 'scanned') x.sentDate = '';
-  if (status === 'sent' && !x.sentDate) x.sentDate = t;
-  if (status === 'remake') x.sentDate = t;
-  if ((status === 'sent' && was.status === 'scanned' || status === 'remake') && (!x.dueDate || x.dueDate <= t)) x.dueDate = addDays(t, LAB_DAYS);
-  if (['scanned', 'sent', 'remake'].includes(status)) x.receivedDate = '';
-  if (status === 'received' && !x.receivedDate) x.receivedDate = t;
-  x.fittedDate = status === 'fitted' ? t : '';
-  x.status = status;
-  x.log = (x.log || []).concat({ s: status, d: t, by: S.me.name });
-  put('labcases', x); render();
-  toast(`${labName(x)}: ${LAB_ST[status][0].toLowerCase()}`, () => { put('labcases', was); render(); });
-}
-function bookFit(id) { const x = get('labcases', id); editAppt({ patientId: x.patientId, name: labName(x), phone: labPhoneOf(x), treatment: 'Fitting: ' + x.work, clinic: x.clinic, doctor: x.doctor }); }
-function labMenu(id) {
-  const x = get('labcases', id); if (!x) return;
-  const p = patientOf(x), ph = labPhoneOf(x), v = labNextVisit(x), i = esc(x.id);
-  const kv = (k, t) => t ? `<dt>${k}</dt><dd>${t}</dd>` : '';
-  const askLab = `Hello, this is ${settings().name}. Please tell us the status of ${x.caseNo ? 'case ' + x.caseNo : 'the case for ' + labName(x)} (${x.work}${x.tooth ? ', tooth ' + x.tooth : ''})${x.sentDate ? ', sent on ' + fmtDate(x.sentDate) : ''}.`;
-  const tell = `Hello ${labName(x)}, your ${x.work.toLowerCase()} has arrived from the lab at Handral Dentistry${CLINICS[x.clinic] ? ' (' + CLINICS[x.clinic] + ')' : ''}. ${v ? 'We will see you on ' + fmtDate(v.date) + (v.time ? ' at ' + fmtTime(v.time) : '') + '.' : 'Please tell us when you can come for the fitting.'}`;
-  sheet(labName(x), `
-    <dl class="kv" style="margin-bottom:16px">${kv('Work', labWhat(x))}${kv('Shade', esc(x.shade))}${kv('Material', esc(x.material))}${kv('Lab', esc(x.lab))}${kv('Case number', esc(x.caseNo))}
-      ${kv('Scanned', fmtDate(x.scanDate))}${kv('Sent', fmtDate(x.sentDate))}${kv('Due back', x.dueDate ? fmtDate(x.dueDate) + (labLate(x) ? ' <span class="tag due">Late</span>' : '') : '')}${kv('Received', fmtDate(x.receivedDate))}${kv('Fitted', fmtDate(x.fittedDate))}
-      ${kv('Next visit', v ? fmtDate(v.date) + (v.time ? ', ' + fmtTime(v.time) : '') : '')}${kv('Doctor', esc(x.doctor))}${kv('Clinic', clinicTag(x.clinic))}${kv('Notes', esc(x.notes))}</dl>
-    <div class="pills" style="margin-bottom:16px">${Object.entries(LAB_ST).map(([k, l]) => `<button class="pill ${x.status === k ? 'on' : ''}" onclick="closeSheet();setLab('${i}','${k}')">${k === 'remake' ? 'Sent back to lab' : l[0]}</button>`).join('')}</div>
-    <div style="display:grid;gap:10px">
-      ${atLab(x) && x.labPhone ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(waLink(x.labPhone, askLab))}">${icon('wa')}Ask the lab on WhatsApp</a>` : ''}
-      ${x.status === 'received' && ph ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(waLink(ph, tell))}">${icon('wa')}Tell the patient it has arrived</a>` : ''}
-      ${p && !v && !['fitted', 'cancelled'].includes(x.status) ? `<button class="btn ghost" onclick="bookFit('${i}')">${icon('cal')}Book the fitting visit</button>` : ''}
-      ${p ? `<button class="btn ghost" onclick="closeSheet();go('patient','${esc(p.id)}')">${icon('users')}Open patient file</button>` : ''}
-      <button class="btn ghost" onclick="editLab(get('labcases','${i}'))">${icon('edit')}Edit details</button>
-    </div>
-    ${(x.log || []).length ? `<p class="muted" style="font-size:13px;margin-top:14px">${x.log.map(l => `${fmtDate(l.d)}: ${esc((LAB_ST[l.s] || [l.s])[0])}${l.by ? ' (' + esc(l.by) + ')' : ''}`).join('<br>')}</p>` : ''}`);
-}
-const labsUsed = () => { const m = new Map(); all('labcases').sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0)).forEach(x => { if (x.lab) m.set(x.lab, x.labPhone || m.get(x.lab) || ''); }); return m; };
-function labPicked() { const ph = labsUsed().get(val('f_lab')); if (ph) $('#f_labph').value = ph; }
-function editLab(x) {
-  x = x || {}; const isNew = !x.id, labs = labsUsed();
-  const lab = x.lab || (isNew ? [...labs.keys()].pop() || '' : ''), p = patientOf(x);
-  sheet(isNew ? 'New lab case' : 'Edit lab case', `
-    ${pickerHTML(x.patientId, x.patient)}
-    <div class="grid2"><label class="f"><span>Work *</span><input id="f_work" list="lablist1" value="${esc(x.work)}" placeholder="e.g. Crown"/><datalist id="lablist1">${opt(LAB_WORK)}</datalist></label>
-    <label class="f"><span>Tooth number(s)</span><input id="f_tooth" value="${esc(x.tooth)}" placeholder="e.g. 36"/></label></div>
-    <div class="grid2"><label class="f"><span>Shade</span><input id="f_shade" value="${esc(x.shade)}" placeholder="e.g. A2"/></label>
-    <label class="f"><span>Material</span><input id="f_mat" list="lablist2" value="${esc(x.material)}" placeholder="e.g. Zirconia"/><datalist id="lablist2">${opt(['Zirconia', 'E.max', 'PFM', 'Metal', 'PMMA (temporary)', 'Acrylic'])}</datalist></label></div>
-    <div class="grid2"><label class="f"><span>Lab *</span><input id="f_lab" list="lablist3" value="${esc(lab)}" onchange="labPicked()"/><datalist id="lablist3">${opt([...labs.keys()])}</datalist></label>
-    <label class="f"><span>Lab WhatsApp</span><input id="f_labph" type="tel" inputmode="tel" value="${esc(x.labPhone || (isNew && labs.get(lab)) || '')}"/></label></div>
-    <label class="f"><span>Case number in DEXIS IS Connect</span><input id="f_caseno" value="${esc(x.caseNo)}" autocomplete="off"/></label>
-    ${isNew ? `<label class="f"><span>Sent to the lab?</span><select id="f_sent"><option value="sent">Yes, sent from DEXIS</option><option value="scanned">Not yet, only scanned</option></select></label>` : ''}
-    <div class="grid2"><label class="f"><span>Scan date</span><input id="f_scan" type="date" value="${esc(x.scanDate || today())}"/></label>
-    ${isNew ? '' : `<label class="f"><span>Sent date</span><input id="f_sentd" type="date" value="${esc(x.sentDate)}"/></label>`}
-    <label class="f"><span>Due back from lab</span><input id="f_due" type="date" value="${esc(isNew ? addDays(today(), LAB_DAYS) : x.dueDate)}"/></label></div>
-    <div class="grid2"><label class="f"><span>Doctor</span><select id="f_doc">${opt([...new Set([...doctors(), x.doctor].filter(Boolean))], x.doctor || 'Dr. R.K. Handral')}</select></label>
-    <label class="f"><span>Clinic</span>${clinicSelect('f_clinic', x.clinic || (p && p.clinic))}</label></div>
-    <label class="f"><span>Notes</span><input id="f_notes" value="${esc(x.notes)}"/></label>
-    ${isNew ? '' : `<button class="btn danger block" type="button" onclick="const o=remove('labcases','${esc(x.id)}');closeSheet();render();toast('Lab case deleted',()=>{put('labcases',o);render()})">${icon('trash')}Delete lab case</button>`}`,
-  { saveText: isNew ? 'Add lab case' : 'Save', onSave: () => {
-      const work = need(val('f_work'), 'Enter the work, e.g. Crown'), labn = need(val('f_lab'), 'Enter the lab name');
-      const scanDate = val('f_scan') || today(), dueDate = val('f_due'), clinic = val('f_clinic');
-      if (dueDate && dueDate < scanDate) throw new Error('The due date is before the scan date');
-      const pt = pkResolve(clinic);
-      const rec = Object.assign({}, x, { patientId: pt.id, patient: pt.name, work, tooth: val('f_tooth'), shade: val('f_shade'), material: val('f_mat'), lab: labn, labPhone: val('f_labph'),
-        caseNo: val('f_caseno'), scanDate, dueDate, doctor: val('f_doc'), clinic, notes: val('f_notes') });
-      if (isNew) { rec.status = val('f_sent'); rec.sentDate = rec.status === 'sent' ? scanDate : ''; rec.log = [{ s: rec.status, d: today(), by: S.me.name }]; }
-      else rec.sentDate = val('f_sentd');
-      put('labcases', rec); render(); toast(isNew ? 'Lab case added' : 'Saved');
-  } });
-}
-PTABS.lab = p => {
-  const list = all('labcases').filter(x => x.patientId === p.id).sort((a, b) => String(b.scanDate).localeCompare(a.scanDate));
-  return `<div class="head"><div class="grow muted">Crowns, aligners and other work made by the lab.</div><button class="btn sm" onclick="editLab({patientId:'${esc(p.id)}'})">${icon('plus')}New lab case</button></div>
-    <div class="card list">${list.length ? list.map(x => labRow(x, true)).join('') : '<div class="empty">No lab work for this patient.</div>'}</div>`;
-};
-// Today page: what needs doing about lab work.
-function labAlerts() {
-  const t1 = addDays(today(), 1), why = x => {
-    if (atLab(x) || x.status === 'scanned') { const v = labNextVisit(x); if (v && v.date <= t1) return `Coming ${v.date === today() ? 'today' : 'tomorrow'}, but the work is not back`; }
-    if (labLate(x)) return 'Late: was due ' + fmtDate(x.dueDate);
-    if (atLab(x) && x.dueDate === today()) return 'Due back today';
-    if (x.status === 'scanned') return 'Scanned, not sent to the lab yet';
-    if (x.status === 'received' && !labNextVisit(x)) return 'Arrived: book the fitting';
-    return ''; };
-  const list = all('labcases').filter(inClinic).sort(labSort).map(x => [x, why(x)]).filter(x => x[1]);
-  if (!list.length) return '';
-  return `<div class="card"><div class="card-h"><h3>Lab work to follow up</h3><button class="btn sm soft" onclick="go('lab')">See all</button></div><div class="list">
-    ${list.slice(0, 8).map(([x, w]) => `<div class="row tap" onclick="labMenu('${esc(x.id)}')"><div class="rmain"><b>${esc(labName(x))}</b><small>${labWhat(x)} · ${esc(x.lab)}</small><small style="white-space:normal;color:var(--ink)">${w}</small></div></div>`).join('')}
-    ${list.length > 8 ? `<div class="empty" style="padding:12px">and ${list.length - 8} more</div>` : ''}</div></div>`;
 }
 
 // ── Reports ────────────────────────────────────────────────────────────
