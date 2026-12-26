@@ -27,7 +27,6 @@ async function waitFor(fn, msg) { for (let i = 0; i < 150; i++) { if (await fn()
   await waitUp(API + "/healthz"); await waitUp(`http://127.0.0.1:${WEB}/lab/`);
   const tok = (await call("/api/login", { username: "doctor", password: "doctor-pw" })).token;
   const docs = async col => { const m = {}; (await call("/api/lab/changes?since=0", undefined, tok)).docs.filter(d => d.col === col).forEach(d => m[d.id] = d.data); return Object.values(m).filter(Boolean); };
-  const cases = () => docs("cases");
 
   // The server: sign-in needed, bad batches refused whole, records apart from the clinic app's
   assert((await fetch(API + "/api/lab/changes")).status === 401, "records need a sign-in");
@@ -35,22 +34,25 @@ async function waitFor(fn, msg) { for (let i = 0; i < 150; i++) { if (await fn()
   assert(bad.error === "Bad record" && (await docs("labs")).length === 0, "a bad batch is refused whole");
   await call("/api/save", { changes: [{ col: "patients", id: "c1", data: { name: "Clinic Only" } }] }, tok);
 
+  const rec = (col, id, data) => ({ col, id, data: Object.assign({ updatedAt: 1000 }, data) });
   const b = await chromium.launch(), errors = [];
-  async function open(w, h) {
-    const p = await (await b.newContext({ viewport: { width: w, height: h }, acceptDownloads: true })).newPage();
+  async function open(opts = {}, hash = "", before) {
+    const ctx = await b.newContext(Object.assign({ viewport: { width: 390, height: 844 }, acceptDownloads: true }, opts));
+    await ctx.addInitScript(api => localStorage.setItem("lab_api", api), API);
+    const p = await ctx.newPage();
     p.setDefaultTimeout(8000);
     p.on("pageerror", e => errors.push(String(e)));
-    await p.goto(`http://127.0.0.1:${WEB}/lab/`);
-    await p.evaluate(api => localStorage.setItem("lab_api", api), API);
-    await p.reload();
-    await p.fill("#lgUser", "doctor"); await p.fill("#lgPass", "doctor-pw"); await p.click("#lgBtn");
+    if (before) { await p.goto(`http://127.0.0.1:${WEB}/README.md`); await p.evaluate(before.fn, before.arg); }
+    await p.goto(`http://127.0.0.1:${WEB}/lab/${hash}`);
     await p.waitForSelector(".stats");
     return p;
   }
-  const p = await open(390, 844);
+  const p = await open(), casesOn = pg => pg.evaluate(async () => (await readAll(DB, "docs")).filter(r => r[0].startsWith("cases|")).map(r => r[1]));
+  const cases = () => casesOn(p);
   const text = () => p.textContent("#main");
   const shot = async (n, pg = p) => { if (shots) { await pg.waitForTimeout(300); await pg.screenshot({ path: path.join(shots, n + ".png") }); } };
-  const saved = () => p.waitForFunction(() => !S.outbox.size && !pushing);
+  const saved = () => p.waitForFunction(() => !writing);
+  assert(!(await p.innerText("body")).includes("Password") && (await text()).includes("No cases yet"), "opens straight away, no login");
 
   // A lab with its own number of days, then a case for a new patient
   await p.click("#bnav >> text=Labs"); await p.click("text=Add lab");
@@ -62,10 +64,9 @@ async function waitFor(fn, msg) { for (let i = 0; i < 150; i++) { if (await fn()
   await p.fill("#f_work", "Crown"); await p.fill("#f_tooth", "36"); await p.fill("#f_caseno", "IS-1001");
   assert(await p.inputValue("#f_lab") === "Demo Lab" && await p.inputValue("#f_labph") === "9000000009" && await p.evaluate(() => val("f_due") === addDays(today(), 10)), "lab, its phone and due date fill in");
   await shot("form"); await p.click("#sheetSaveBtn");
-  await waitFor(async () => { const c = (await cases())[0]; return c && c.status === "sent" && c.labId && c.patientId && c.sentDate; }, "case saved on the server");
-  assert((await docs("patients")).length === 1 && (await docs("labs")).length === 1, "patient added once, lab reused");
-  const clinic = (await call("/api/changes?since=0", undefined, tok)).docs;
-  assert(clinic.length === 1 && !(await docs("patients")).some(x => x.name === "Clinic Only"), "clinic app records and lab records stay apart");
+  await waitFor(async () => { const c = (await cases())[0]; return c && c.status === "sent" && c.labId && c.patientId && c.sentDate; }, "case saved");
+  assert(await p.evaluate(() => all("patients").length === 1 && all("labs").length === 1), "patient added once, lab reused");
+  assert((await docs("cases")).length === 0, "nothing is sent to the server");
 
   // Late, coming tomorrow, received, book, sent back, fitted, undo
   await p.evaluate(() => { const x = all("cases")[0]; x.scanDate = x.sentDate = addDays(today(), -12); x.dueDate = addDays(today(), -2); put("cases", x); render(); });
@@ -96,39 +97,59 @@ async function waitFor(fn, msg) { for (let i = 0; i < 150; i++) { if (await fn()
   const [dl] = await Promise.all([p.waitForEvent("download"), p.click("text=Download cases")]);
   assert(fs.readFileSync(await dl.path(), "utf8").includes('"IS-1001","Ready to fit"'), "cases download as a spreadsheet");
 
-  // Offline changes are sent later; another device sees everything
-  await saved(); await p.context().setOffline(true);
-  await p.evaluate(() => put("cases", { id: "c2", patientId: all("patients")[0].id, work: "Bridge", labId: all("labs")[0].id, lab: "Demo Lab", status: "scanned", scanDate: today() }));
-  await p.waitForSelector(".sync.offline"); await p.context().setOffline(false);
-  await waitFor(async () => (await cases()).length === 2, "work done offline is sent when back online");
-  const d = await open(1280, 900);
-  await d.click("#side >> text=Cases"); await d.waitForSelector("text=Bridge"); await shot("desktop", d); assert(true, "a second device sees the cases");
-  await d.click("#side >> text=Labs"); await d.waitForSelector("#main >> text=2 cases"); assert(true, "lab totals"); await shot("labs", d);
+  // Kept after closing and with no internet; weekly backup reminder; another window catches up
+  await p.reload(); await p.waitForSelector("text=Restore a backup"); assert((await cases()).length === 1 && await p.evaluate(() => all("cases").length) === 1, "cases are still there after reopening");
+  await p.click("#bnav >> text=Home"); await p.waitForSelector(".stats");
+  await p.waitForSelector("text=Cases are only on this device"); await shot("home-backup");
+  const [bk] = await Promise.all([p.waitForEvent("download"), p.click("#main >> .btn >> text=Save backup")]);
+  const file = path.join(tmp, "backup.json"); await bk.saveAs(file);
+  await p.waitForFunction(() => !document.querySelector("#main").textContent.includes("Cases are only on this device")); assert(true, "backup saved, reminder goes away");
+  const p2 = await p.context().newPage(); await p2.goto(`http://127.0.0.1:${WEB}/lab/`); await p2.waitForSelector(".stats");
+  await p2.evaluate(() => put("labs", { name: "Second Lab" })); await p2.waitForFunction(() => !writing); await p2.close();
+  await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await p.waitForFunction(() => all("labs").length === 2); assert(true, "another window's changes show up");
 
-  // Private link: made by the doctor, opens the lab app only, and can be cancelled
-  await d.click("#side >> text=Settings"); await d.click("text=New link"); await d.fill("#f_lname", "Front desk"); await d.click("#sheetSaveBtn");
-  await d.waitForSelector("#linkUrl"); const url = await d.inputValue("#linkUrl"), key = url.split("#key=")[1]; await shot("link", d);
-  assert(url.startsWith(`http://127.0.0.1:${WEB}/lab/#key=lk_`) && key.length > 40, "the doctor makes a private link");
-  const code = async (p2, body) => (await fetch(API + p2, { method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + key }, body: body && JSON.stringify(body) })).status;
-  assert((await Promise.all([code("/api/changes"), code("/api/me"), code("/api/users"), code("/api/ortho/cases"), code("/api/save", { changes: [] }), code("/api/lab/links"), code("/api/lab/links", { name: "x" }), code("/api/lab/links/cancel", { id: 1 })])).every(c => c === 401), "the link can't reach clinic records or make links");
-  assert(await code("/api/lab/changes") === 200, "the link reaches the lab cases");
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
-  await ctx.addInitScript(api => localStorage.setItem("lab_api", api), API);
-  const l = await ctx.newPage(); l.setDefaultTimeout(8000); l.on("pageerror", e => errors.push(String(e)));
-  await l.goto(url); await l.waitForSelector("text=This device is signed in"); await l.waitForTimeout(400);
-  assert(l.url() === url && await l.isHidden("#login"), "opens without a password, address kept for Add to Home Screen"); await shot("welcome", l);
-  await l.click('button:has-text("Open Handral Lab")'); await l.waitForSelector(".stats"); assert(!l.url().includes("key="), "the key leaves the address afterwards");
-  await l.reload(); await l.waitForSelector(".stats"); assert(true, "stays signed in");
-  await l.evaluate(() => setCase("c2", "sent"));
-  await waitFor(async () => { const c = (await cases()).find(x => x.id === "c2"); return c.status === "sent" && c.log.pop().by === "Front desk"; }, "changes are saved under the link's name");
-  await l.click("#bnav >> text=Settings"); assert(!(await l.textContent("#main")).includes("Private links"), "a link device can't manage links");
-  await d.click('[aria-label="Close"]'); await d.goto(url); await d.waitForSelector(".stats");
-  assert(await d.evaluate(() => S.me.role) === "admin", "a device signed in with a password keeps its login");
-  await d.click("#side >> text=Settings"); await d.waitForSelector("text=last used"); d.on("dialog", x => x.accept()); await d.click("text=Cancel link"); await d.waitForSelector("text=No private links yet");
-  await l.evaluate(() => pull()); await l.waitForSelector("text=This private link no longer works");
-  await l.waitForTimeout(300);
-  assert(await l.evaluate(async () => { await IDB.open(); return !localStorage.lab_token && !all("cases").length && !(await IDB.all("docs")).length && !$("#main").textContent; }), "cancelling signs the device out and clears its records");
-  await l.goto(url); await l.waitForSelector("text=This private link no longer works"); assert(true, "a cancelled link does not open");
+  // Restore on a new device; a wrong file is refused; a restore never replaces newer work
+  const d = await open({ viewport: { width: 1280, height: 900 } });
+  await d.click("#side >> text=Settings"); await d.waitForSelector("text=Restore a backup"); await shot("settings", d);
+  await d.setInputFiles("#restoreFile", { name: "x.json", mimeType: "application/json", buffer: Buffer.from("hello") }); await d.waitForSelector("text=not a Handral Lab backup");
+  await d.setInputFiles("#restoreFile", file); await d.waitForSelector("text=1 case restored");
+  assert((await casesOn(d))[0].caseNo === "IS-1001", "backup restored on another device");
+  await d.evaluate(() => setCase(all("cases")[0].id, "fitted")); await d.setInputFiles("#restoreFile", file); await d.waitForSelector("text=already here");
+  assert((await casesOn(d))[0].status === "fitted", "restoring keeps newer work");
+
+  // Bring in the cases kept on the server before
+  await call("/api/lab/save", { changes: [rec("patients", "sp", { name: "Server Patient" }), rec("labs", "sl", { name: "Server Lab" }),
+    rec("cases", "s1", { patientId: "sp", labId: "sl", work: "Veneer", status: "sent", scanDate: "2026-12-01" }), rec("cases", "s2", { patientId: "sp", labId: "sl", work: "Gone", status: "sent" }), { col: "cases", id: "s2", deleted: true }] }, tok);
+  await d.click("text=Bring in cases"); await d.fill("#im_user", "doctor"); await d.fill("#im_pass", "wrong"); await d.click("#sheetSaveBtn"); await d.waitForSelector("text=Wrong username or password");
+  await d.fill("#im_pass", "doctor-pw"); await d.click("#sheetSaveBtn"); await d.waitForSelector("text=1 case copied");
+  await d.click("#side >> text=Cases"); await d.waitForSelector("text=Server Patient"); assert((await casesOn(d)).length === 2, "server cases brought in, deleted ones left out");
+  assert(await d.evaluate(() => !JSON.stringify(localStorage).includes("doctor-pw") && !localStorage.lab_token), "the password is not kept");
+
+  // A device signed in to the earlier version keeps everything, unsent changes too, without asking
+  const oldDevice = { arg: { tok }, fn: async ({ tok }) => {
+    localStorage.setItem("lab_token", tok);
+    const db = await new Promise(ok => { const r = indexedDB.open("handral-lab", 1); r.onupgradeneeded = () => ["docs", "outbox", "meta"].forEach(x => r.result.createObjectStore(x)); r.onsuccess = () => ok(r.result); });
+    const t = db.transaction(["docs", "outbox"], "readwrite"), un = { id: "u1", patientId: "sp", work: "Unsent", status: "scanned", updatedAt: 2000 };
+    t.objectStore("docs").put({ id: "s1", patientId: "sp", labId: "sl", work: "Veneer", status: "sent", updatedAt: 1000 }, "cases|s1");
+    t.objectStore("docs").put(un, "cases|u1"); t.objectStore("outbox").put({ col: "cases", id: "u1", data: un, deleted: false }, "cases|u1");
+    await new Promise(ok => { t.oncomplete = ok; }); db.close(); } };
+  const o = await open({}, "", oldDevice); await o.waitForSelector("text=2 cases copied");
+  await o.waitForFunction(() => !localStorage.lab_token); assert((await casesOn(o)).some(c => c.work === "Unsent"), "a signed-in device brings its cases over by itself");
+  // The same with the server out of reach: works from what the device had, and tries again next time
+  const tok2 = (await call("/api/login", { username: "doctor", password: "doctor-pw" })).token;
+  const ctx = await b.newContext(); await ctx.addInitScript(api => localStorage.setItem("lab_api", api), API); await ctx.route(API + "/**", r => r.abort());
+  const q = await ctx.newPage(); q.setDefaultTimeout(8000); await q.goto(`http://127.0.0.1:${WEB}/README.md`); await q.evaluate(oldDevice.fn, { tok: tok2 });
+  await q.goto(`http://127.0.0.1:${WEB}/lab/`); await q.waitForSelector("text=2 cases copied"); assert(await q.evaluate(() => !!localStorage.lab_token && all("patients").length === 0), "offline: uses what the device had");
+  await ctx.unroute(API + "/**"); await q.reload(); await q.waitForFunction(() => !localStorage.lab_token && all("patients").length === 1); assert(true, "and completes it later");
+
+  // A private link made earlier brings the cases in once
+  await waitFor(async () => !!(await call("/api/lab/me", undefined, tok2)).error, "the old sign-in was closed after moving");
+  const tok3 = (await call("/api/login", { username: "doctor", password: "doctor-pw" })).token, key3 = (await call("/api/lab/links", { name: "Phone" }, tok3)).key;
+  const l = await open({}, "#key=" + key3); await l.waitForSelector("text=1 case copied"); assert(!l.url().includes("key="), "an earlier private link brings the cases in");
+
+  // iPhone: told to use the Home Screen icon first
+  const { devices } = require("playwright"); const ios = await open(devices["iPhone 13"]);
+  await ios.waitForSelector("text=Add Handral Lab to the Home Screen before you enter cases"); await shot("iphone", ios); assert(true, "iPhone notice");
   assert(errors.length === 0, "no errors in the page " + errors.join(" | "));
   await b.close(); cleanup(0);
 })().catch(e => { console.error(e); cleanup(1); });
