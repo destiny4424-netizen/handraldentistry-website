@@ -191,14 +191,14 @@ async function waitFor(fn, msg) { for (let i = 0; i < 150; i++) { if (await fn()
   await m.waitForFunction(() => M.last && !M.busy); await m.evaluate(() => render()); await m.waitForSelector("text=Lab emails are not coming in"); assert(true, "says so when emails stop coming in");
   // The set-up page, and the script run against a pretend Gmail
   const s = await g.newPage(); s.on("pageerror", e => errors.push(String(e))); up = true;
-  await s.goto(`http://127.0.0.1:${WEB}/lab/connect.html`); await s.fill("#labs", "Demo.Lab@example.com"); await s.waitForFunction(() => document.querySelector("#code").textContent.includes('"demo.lab@example.com"'));
+  await s.goto(`http://127.0.0.1:${WEB}/lab/connect.html#lab=Demo.Lab@example.com`); await s.waitForFunction(() => document.querySelector("#code").textContent.includes('"demo.lab@example.com"'));
   await s.fill("#url", GURL); await s.click("#test"); await s.waitForSelector("text=It works:"); await shot("connect", s);
   const gs = await s.textContent("#code"), msg = (id, from, tos, body) => ({ isDraft: () => false, isInTrash: () => false, getDate: () => new Date(), getFrom: () => from, getTo: () => tos, getPlainBody: () => body, getSubject: () => id, getId: () => id });
   const th = [{ getId: () => "T", ms: [msg("ok", "Me <me@example.com>", to, "x"), msg("reply", to, "me@example.com", helios("1_1")), msg("other", "me@example.com", "friend@example.com", "private"), msg("scan", "me@example.com", "new@example.com", helios("1_2"))] }];
   const res = new Function("GmailApp", "Session", "ContentService", gs + ";return doGet({parameter:{days:'500'}})")(
     { search: q => { assert(q.startsWith("in:sent newer_than:91d "), "script asks only for sent mail, 90 days at most"); return th; }, getMessagesForThreads: l => l.map(t => t.ms) },
     { getEffectiveUser: () => ({ getEmail: () => "me@example.com" }) }, { MimeType: {}, createTextOutput: t => ({ setMimeType: () => t }) });
-  assert(JSON.parse(res).mails.map(x => x.id).join() === "ok,scan", "script gives out only work sent to labs");
+  assert(JSON.parse(res).mails.map(x => x.id).join() === "ok", "script gives out only mail sent to the lab");
 
   // iPhone: told to use the Home Screen icon first
   const { devices } = require("playwright"); const ios = await open(devices["iPhone 13"]);

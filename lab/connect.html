@@ -24,7 +24,7 @@ a{color:#0f766e}
 <h1>Connect Gmail to Handral Lab</h1>
 <p>Do this once, on a <b>computer</b>, signed in to the Gmail account the lab work is sent from. After that, work emailed to the lab shows up in Handral Lab by itself.</p>
 <ol>
-<li>Type the lab's email address. For more than one lab, put a comma between them.
+<li>Check the lab's email address. Only emails sent to this address are read.
 <input id="labs" type="text" inputmode="email" autocomplete="off" placeholder="lab@example.com"/>
 <button id="copy">Copy the code</button><span id="copied" role="status"></span>
 <details style="margin-top:10px"><summary>See the code</summary><pre id="code"></pre></details></li>
@@ -41,6 +41,8 @@ a{color:#0f766e}
 <script>
 const $ = id => document.getElementById(id);
 let code = '';
+// The address can come in the link (connect.html#lab=…), which the browser never sends to the website.
+$('labs').value = decodeURIComponent((location.hash.match(/^#lab=([\w.%+@-]+)$/) || [])[1] || '');
 const labs = () => $('labs').value.toLowerCase().split(/[\s,;]+/).filter(Boolean);
 const okMail = a => /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(a);
 const filled = () => code.replace('/*LABS*/', () => labs().filter(okMail).map(a => JSON.stringify(a)).join(', '));
