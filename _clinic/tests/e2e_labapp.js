@@ -104,6 +104,31 @@ async function waitFor(fn, msg) { for (let i = 0; i < 150; i++) { if (await fn()
   const d = await open(1280, 900);
   await d.click("#side >> text=Cases"); await d.waitForSelector("text=Bridge"); await shot("desktop", d); assert(true, "a second device sees the cases");
   await d.click("#side >> text=Labs"); await d.waitForSelector("#main >> text=2 cases"); assert(true, "lab totals"); await shot("labs", d);
+
+  // Private link: made by the doctor, opens the lab app only, and can be cancelled
+  await d.click("#side >> text=Settings"); await d.click("text=New link"); await d.fill("#f_lname", "Front desk"); await d.click("#sheetSaveBtn");
+  await d.waitForSelector("#linkUrl"); const url = await d.inputValue("#linkUrl"), key = url.split("#key=")[1]; await shot("link", d);
+  assert(url.startsWith(`http://127.0.0.1:${WEB}/lab/#key=lk_`) && key.length > 40, "the doctor makes a private link");
+  const code = async (p2, body) => (await fetch(API + p2, { method: body ? "POST" : "GET", headers: { Authorization: "Bearer " + key }, body: body && JSON.stringify(body) })).status;
+  assert((await Promise.all([code("/api/changes"), code("/api/me"), code("/api/users"), code("/api/ortho/cases"), code("/api/save", { changes: [] }), code("/api/lab/links"), code("/api/lab/links", { name: "x" }), code("/api/lab/links/cancel", { id: 1 })])).every(c => c === 401), "the link can't reach clinic records or make links");
+  assert(await code("/api/lab/changes") === 200, "the link reaches the lab cases");
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+  await ctx.addInitScript(api => localStorage.setItem("lab_api", api), API);
+  const l = await ctx.newPage(); l.setDefaultTimeout(8000); l.on("pageerror", e => errors.push(String(e)));
+  await l.goto(url); await l.waitForSelector("text=This device is signed in"); await l.waitForTimeout(400);
+  assert(l.url() === url && await l.isHidden("#login"), "opens without a password, address kept for Add to Home Screen"); await shot("welcome", l);
+  await l.click('button:has-text("Open Handral Lab")'); await l.waitForSelector(".stats"); assert(!l.url().includes("key="), "the key leaves the address afterwards");
+  await l.reload(); await l.waitForSelector(".stats"); assert(true, "stays signed in");
+  await l.evaluate(() => setCase("c2", "sent"));
+  await waitFor(async () => { const c = (await cases()).find(x => x.id === "c2"); return c.status === "sent" && c.log.pop().by === "Front desk"; }, "changes are saved under the link's name");
+  await l.click("#bnav >> text=Settings"); assert(!(await l.textContent("#main")).includes("Private links"), "a link device can't manage links");
+  await d.click('[aria-label="Close"]'); await d.goto(url); await d.waitForSelector(".stats");
+  assert(await d.evaluate(() => S.me.role) === "admin", "a device signed in with a password keeps its login");
+  await d.click("#side >> text=Settings"); await d.waitForSelector("text=last used"); d.on("dialog", x => x.accept()); await d.click("text=Cancel link"); await d.waitForSelector("text=No private links yet");
+  await l.evaluate(() => pull()); await l.waitForSelector("text=This private link no longer works");
+  await l.waitForTimeout(300);
+  assert(await l.evaluate(async () => { await IDB.open(); return !localStorage.lab_token && !all("cases").length && !(await IDB.all("docs")).length && !$("#main").textContent; }), "cancelling signs the device out and clears its records");
+  await l.goto(url); await l.waitForSelector("text=This private link no longer works"); assert(true, "a cancelled link does not open");
   assert(errors.length === 0, "no errors in the page " + errors.join(" | "));
   await b.close(); cleanup(0);
 })().catch(e => { console.error(e); cleanup(1); });

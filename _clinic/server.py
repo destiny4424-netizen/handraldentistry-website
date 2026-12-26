@@ -43,6 +43,10 @@ Handral Lab (https://handraldentistry.com/lab/) tracks cases sent to dental labs
 logins and its own records (lab.db next to clinic.db), shared by everyone who signs in:
   GET  /api/lab/changes?since=N     records changed after revision N
   POST /api/lab/save                {changes: [{col, id, data, deleted}]}
+  GET  /api/lab/me                  who is signed in (login or private link)
+  GET/POST /api/lab/links           private links: list / make one {name} -> {key} (doctor)
+  POST /api/lab/links/cancel        {id} (doctor)
+A private link signs a device in to Handral Lab only: its key is refused everywhere else.
 
 Settings (environment):
   CLINIC_LAB_DB   Handral Lab database (default lab.db next to CLINIC_DB)
@@ -600,13 +604,78 @@ def init_lab_db():
     CREATE INDEX IF NOT EXISTS docs_rev ON docs(rev);
     CREATE TABLE IF NOT EXISTS history(
       rev INTEGER PRIMARY KEY, col TEXT, id TEXT, data TEXT, deleted INTEGER, at REAL, by TEXT);
+    CREATE TABLE IF NOT EXISTS links(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, keyhash TEXT NOT NULL UNIQUE,
+      created REAL NOT NULL, seen REAL);
     """)
     con.commit()
     con.close()
 
 
+def lab_auth(h, con):
+    """A clinic login, or the key of a private link (which works for Handral Lab only)."""
+    tok = h.headers.get("Authorization", "")[7:]
+    if not tok.startswith("lk_"):
+        return user_public(h.auth(con))
+    lc = labdb()
+    try:
+        r = lc.execute("SELECT * FROM links WHERE keyhash=?", (token_key(tok),)).fetchone()
+        if not r:
+            raise ApiError(401, "This private link was cancelled. Ask the doctor for a new one.")
+        now = time.time()
+        if (r["seen"] or 0) < now - 300:
+            lc.execute("UPDATE links SET seen=? WHERE id=?", (now, r["id"]))
+            lc.commit()
+    finally:
+        lc.close()
+    return {"id": 0, "username": "link-%d" % r["id"], "name": r["name"], "role": "link", "active": True}
+
+
+def lab_me(h, con, q):
+    h.send_json(200, {"user": lab_auth(h, con)})
+
+
+def lab_links(h, con, q):
+    h.auth(con, admin=True)
+    lc = labdb()
+    try:
+        rows = lc.execute("SELECT id,name,created,seen FROM links ORDER BY id").fetchall()
+    finally:
+        lc.close()
+    h.send_json(200, {"links": [dict(r) for r in rows]})
+
+
+def lab_link_make(h, con, q):
+    """The key is shown once; only its hash is kept."""
+    h.auth(con, admin=True)
+    b = h.read_json()
+    name = str((b.get("name") if isinstance(b, dict) else "") or "").strip()[:60]
+    if not name:
+        raise ApiError(400, "Say who or which device the link is for")
+    key = "lk_" + secrets.token_urlsafe(32)
+    lc = labdb()
+    try:
+        lc.execute("INSERT INTO links(name,keyhash,created) VALUES(?,?,?)", (name, token_key(key), time.time()))
+        lc.commit()
+    finally:
+        lc.close()
+    h.send_json(200, {"key": key, "name": name})
+
+
+def lab_link_cancel(h, con, q):
+    h.auth(con, admin=True)
+    b = h.read_json()
+    lc = labdb()
+    try:
+        lc.execute("DELETE FROM links WHERE id=?", (str(b.get("id") if isinstance(b, dict) else ""),))
+        lc.commit()
+    finally:
+        lc.close()
+    h.send_json(200, {"ok": True})
+
+
 def lab_changes(h, con, q):
-    h.auth(con)
+    lab_auth(h, con)
     try:
         since = int(q.get("since") or 0)
     except ValueError:
@@ -624,7 +693,7 @@ def lab_changes(h, con, q):
 
 
 def lab_save(h, con, q):
-    u = h.auth(con)
+    u = lab_auth(h, con)
     b = h.read_json()
     items = b.get("changes") if isinstance(b, dict) else None
     if not isinstance(items, list) or len(items) > 2000:
@@ -1197,6 +1266,10 @@ ROUTES = {
     ("POST", "/api/ai/read"): ai_read,
     ("GET", "/api/lab/changes"): lab_changes,
     ("POST", "/api/lab/save"): lab_save,
+    ("GET", "/api/lab/me"): lab_me,
+    ("GET", "/api/lab/links"): lab_links,
+    ("POST", "/api/lab/links"): lab_link_make,
+    ("POST", "/api/lab/links/cancel"): lab_link_cancel,
     ("GET", "/api/ortho/cases"): ortho_cases_get,
     ("POST", "/api/ortho/cases"): ortho_cases_post,
     ("GET", "/api/ortho/blobs"): ortho_blob_keys,
