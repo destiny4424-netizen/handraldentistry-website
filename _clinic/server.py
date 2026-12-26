@@ -497,10 +497,29 @@ AI_PROMPT = """You are reading a photo of a page from an Indian dental clinic's 
 Today is {today}. Known patients: {names}.
 Extract EVERY entry you can see. Return ONLY a JSON array (no markdown), one object per entry with:
  "name" (string), "phone" (digits or null), "age" (number or null), "gender" ("M"/"F"/null),
- "treatment" (dental procedure or complaint, or null), "amount" (rupees paid, number or null),
+ "treatment" (dental procedure or complaint, or null), "amount" (rupees paid that day, number or null),
+ "total" (full charge for the treatment, number or null), "due" (balance still to be paid, as written, number or null),
  "payMode" ("Cash"/"UPI"/"Card"/null), "date" (YYYY-MM-DD or null), "time" (HH:MM 24h or null),
  "notes" (anything else, or null), "match" (exact name from Known patients if this is the same person, else null).
-If a value is unreadable use null rather than guessing."""
+A date written at the top of the page or above a group of entries is the date of every entry under it.
+"total", "amount" and "due" are only what is written on the page: never calculate them. Words like "bal", "due", "pending" or
+"baki" mark the balance; "adv", "paid" or "recd" the amount paid. Ditto marks (") repeat the value above.
+If a value is unreadable or not written use null rather than guessing."""
+
+
+def read_entries(text):
+    """The entries in Claude's answer. A list cut off in the middle gives the entries before the cut."""
+    out, i, dec = [], text.find("["), json.JSONDecoder()
+    while i >= 0:
+        i = text.find("{", i)
+        if i < 0:
+            break
+        try:
+            e, i = dec.raw_decode(text, i)
+        except ValueError:
+            break
+        out.append(e)
+    return out
 
 
 def ai_read(h, con, q):
@@ -516,13 +535,13 @@ def ai_read(h, con, q):
     names = ", ".join((b.get("names") or [])[:400]) or "none yet"
     prompt = AI_PROMPT.format(today=time.strftime("%Y-%m-%d"), names=names)
     req = urllib.request.Request(
-        "https://api.anthropic.com/v1/messages",
-        data=json.dumps({"model": AI_MODEL, "max_tokens": 4000, "messages": [{"role": "user", "content": [
+        assistant.ANTHROPIC + "/v1/messages",
+        data=json.dumps({"model": AI_MODEL, "max_tokens": 8000, "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": mime, "data": img}},
             {"type": "text", "text": prompt}]}]}).encode(),
         headers={"content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"})
     try:
-        with urllib.request.urlopen(req, timeout=120) as r:
+        with urllib.request.urlopen(req, timeout=170) as r:
             res = json.loads(r.read())
     except urllib.error.HTTPError as e:
         try:
@@ -533,12 +552,7 @@ def ai_read(h, con, q):
     except Exception:
         raise ApiError(502, "Could not reach Claude AI. Try again.")
     text = "".join(p.get("text", "") for p in res.get("content", []) if p.get("type") == "text")
-    m = re.search(r"\[.*\]", text, re.S)
-    try:
-        entries = json.loads(m.group(0)) if m else []
-    except ValueError:
-        entries = []
-    h.send_json(200, {"entries": [e for e in entries if isinstance(e, dict)]})
+    h.send_json(200, {"entries": read_entries(text), "cut": res.get("stop_reason") == "max_tokens"})
 
 
 def public_request(h, con, q):
