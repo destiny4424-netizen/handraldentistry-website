@@ -9,7 +9,9 @@
   Opens without a login and keeps its patients, cases and labs only in the browser of the one device it is used on:
   save backups from its Settings. On an iPhone, add it to the Home Screen first and use it from there. Cases kept on the
   droplet before (`lab.db`, `/api/lab/` in `_clinic/server.py`, including the clinic app's former Lab work cases) are copied
-  in from Settings → Bring in cases, or by themselves on a device that was signed in.
+  in from Settings → Bring in cases, or by themselves on a device that was signed in. Work emailed to a lab (Navanagar) comes in
+  by itself through a read-only script in the owner's Gmail (`lab/gmail.gs`, set up once with `lab/connect.html`). The script's
+  link is a secret kept only on the device: never commit it, or a lab's address.
 - `ortho/` — only a redirect: Ortho Assess lives in its own repository, destiny4424-netizen/ortho-assess
   (https://destiny4424-netizen.github.io/ortho-assess/), separate from the clinic website, app and server.
 - `_clinic/` — the cloud server for the clinic app (runs on the droplet; not published)

@@ -216,7 +216,7 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
 <script>
 'use strict';
 // Handral Lab: tracks cases sent to dental labs from the DEXIS scanner software. Used on one device, without a login:
-// records are kept only in this browser. The clinic server is used only to copy in cases kept there before.
+// records are kept only in this browser. Work emailed to the lab is read from the owner's Gmail (gmail.gs). The clinic server is used only to copy in cases kept there before.
 const CLINICS = {bagalkot:'Bagalkot', vidyagiri:'Vidyagiri', navanagar:'Navanagar'};
 const CCOLOR = {bagalkot:'var(--c-bagalkot)', vidyagiri:'var(--c-vidyagiri)', navanagar:'var(--c-navanagar)'};
 const COLS = ['patients', 'cases', 'labs'];
@@ -319,6 +319,7 @@ async function start() {
   S.loaded = true;
   route();
   bringOver().catch(e => console.warn('Old records not brought over yet', e));
+  checkMail();
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -379,6 +380,125 @@ function importServer() {
 }
 
 // ════════════════════════════════════════════════════════════════════════
+//  Work emailed to the lab (Navanagar), read through the owner's own Gmail script: see connect.html and gmail.gs
+// ════════════════════════════════════════════════════════════════════════
+const MAIL_CLINIC = 'navanagar';
+const M = { busy: false, last: 0 };
+const mailUrl = () => localStorage.getItem('lab_mail') || '';
+const nameKey = n => String(n || '').toLowerCase().replace(/[^\p{L}\p{M}\d]+/gu, ' ').trim().split(' ').sort().join(' ');
+const labKey = n => String(n || '').toLowerCase().replace(/dental|laboratory|lab|[^a-z0-9]/g, '');
+const titled = n => n.toLowerCase().replace(/(^|[\s.])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+
+// What an email says: patient from the subject, then e.g. "PFM CROWN W.R.T 15,35 / A2 SHADE / FLEXIBLE RPD W.R.T 36".
+function readMail(m) {
+  let t = String(m.text || '').replace(/\r/g, '').replace(/\u00a0/g, ' ');
+  t = t.split(/^\s*(?:On [\s\S]{5,250}?wrote:|Begin forwarded message|-{3,}\s*Forwarded message)/m)[0].split('\n').filter(l => !/^\s*>|^\s*Sent from my /i.test(l)).join('\n');
+  const link = (t.match(/https:\/\/helios\.sifary\.com\/[^\s<>"')]+/) || [''])[0];
+  let order = '';
+  try { order = (atob(decodeURIComponent(link.split('=')[1] || '')).match(/^\d+_\d+/) || [''])[0]; } catch (e) {}
+  const lines = t.replace(/<?https?:\/\/\S+/g, '').split('\n').map(l => l.trim()).filter(Boolean), text = lines.join('\n');
+  const subject = String(m.subject || '').replace(/^(\s*(re|fwd?)\s*:)+/i, '').trim(), again = /\brepeat|\bremake/i.test(subject + ' ' + text);
+  const name = subject.replace(/\b(pt|patient|repeat|remake|scans?|crown|bridge|work|case)\b\.?/gi, ' ').replace(/[\s,:-]+$|^[\s,:-]+/g, '').replace(/\s+/g, ' ');
+  const MATS = [[/\bdm[lk]s\b/i, 'DMLS'], [/\bpfm\b/i, 'PFM'], [/\bzirc\w*/i, 'Zirconia'], [/\be\.?\s?max\b/i, 'E.max'], [/\bflexi\w*/i, 'Flexible'], [/\bpmma\b/i, 'PMMA'], [/\bacrylic\b/i, 'Acrylic'], [/\bmetal\b/i, 'Metal']];
+  const KINDS = [[/\bbridge/i, 'bridge'], [/\bjoint\b[\s\S]*\bcrown|\bcrown[\s\S]*\bjoint\b/i, 'joint crown'], [/\bcrown/i, 'crown'], [/\brpd\b/i, 'RPD'], [/\bdenture|\bfpd\b/i, 'denture'], [/\bveneer/i, 'veneer'], [/\b(inlay|onlay)/i, 'inlay / onlay'], [/\bcoping/i, 'coping'], [/\bretainer/i, 'retainer'], [/\baligner/i, 'aligners']];
+  const pick = (list, s) => (list.find(x => x[0].test(s)) || [])[1] || '';
+  const named = s => { s = s.replace(/[^\n]*\b(expos\w*|clearance|occlusion)\b[^\n]*/gi, ' '); const mat = pick(MATS, s), kind = pick(KINDS, s); return { mat, work: [mat, kind].filter(Boolean).join(' ') }; };
+  // Teeth come after "wrt". A number before "yrs" is the warranty, not a tooth.
+  const re = /w[\s.,]?\s?r[\s.,]{0,2}t\b[\s.:,]*((?:[1-8][1-8])\b(?:\s*(?:,|&|\+|\/|-|and)\s*[1-8][1-8]\b(?!\s*(?:yrs?|years?)))*)/gi, items = [];
+  let from = 0;
+  for (let g; (g = re.exec(text)); from = re.lastIndex) {
+    const before = text.slice(from, g.index);
+    if (/\b(expos\w*|keep|clearance|occlusion)\b[^\n]*$/i.test(before)) continue;
+    items.push(Object.assign(named(before), { tooth: g[1].replace(/\s*(?:,|&|\+|\/|and)\s*/gi, ',') }));
+  }
+  const whole = named(text), uniq = l => [...new Set(l.filter(Boolean))].join(' + ');
+  const work = uniq(items.map(i => i.work)) || whole.work;
+  return { link, order, name, again, text: lines.join('. '), shade: ((text.toUpperCase().match(/\b[A-D][1-4](?:\.5)?\b/) || [''])[0]),
+    work: work && work[0].toUpperCase() + work.slice(1), material: uniq(items.map(i => i.mat)) || whole.mat, tooth: items.map(i => i.tooth).join(' + ') };
+}
+// Turns the emails into cases. A reply, or the same scan sent again, adds to its case; nothing the user typed is replaced.
+async function addMails(mails) {
+  let seen; try { seen = JSON.parse(localStorage.getItem('lab_mailseen')) || []; } catch (e) { seen = []; }
+  const known = new Set(seen); all('cases').forEach(x => (x.mailIds || []).forEach(i => known.add(i)));
+  const from = Number(localStorage.getItem('lab_mailfrom')) || 0, out = new Map(), done = [];
+  const view = col => [...new Map([...S.docs[col], ...[...out.values()].filter(r => r[0] === col).map(r => [r[1], r[2]])]).values()];
+  const keep = (col, d) => { d.updatedAt = Date.now(); out.set(col + '|' + d.id, [col, d.id, d]); return d; };
+  let added = 0;
+  for (const m of [...mails].sort((a, b) => a.date - b.date)) {
+    if (!m.id || known.has(m.id) || !(m.date >= from)) continue;
+    const r = readMail(m), day = dstr(new Date(m.date)), cases = view('cases'); done.push(m.id);
+    const who = String(m.to || '').split(/,(?=[^"]*(?:"[^"]*"[^"]*)*$)/)[0], email = (who.match(/[^\s<>"]+@[^\s<>"]+/) || [''])[0].toLowerCase();
+    const labName = who.replace(/<.*/, '').replace(/"/g, '').trim();
+    const old = cases.find(x => (m.thread && x.mailThread === m.thread) || (r.order && x.order === r.order))
+      || cases.find(x => !x.mailIds && r.name && nameKey(nameOf(x)) === nameKey(r.name) && x.sentDate && Math.abs(new Date(x.sentDate) - new Date(day)) <= 864e5);
+    if (old) {
+      const x = JSON.parse(JSON.stringify(old));
+      x.mailIds = (x.mailIds || []).concat(m.id); x.mailThread = x.mailThread || m.thread; x.order = x.order || r.order; x.link = r.link || x.link || '';
+      if (x.work === 'Lab work' && r.work) x.work = r.work;
+      ['tooth', 'shade', 'material'].forEach(k => { if (!x[k]) x[k] = r[k]; });
+      if (r.text && !String(x.notes || '').includes(r.text)) x.notes = [x.notes, r.text].filter(Boolean).join(' | ');
+      keep('cases', x); continue;
+    }
+    if (!r.link && !m.file && !r.tooth) continue;   // a message to the lab, not work
+    let l = view('labs').find(l => l.email === email) || view('labs').find(l => labKey(l.name) && [labName, email.split('@')[0]].some(n => labKey(n) === labKey(l.name)));
+    if (!l) l = keep('labs', { id: 'm' + m.id, name: labName && !labName.includes('@') ? labName : email.split('@')[0], email });
+    else if (!l.email) l = keep('labs', Object.assign({}, l, { email }));
+    const name = r.name ? titled(r.name) : 'No name (email of ' + fmtDate(day) + ')';
+    const p = view('patients').find(p => nameKey(p.name) === nameKey(name)) || keep('patients', { id: 'm' + m.id, name, phone: '', clinic: MAIL_CLINIC });
+    keep('cases', { id: 'm' + m.id, patientId: p.id, patient: p.name, work: r.work || 'Lab work', tooth: r.tooth, shade: r.shade, material: r.material, labId: l.id, lab: l.name, caseNo: '',
+      scanDate: day, sentDate: day, dueDate: addDays(day, labDays(l)), fitDate: '', fitTime: '', doctor: '', clinic: MAIL_CLINIC, status: 'sent', log: [{ s: 'sent', d: day, by: 'email' }],
+      notes: [r.again && 'REPEAT', r.text].filter(Boolean).join(': '), mailIds: [m.id], mailThread: m.thread, order: r.order, link: r.link });
+    added++;
+  }
+  if (out.size) { await write([...out.values()]); out.forEach(([c, id, d]) => S.docs[c].set(id, d)); localStorage.setItem('lab_changed', Date.now()); }
+  if (done.length) localStorage.setItem('lab_mailseen', JSON.stringify(seen.concat(done).slice(-2000)));
+  return { added, changed: out.size };
+}
+async function fetchMail(url, days) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60000);
+  try {
+    const r = await fetch(url + '?days=' + days, { credentials: 'omit', signal: stop.signal }), b = await r.json();
+    if (b.app !== 'handral-lab-mail' || !Array.isArray(b.mails)) throw 0;
+    return b.mails;
+  } catch (e) { throw new Error(navigator.onLine ? 'Could not read the lab emails. Check the Gmail link.' : 'No internet connection'); }
+  finally { clearTimeout(timer); }
+}
+async function checkMail(byHand) {
+  const url = mailUrl(); if (!url || M.busy || (!byHand && Date.now() - M.last < 120000)) return;
+  M.busy = true; M.last = Date.now();
+  try {
+    const since = Math.max(Number(localStorage.getItem('lab_mailfrom')) || 0, (Number(localStorage.getItem('lab_mailok')) || 0) - 3 * 864e5);
+    const n = await addMails(await fetchMail(url, Math.min(90, Math.max(1, Math.ceil((Date.now() - since) / 864e5)))));
+    if (mailUrl() !== url) return;
+    localStorage.setItem('lab_mailok', Date.now());
+    if (n.changed || byHand) softRender();
+    if (n.added) toast(`${n.added} case${n.added === 1 ? '' : 's'} added from email`); else if (byHand) toast('No new work in the emails');
+  } catch (e) { if (byHand) toast(e.message); else console.warn('Lab emails not read', e); }
+  finally { M.busy = false; }
+}
+async function connectMail() {
+  const url = val('mail_url'), days = num(val('mail_days')) || 14, b = $('#mailBtn');
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return toast('Paste the whole link. It starts with https://script.google.com/macros/s/ and ends in /exec');
+  b.disabled = true; b.textContent = 'Connecting…';
+  try {
+    await fetchMail(url, 1);
+    localStorage.setItem('lab_mailfrom', new Date(addDays(today(), -days) + 'T00:00').getTime()); localStorage.removeItem('lab_mailok'); localStorage.setItem('lab_mail', url);
+    render(); await checkMail(true);
+  } catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Connect'; }
+}
+function disconnectMail() { const u = mailUrl(); localStorage.removeItem('lab_mail'); render(); toast('Gmail disconnected. Cases stay here.', () => { localStorage.setItem('lab_mail', u); render(); }); }
+const mailOk = () => { const t = Number(localStorage.getItem('lab_mailok')); return t ? new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; };
+const mailCard = () => `<div class="card"><div class="card-h"><h3>Work sent by email</h3></div><div class="card-b">${mailUrl() ? `
+    <p style="margin-bottom:12px">Connected. Work emailed to the lab is added as a <b>Navanagar</b> case each time you open the app.</p>
+    <p class="muted" style="margin-bottom:12px">${mailOk() ? 'Last checked: ' + mailOk() : 'Not checked yet'}</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" onclick="checkMail(true)">Check now</button><button class="btn ghost" onclick="disconnectMail()">Disconnect</button></div>` : `
+    <p style="margin-bottom:12px">Add the work emailed to the lab from your Gmail by itself. Set it up once on a computer: open <a href="connect.html" target="_blank" rel="noopener">handraldentistry.com/lab/connect.html</a>, then paste the link you get here.</p>
+    <label class="f"><span>Gmail link</span><input id="mail_url" type="url" autocomplete="off" placeholder="https://script.google.com/…/exec"/></label>
+    <label class="f"><span>Start with emails from</span><select id="mail_days"><option value="7">the last 7 days</option><option value="14" selected>the last 14 days</option><option value="30">the last 30 days</option><option value="60">the last 60 days</option></select></label>
+    <button class="btn" id="mailBtn" onclick="connectMail()">Connect</button>`}</div></div>`;
+setInterval(() => { if (S.loaded && document.visibilityState === 'visible') checkMail(); }, 300000);
+
+// ════════════════════════════════════════════════════════════════════════
 //  Backup
 // ════════════════════════════════════════════════════════════════════════
 async function saveBackup() {
@@ -410,6 +530,8 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platfor
 // An iPhone keeps a Home Screen app's records apart from Safari's, and Safari clears a site's after a week without use.
 function notices() {
   if (isIOS && !navigator.standalone) return `<div class="banner alert"><div><b>Add Handral Lab to the Home Screen before you enter cases.</b><br>Tap Share, then “Add to Home Screen”, and always open it from that icon. Cases entered here in Safari don’t show in the icon, and Safari can delete them after a week.</div></div>`;
+  if (mailUrl() && Date.now() - (Number(localStorage.getItem('lab_mailok')) || Number(localStorage.getItem('lab_mailfrom'))) > 2 * 864e5 && !M.busy)
+    return `<div class="banner warn" style="align-items:center"><div style="flex:1"><b>Lab emails are not coming in</b>${mailOk() ? ' since ' + mailOk() : ''}. New work sent by email may be missing here.</div><button class="btn sm" onclick="checkMail(true)">Check now</button></div>`;
   const changed = Number(localStorage.getItem('lab_changed')) || 0;
   if (all('cases').length && changed > lastBackup() && Date.now() - lastBackup() > 7 * 864e5)
     return `<div class="banner warn" style="align-items:center"><div style="flex:1"><b>Save a backup.</b> Cases are only on this device${lastBackup() ? '; the last backup was ' + fmtDate(dstr(new Date(lastBackup()))) : ''}.</div><button class="btn sm" onclick="saveBackup()">Save backup</button></div>`;
@@ -582,13 +704,14 @@ function openCase(id) {
   const x = get('cases', id); if (!x) return;
   const p = patientOf(x), ph = phoneOf(x), lab = labOf(x), i = esc(x.id), kv = (k, t) => t ? `<dt>${k}</dt><dd>${t}</dd>` : '';
   const ask = `Hello, this is Handral Dentistry. Please tell us the status of ${x.caseNo ? 'case ' + x.caseNo : 'the case for ' + nameOf(x)} (${x.work}${x.tooth ? ', tooth ' + x.tooth : ''})${x.sentDate ? ', sent on ' + fmtDate(x.sentDate) : ''}.`;
-  const tell = `Hello ${nameOf(x)}, your ${x.work.toLowerCase()} has arrived from the lab at Handral Dentistry${CLINICS[x.clinic] ? ' (' + CLINICS[x.clinic] + ')' : ''}. ${visit(x) ? 'We will see you on ' + visit(x) + '.' : 'Please tell us when you can come for the fitting.'}`;
+  const tell = `Hello ${nameOf(x)}, your ${x.work.replace(/\b[A-Z][a-z]+/g, w => w.toLowerCase())} has arrived from the lab at Handral Dentistry${CLINICS[x.clinic] ? ' (' + CLINICS[x.clinic] + ')' : ''}. ${visit(x) ? 'We will see you on ' + visit(x) + '.' : 'Please tell us when you can come for the fitting.'}`;
   sheet(nameOf(x), `
     <dl class="kv" style="margin-bottom:16px">${kv('Work', what(x))}${kv('Shade', esc(x.shade))}${kv('Material', esc(x.material))}${kv('Lab', esc(lab.name))}${kv('Case number', esc(x.caseNo))}
       ${kv('Scanned', fmtDate(x.scanDate))}${kv('Sent', fmtDate(x.sentDate))}${kv('Due back', x.dueDate ? fmtDate(x.dueDate) + (isLate(x) ? ' <span class="tag due">Late</span>' : '') : '')}${kv('Received', fmtDate(x.receivedDate))}
       ${kv('Fitting visit', x.fitDate ? fmtDate(x.fitDate) + (x.fitTime ? ', ' + fmtTime(x.fitTime) : '') : '')}${kv('Fitted', fmtDate(x.fittedDate))}${kv('Doctor', esc(x.doctor))}${kv('Clinic', clinicTag(x.clinic))}${kv('Notes', esc(x.notes))}</dl>
     <div class="pills" style="margin-bottom:16px">${Object.entries(ST).map(([k, l]) => `<button class="pill ${x.status === k ? 'on' : ''}" onclick="closeSheet();setCase('${i}','${k}')">${k === 'remake' ? 'Sent back to lab' : l[0]}</button>`).join('')}</div>
     <div style="display:grid;gap:10px">
+      ${/^https:\/\/helios\.sifary\.com\//.test(x.link || '') ? `<a class="btn ghost" target="_blank" rel="noopener" href="${esc(x.link)}">${icon('lab')}Open the scan in Helios</a>` : ''}
       ${atLab(x) && lab.phone ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(waLink(lab.phone, ask))}">${icon('wa')}Ask the lab on WhatsApp</a>` : ''}
       ${x.status === 'received' && ph ? `<a class="btn wa" target="_blank" rel="noopener" href="${esc(waLink(ph, tell))}">${icon('wa')}Tell the patient it has arrived</a>` : ''}
       ${isOpen(x) ? `<button class="btn ghost" onclick="bookFit('${i}')">${icon('cal')}${x.fitDate ? 'Change the fitting date' : 'Book the fitting visit'}</button>` : ''}
@@ -758,6 +881,7 @@ function deleteLab(id) {
 //  Settings
 // ════════════════════════════════════════════════════════════════════════
 VIEWS.settings = () => `<h2 class="title" style="margin-bottom:14px">Settings</h2>
+  ${mailCard()}
   <div class="card"><div class="card-h"><h3>Backup</h3></div><div class="card-b"><p style="margin-bottom:12px">Cases, patients and labs are kept <b>only on this device</b>. If it is lost, or the browser's data is cleared, a backup is the only way to get them back. Save one every week, in iCloud Drive or Google Drive.</p>
     <p class="muted" style="margin-bottom:12px">${lastBackup() ? 'Last backup: ' + fmtDate(dstr(new Date(lastBackup()))) : 'No backup saved yet'}</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" onclick="saveBackup()">Save backup</button><button class="btn ghost" onclick="$('#restoreFile').click()">Restore a backup</button></div>
@@ -777,7 +901,7 @@ function exportCsv() { download(new Blob([csvText()], { type: 'text/csv' }), `la
 // ════════════════════════════════════════════════════════════════════════
 //  Two windows open on the same device: show what the other one saved
 // ════════════════════════════════════════════════════════════════════════
-document.addEventListener('visibilitychange', async () => { if (S.loaded && document.visibilityState === 'visible' && !writing) { await loadDocs(); softRender(); } });
+document.addEventListener('visibilitychange', async () => { if (S.loaded && document.visibilityState === 'visible' && !writing) { await loadDocs(); softRender(); checkMail(); } });
 
 start();
 </script>
