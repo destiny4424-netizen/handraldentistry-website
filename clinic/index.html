@@ -212,6 +212,14 @@ input:focus,select:focus,textarea:focus{border-color:var(--brand2);box-shadow:0 
 .day.on{background:var(--brand);border-color:var(--brand);color:#fff}
 .day.on small,.day.on em{color:#d1fae5}
 .day.today{border-color:var(--brand2)}
+.mgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-bottom:14px}
+.mgrid>small{text-align:center;font-size:12px;color:var(--muted);font-weight:600;padding:2px 0}
+.mday{min-height:58px;padding:5px 2px 6px;border-radius:11px;background:#fff;border:1.5px solid var(--line);text-align:center;display:flex;flex-direction:column;align-items:center;gap:1px}
+.mday b{font-size:16px;line-height:1.25}
+.mday em{font-style:normal;font-size:12px;font-weight:700;color:var(--brand);min-height:15px;line-height:15px}
+.mday span{display:flex;gap:3px;min-height:5px}.mday i{width:5px;height:5px;border-radius:50%}
+.mday.out{opacity:.42}.mday.today{border-color:var(--brand2)}
+.mday.on{background:var(--brand);border-color:var(--brand);color:#fff;opacity:1}.mday.on em{color:#d1fae5}.mday.on i{box-shadow:0 0 0 1px #fff}
 table.t{width:100%;border-collapse:collapse;font-size:14px}
 table.t th,table.t td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left}
 table.t th{color:var(--muted);font-weight:600;font-size:12.5px;background:#fafcfb}
@@ -1092,26 +1100,55 @@ function shrink(file, max) {
 }
 
 // ── Appointments ───────────────────────────────────────────────────────
-let calDay = null;
+let calDay = null, calMode = localStorage.getItem('hd_cal') === 'week' ? 'week' : 'month';
+const isOff = a => a.status === 'cancelled' || a.status === 'noshow';
+const mins = t => { const [h, m] = String(t || '').split(':'); return +h * 60 + (+m || 0); };
+function calGo(d) { calDay = d; render(); }
+function calView(m) { calMode = m; localStorage.setItem('hd_cal', m); render(); }
+function calMove(n) {   // a month (or week) back or forward
+  if (calMode === 'week') return calGo(addDays(calDay, 7 * n));
+  const d = new Date(calDay.slice(0, 8) + '01T12:00'); d.setMonth(d.getMonth() + n);
+  const first = dstr(d); calGo(first.slice(0, 7) === today().slice(0, 7) ? today() : first);
+}
+// Times of the day with nobody booked, from the opening hours in Settings (used by the WhatsApp assistant too).
+function freeTimes(d, list) {
+  const c = asstCfg(), step = Math.max(10, num(c.slot) || 30), out = [], now = new Date(), taken = list.filter(a => a.time && !isOff(a)).map(a => mins(a.time));
+  if (d < today()) return out;
+  for (let m = mins(c.open); m + step <= mins(c.close); m += step) {
+    if (d === today() && m < now.getHours() * 60 + now.getMinutes()) continue;
+    if (c.breakFrom && c.breakTo && m < mins(c.breakTo) && m + step > mins(c.breakFrom)) continue;
+    if (!taken.some(x => x >= m && x < m + step)) out.push(pad(Math.floor(m / 60)) + ':' + pad(m % 60));
+  }
+  return out;
+}
 VIEWS.calendar = () => {
   const t = today(); calDay = calDay || t;
-  const start = addDays(calDay, -((new Date(calDay + 'T12:00').getDay() + 6) % 7)); // Monday
-  const days = [...Array(7)].map((_, i) => addDays(start, i));
-  const appts = all('appointments').filter(inClinic);
-  const count = d => appts.filter(a => a.date === d && a.status !== 'cancelled').length;
-  const list = appts.filter(a => a.date === calDay).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+  const monday = d => addDays(d, -((new Date(d + 'T12:00').getDay() + 6) % 7));
+  const month = calMode === 'month', ym = calDay.slice(0, 7), start = monday(month ? ym + '-01' : calDay);
+  const days = []; for (let d = start; days.length < 7 || (month && (d.slice(0, 7) <= ym || days.length % 7)); d = addDays(d, 1)) days.push(d);
+  const by = {}; all('appointments').filter(inClinic).forEach(a => { (by[a.date] = by[a.date] || []).push(a); });
+  const booked = d => (by[d] || []).filter(a => a.status !== 'cancelled');
+  const list = (by[calDay] || []).slice().sort((a, b) => (a.time || '99').localeCompare(b.time || '99')), free = freeTimes(calDay, list), n = booked(calDay).length;
+  const cell = d => { const k = booked(d).length, cl = Object.keys(CLINICS).filter(c => booked(d).some(a => a.clinic === c));
+    return `<button class="mday ${d === calDay ? 'on' : ''} ${d === t ? 'today' : ''} ${d.slice(0, 7) !== ym ? 'out' : ''}" onclick="calGo('${d}')" aria-label="${fmtDay(d)}, ${k} booked"><b>${+d.slice(8)}</b><em>${k || ''}</em><span>${cl.map(c => `<i style="background:${CCOLOR[c]}"></i>`).join('')}</span></button>`; };
+  const strip = d => { const k = booked(d).length; return `<button class="day ${d === calDay ? 'on' : ''} ${d === t ? 'today' : ''}" onclick="calGo('${d}')"><small>${new Date(d + 'T12:00').toLocaleDateString('en-IN', { weekday: 'short' })}</small><b>${+d.slice(8)}</b><em>${k ? k + ' appt' : ''}</em></button>`; };
   return `<div class="head"><div class="grow"><h2 class="title">Appointments</h2></div><button class="btn" onclick="editAppt({date:calDay})">${icon('plus')}Book</button></div>
-  <div style="display:flex;align-items:center;gap:6px;margin-bottom:10px">
-    <button class="iconbtn" onclick="calDay=addDays(calDay,-7);render()" aria-label="Previous week">${icon('back')}</button>
-    <b style="flex:1;text-align:center">${new Date(start + 'T12:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</b>
-    <button class="btn sm ghost" onclick="calDay=today();render()">Today</button>
-    <input type="date" value="${calDay}" onchange="if(this.value){calDay=this.value;render()}" style="width:auto;min-height:36px;padding:5px 8px" aria-label="Pick a date"/>
-    <button class="iconbtn" style="transform:scaleX(-1)" onclick="calDay=addDays(calDay,7);render()" aria-label="Next week">${icon('back')}</button>
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+    <div class="seg" style="margin:0"><button class="${month ? 'on' : ''}" onclick="calView('month')">Month</button><button class="${month ? '' : 'on'}" onclick="calView('week')">Week</button></div>
+    <div style="flex:1"></div>
+    <button class="btn sm ghost" onclick="calGo(today())">Today</button>
+    <input type="date" value="${calDay}" onchange="if(this.value)calGo(this.value)" style="width:auto;min-height:36px;padding:5px 8px" aria-label="Pick a date"/>
   </div>
-  <div class="daystrip">${days.map(d => { const dt = new Date(d + 'T12:00'); const n = count(d);
-    return `<button class="day ${d === calDay ? 'on' : ''} ${d === t ? 'today' : ''}" onclick="calDay='${d}';render()"><small>${dt.toLocaleDateString('en-IN', { weekday: 'short' })}</small><b>${dt.getDate()}</b><em>${n ? n + ' appt' : ''}</em></button>`; }).join('')}</div>
-  <div class="card"><div class="card-h"><h3>${fmtDay(calDay)}</h3><span class="muted">${list.filter(a => a.status !== 'cancelled').length} booked</span></div>
-  <div class="list">${list.length ? list.map(apptRow).join('') : `<div class="empty">${icon('cal')}<div>Nothing booked for this day.</div><button class="btn soft" style="margin-top:12px" onclick="editAppt({date:calDay})">${icon('plus')}Book appointment</button></div>`}</div></div>`;
+  <div style="display:flex;align-items:center;gap:6px;margin-bottom:10px">
+    <button class="iconbtn" onclick="calMove(-1)" aria-label="Previous ${calMode}">${icon('back')}</button>
+    <b style="flex:1;text-align:center;font-size:17px" id="calTitle">${new Date((month ? calDay : start) + 'T12:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</b>
+    <button class="iconbtn" style="transform:scaleX(-1)" onclick="calMove(1)" aria-label="Next ${calMode}">${icon('back')}</button>
+  </div>
+  ${month ? `<div class="mgrid">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => `<small>${x}</small>`).join('')}${days.map(cell).join('')}</div>` : `<div class="daystrip">${days.map(strip).join('')}</div>`}
+  <div class="card"><div class="card-h"><h3>${fmtDay(calDay)}</h3><span class="muted">${n} booked</span></div>
+  <div class="list">${list.length ? list.map(apptRow).join('') : `<div class="empty">${icon('cal')}<div>Nothing booked for this day.</div>${free.length ? '' : `<button class="btn soft" style="margin-top:12px" onclick="editAppt({date:calDay})">${icon('plus')}Book appointment</button>`}</div>`}</div>
+  ${free.length ? `<div class="card-b" style="border-top:1px solid var(--line)"><p class="muted" style="margin-bottom:8px;font-size:14px">Free times${CLINIC === 'all' ? '' : ' at ' + CLINICS[CLINIC]}. Tap one to book.</p>
+    <div class="pills" id="freeTimes">${free.map(x => `<button class="pill" onclick="editAppt({date:calDay,time:'${x}'})">${fmtTime(x)}</button>`).join('')}</div></div>` : ''}</div>`;
 };
 
 function editAppt(a) {
