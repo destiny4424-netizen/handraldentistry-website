@@ -14,7 +14,8 @@ Setups, on the index's own candles (Dhan's 5-minute candles; 15-minute ones buil
     doesn't fit the day is a skip (the backtest decides per setup and day once it has 10+ trades, else the rule).
   Liquidity sweep (12 Dec 2026): yesterday's high / low / 50% swept by a 15-minute candle that closes back, then a
     close past the sweep candle; targets the next of those levels (sweep_setups).
-  Noise-area momentum: the Index Options Lab's day setup (daysetup.py): a 5-minute close at 10:00, 10:30 … 14:30
+  Noise-area momentum: the Index Options Lab's day setup (daysetup.py): a 5-minute close at 9:45 (owner, 27 Dec 2026,
+    with the morning noise; was 10:00), then 10:00, 10:30 … 14:30
     outside the day's noise area (the usual move from the open by that time, 14 sessions) — momentum, so no retest;
     stop one noise width back inside.
 
@@ -114,7 +115,7 @@ def noise_setup(bars5, today):
         sig = sum(vals) / len(vals)
         up, dn = max(o, pc) * (1 + sig), min(o, pc) * (1 - sig)
         area = {"up": round(up, 2), "dn": round(dn, 2), "at": hm}
-        if not (hm.endswith(":00") or hm.endswith(":30")) or not ("10:00" <= hm <= "14:30"):
+        if not (hm == NOISE_FIRST or (hm.endswith(":00") or hm.endswith(":30")) and "10:00" <= hm <= "14:30"):
             continue
         for side, ok, bound in ((1, b["c"] > up, up), (-1, b["c"] < dn, dn)):
             if ok and not any(x["dir"] == side for x in out):
@@ -128,6 +129,9 @@ def noise_setup(bars5, today):
                             "entry": round(entry, 2), "sl": round(sl, 2), "tgt": round(entry + side * 1.5 * risk, 2),
                             "rr": 1.5})
     return out, area
+
+
+NOISE_FIRST = "09:45"                                     # its first check, when the morning noise ends (27 Dec 2026)
 
 
 SWEEP_WAIT = 4                                           # 15-minute candles a sweep has to follow through (1 hour)
