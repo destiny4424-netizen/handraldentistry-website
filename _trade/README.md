@@ -1073,3 +1073,17 @@ Owner: "use index futures and stock futures instead of equity and index itself".
 
 Swing rows from Meridian (19 Dec 2026) carry the futures contract they were picked on (`fut_id`): `swing_key` gives
 that contract's key (often next month's near expiry), else the stock for trades picked before.
+
+## HTF-KLB: the day's best 4 a side (27 Dec 2026)
+
+Owner: "HTF KLB trades should be only 3-4 best trades per day on either side".
+
+- A day's HTF-KLB **picks** are at most 4 buys and 4 sells (`movers.KLB_PER_SIDE`). Signals are taken in the order
+  they come, and each must:
+  - score 60 or more (`KLB_PICK_MIN`)
+  - not already be 1R past its entry when it comes
+- A pick keeps its place for the day. A later, better signal doesn't push it out, because that trade may already be
+  taken.
+- Only picks ring the phone and go to ★ Best.
+- The HTF-KLB list shows the picks ("Pick 2/4"). **All signals** shows everything as before.
+- The HTF-KLB bot keeps its own limit of 2 trades a day.

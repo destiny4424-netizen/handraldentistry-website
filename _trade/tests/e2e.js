@@ -665,10 +665,17 @@ function check(ok, what) {
   await page.click('#scSeg button[data-v="klb"]');
   const klbOk = await page.waitForFunction(() => /15m chart, 1h key levels/.test((document.querySelector('#scBody') || {}).textContent || ''),
     null, {timeout: 60000, polling: 1000}).then(() => true, () => false);
-  check(klbOk && !!(await page.$('#klbOnly')), 'screener: HTF-KLB 15m list over the F&O stocks');
+  check(klbOk && !!(await page.$('#klbEvery')), 'screener: HTF-KLB 15m list over the F&O stocks');
   await page.waitForFunction(() => document.querySelector('#scBody .klb-sum') && (S.klbScan.rows || []).length, null, {timeout: 60000, polling: 2000}).catch(() => {});
   const nKlb = await page.evaluate(() => (S.klbScan.rows || []).length);
+  // owner, 27 Dec 2026: only the day's best 3-4 a side by default
+  if (await page.$('#klbEvery.on')) await page.click('#klbEvery');
+  const kp = await page.evaluate(() => ({shown: S.klbList.length, notPick: S.klbList.filter(r => !r.pick).length,
+    buy: S.klbList.filter(r => r.side === 'BUY').length, sell: S.klbList.filter(r => r.side === 'SELL').length}));
+  check(kp.notPick === 0 && kp.buy <= 4 && kp.sell <= 4 && /Today's picks: \d\/4 buys · \d\/4 sells/.test(await page.textContent('#scBody .klb-sum')),
+    `screener: HTF-KLB shows only today's picks, at most 4 a side (${kp.buy} buys, ${kp.sell} sells)`);
   if (nKlb) {
+    await page.click('#klbEvery');                                                  // the rest, on request
     if (!(await page.$('#klbAllBtn.on'))) await page.click('#klbAllBtn');           // every crossing, ranked
     await page.waitForSelector('#scBody .sc-row .sc-score');
     const scores = await page.$$eval('#scBody [data-kli]', rs => rs.map(r => +r.querySelector('.sc-score').textContent));

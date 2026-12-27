@@ -253,3 +253,34 @@ class Sectors(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Picks(unittest.TestCase):
+    """Owner, 27 Dec 2026: "HTF KLB trades should be only 3-4 best trades per day on either side"."""
+
+    def test_four_a_side_in_order_and_kept(self):
+        import sys
+        from datetime import datetime, timedelta, timezone
+        sys.path.insert(0, os.path.dirname(HERE))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "_scanner"))
+        import movers
+        ist = timezone(timedelta(hours=5, minutes=30))
+        t0 = datetime(2026, 12, 28, 10, 0, tzinfo=ist).timestamp()
+        clock = {"t": t0 + 4 * 3600}
+        m = movers.Movers(None, None, lambda: datetime.fromtimestamp(clock["t"], ist), lambda: {})
+        row = lambda sym, side, k, score, **kw: dict({"sym": sym, "side": side, "t": t0 + k * 900, "score": score,
+                                                      "signal": True}, **kw)
+        rows = [row(f"B{i}", "BUY", i, 70) for i in range(6)] + [row("LOW", "BUY", 0, 55), row("CROSS", "BUY", 0, 90, signal=False)]
+        rows += [row("S1", "SELL", 1, 65), row("S2", "SELL", 2, 59)]
+        m.pick_klb(rows, "2026-12-28")
+        picked = {r["sym"]: r.get("pick") for r in rows if r.get("pick")}
+        self.assertEqual(picked, {"B0": 1, "B1": 2, "B2": 3, "B3": 4, "S1": 1})    # first 4 buys scoring 60+; 1 sell
+        rows.append(row("LATE", "BUY", 1, 99))    # better, but the 4 are taken
+        m.pick_klb(rows, "2026-12-28")
+        self.assertNotIn("LATE", m.klb_picks["BUY"])                                # a pick keeps its place
+        self.assertEqual(m.klb_picks["BUY"], ["B0", "B1", "B2", "B3"])
+        clock["t"] = t0 + 5 * 900 + 300                                             # a fresh chased signal isn't a pick
+        m.pick_klb([row("C", "SELL", 5, 80, chased=True)] + rows, "2026-12-28")
+        self.assertEqual(m.klb_picks["SELL"], ["S1"])
+        m.pick_klb([row("N", "BUY", 0, 70)], "2026-12-29")                         # a new day starts over
+        self.assertEqual(m.klb_picks["BUY"], ["N"])

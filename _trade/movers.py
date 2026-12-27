@@ -242,6 +242,10 @@ def intraday_checks(closed, cross, trade, nifty15, live=True, sector=None):
 # The quality score (0-100) that ranks the HTF-KLB list. Weights: what decides whether a 15-minute breakout follows
 # through. An unknown check (None) counts half. "Not chased" isn't in the score (it changes as price moves);
 # a chased signal is marked instead. The list shows how each score band actually did over the past sessions.
+# Owner, 27 Dec 2026: "HTF KLB trades should be only 3-4 best trades per day on either side". At most KLB_PER_SIDE
+# signals a side a day become picks: in the order they come, each scoring KLB_PICK_MIN or more and not already chased.
+# A pick stays a pick for the day; only picks ring the phone and reach the Best list.
+KLB_PER_SIDE, KLB_PICK_MIN = 4, 60
 SCORE_W = {"signal": 20, "vol": 20, "vwap": 7, "nifty": 15, "trend": 15, "close": 10, "time": 3, "sector": 10}   # 100 in all
 BANDS = [("70+", 70, 101), ("50–69", 50, 70), ("under 50", 0, 50)]
 
@@ -300,6 +304,7 @@ class Movers:
         self.c15 = {}                                   # symbol -> (key, closed 15-minute candles) from the last scan
         self.klb = {"rows": [], "at": None, "day": "", "stocks": 0}
         self.klb_seen = set()                           # stocks already alerted today (symbol, day)
+        self.klb_picks = {"day": None, "BUY": [], "SELL": []}   # today's HTF-KLB picks a side, in the order given
         self.nifty15 = []                               # NIFTY's 15-minute candles, for the "with NIFTY" check
         self.scan_lock = threading.Lock()               # one candle scan at a time (the 15-minute one or "Scan now")
         self.live = {"rows": [], "at": None, "closes": None, "day": ""}   # Retest "Scan now": the candle still forming
@@ -621,6 +626,7 @@ class Movers:
             day = max(day, d)
         rows = [r for r in rows if r["day"] == day]
         rows.sort(key=lambda r: (r["score"] - (15 if r.get("chased") else 0), r["t"]), reverse=True)   # best first
+        self.pick_klb(rows, day)
         track = []
         for name, lo, hi in BANDS:
             got = [w for sc, w in past if lo <= sc < hi]
@@ -628,7 +634,8 @@ class Movers:
                           "pct": round(100 * sum(got) / len(got)) if got else None})
         self.klb = {"rows": rows, "at": self.now().strftime("%H:%M"), "day": day, "stocks": len(self.c15),
                     "thin": len(thin), "opts": dict(klb.DEFAULTS, **dict(opts, htf="60")), "liq": cfg, "track": track,
-                    "rules": "bot",
+                    "rules": "bot", "picks": {"BUY": len(self.klb_picks.get("BUY") or []), "SELL": len(self.klb_picks.get("SELL") or []),
+                                              "max": KLB_PER_SIDE, "min_score": KLB_PICK_MIN},
                     "sessions": max((len({_date(c["t"]) for c in cl}) - 1 for _k, cl in self.c15.values()), default=0)}
         rt_day = max((r["day"] for r in rt_rows), default="")
         rt_rows = [r for r in rt_rows if r["day"] == rt_day]
@@ -675,13 +682,36 @@ class Movers:
                 self.on_retest(new)
         if alert:
             fresh = self.now().timestamp() - 20 * 60     # only the candle that just closed: no backlog after a restart
-            new = [r for r in rows if r.get("signal") and r["t"] + 900 >= fresh and (r["sym"], r["day"]) not in self.klb_seen]
+            new = [r for r in rows if r.get("pick") and r["t"] + 900 >= fresh and (r["sym"], r["day"]) not in self.klb_seen]
             for r in rows:
                 if r.get("signal"):
                     self.klb_seen.add((r["sym"], r["day"]))   # once a stock a day
             if new:
                 self.on_klb(new)
         return self.klb
+
+    def pick_klb(self, rows, day):
+        """Mark today's best HTF-KLB signals: at most KLB_PER_SIDE a side, in the order they came (a later, better
+        one can't take an earlier pick's place), each scoring KLB_PICK_MIN+ and not chased when it came. Sets
+        row["pick"] = its number on its side (1-4)."""
+        p = self.klb_picks
+        if p.get("day") != day:
+            p.clear()
+            p.update(day=day, BUY=[], SELL=[])
+        fresh = self.now().timestamp() - 20 * 60
+        for r in sorted((r for r in rows if r.get("signal")), key=lambda r: (r["t"], -r["score"])):
+            got = p.setdefault(r["side"], [])
+            if r["sym"] in got or len(got) >= KLB_PER_SIDE or r["score"] < KLB_PICK_MIN:
+                continue
+            if r.get("chased") and r["t"] + 900 >= fresh:      # chased is about now: it counts only for a new signal
+                continue
+            got.append(r["sym"])
+        for r in rows:
+            got = p.get(r["side"]) or []
+            if r.get("signal") and r["sym"] in got:
+                r["pick"] = got.index(r["sym"]) + 1
+            else:
+                r.pop("pick", None)
 
     # -- Retest "Scan now": today's candles fetched afresh, the one still forming included ---------------------
     def scan_now(self):
