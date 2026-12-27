@@ -165,6 +165,26 @@ class Grade(unittest.TestCase):
         self.assertIn(close["grade"]["word"], ("good", "ok", "avoid"))
 
 
+class NoiseAreaFrom945(unittest.TestCase):
+    """Owner, 27 Dec 2026: "Move noise-area momentum to 9:45 too". A close outside the noise area by the 9:40 candle
+    (closes 9:45) is taken at 9:45; before that nothing, and 9:40 / 9:50 closes aren't checks."""
+    def run_day(self, jump_at):
+        hist, px = history()
+        path = []
+        for i in range(30):
+            c = px * (1.03 if i >= jump_at else 1.0)
+            path.append((c, c * 1.0005, c * 0.9995, c))
+        bars = hist + today(path)
+        out, _ = indexsetup.noise_setup(bars, TODAY.date())
+        return [indexsetup._hm(x["end_t"]) for x in out if x["dir"] == 1]
+
+    def test_first_check_at_945(self):
+        self.assertEqual(self.run_day(5), ["09:45"])          # outside from the 9:40 candle: taken at 9:45
+
+    def test_after_945_the_half_hours(self):
+        self.assertEqual(self.run_day(7), ["10:00"])          # outside only from 9:50: next check is 10:00
+
+
 if __name__ == "__main__":
     unittest.main()
 
