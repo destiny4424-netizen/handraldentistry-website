@@ -863,6 +863,10 @@ A confirmed setup that doesn't fit the day becomes a skip, with the reason. The 
 
 ## Morning noise: nothing given before 10:00, and option entry, stoploss and target in every alert (12 Dec 2026)
 
+**27 Dec 2026: the morning noise now ends at 9:45** (owner: "cut morning noise to 9.45 am ... let scanner provide trade
+from 9.45 not 10"). `given.QUIET_UNTIL = (9, 45)`; everything below that says 10:00 now happens at 9:45: setups,
+stock alerts, ★ Best and Meridian picks are held before 9:45 and given at 9:45 only if they held, from the 9:45 price.
+
 The owner: "whichever setup fits on that particular day for index option buying I need an alert with trade details like
 entry, stoploss and target, make sure that the trade should be given after morning noise is gone or simply there will
 be more stoploss hits, same applies for stock options too".

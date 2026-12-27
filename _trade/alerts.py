@@ -187,7 +187,7 @@ class Alerts:
 
     def check_meridian(self, view, noisy=False):
         """One alert when Meridian gives an intraday pick and one when its entry triggers; each once a day.
-        Market hours on weekdays only, and nothing before 10:00 (the morning noise): a pick still open at 10:00 is
+        Market hours on weekdays only, and nothing before 9:45 (the morning noise): a pick still open at 9:45 is
         sent then. Returns the alerts sent [(title, body)]."""
         t = self.now()
         rows = ((view or {}).get("intraday") or {}).get("rows") or []

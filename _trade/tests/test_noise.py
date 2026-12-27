@@ -34,6 +34,22 @@ def bars(start, closes, bar=300):
     return out
 
 
+
+def setUpModule():
+    """These tests check the hold-and-release logic on 10:00 times; the rule itself takes any cutoff. The live
+    cutoff (9:45 from 27 Dec 2026) is checked in test_given.Cutoff."""
+    global _pins
+    import given as _g
+    _pins = [mock.patch.object(_g, "QUIET_UNTIL", (10, 0)), mock.patch.object(_g, "QUIET_HM", "10:00")]
+    for p in _pins:
+        p.start()
+
+
+def tearDownModule():
+    for p in _pins:
+        p.stop()
+
+
 class AfterNoise(unittest.TestCase):
     """given.after_noise: BUY, entry 100, stop 99, T1 102, confirmed 9:35."""
     def check(self, closes, now=(10, 5)):

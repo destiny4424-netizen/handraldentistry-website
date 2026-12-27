@@ -749,11 +749,11 @@ function check(ok, what) {
   const fitRows = await page.evaluate(() => (S.ixList || []).filter(r => ['trade', 'running', 'watch'].includes(r.verdict)).map(r => !!(r.fit && r.fit.why)));
   check(dayTxt.length === 2 && dayTxt.every(t => /(Today|That day): (Trend day likely|Range day likely|Normal day)/.test(t) && /Fits:/.test(t)) && fitRows.every(Boolean),
     `index: each index says what kind of day it is and which setups fit it; each live setup says if it fits (${fitRows.length})`);
-  check(/Morning noise:<\/b>|Morning noise: nothing is given before 10:00/.test(await page.innerHTML('#scBody')),
-    'index: the morning-noise rule (nothing given before 10:00) is stated');
+  check(/Morning noise:<\/b>|Morning noise: nothing is given before 9:45/.test(await page.innerHTML('#scBody')),
+    'index: the morning-noise rule (nothing given before 9:45) is stated');
   const ixHeld = await page.evaluate(() => (S.ixList || []).filter(r => r.noise || /morning noise/.test(r.why || '')).map(r => [r.verdict, r.at, r.entry]));
-  check(ixHeld.every(([v, a, e]) => v === 'watch' || v === 'skip' || (a >= '10:00' && e > 0)),
-    `index: a setup confirmed in the morning noise is held (watch), dropped, or given from 10:00 (${ixHeld.length})`);
+  check(ixHeld.every(([v, a, e]) => v === 'watch' || v === 'skip' || (a >= '09:45' && e > 0)),
+    `index: a setup confirmed in the morning noise is held (watch), dropped, or given from 9:45 (${ixHeld.length})`);
   const segFits = await page.$eval('#scSeg', e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().height < 110);
   check(segFits, 'screener: eight segments fit in two rows on the phone');
   await shot('28c-index');
@@ -766,7 +766,7 @@ function check(ok, what) {
   check(obOk && /From the video/.test(obText) && /2-day high/.test(obText) && /Sector/.test(obText) && /9:15 volume/.test(obText) &&
     obRows.every(([v, e, sl, t1, st]) => ['trade', 'running', 'held', 'done', 'weak', 'noise', 'skip'].includes(v) && e > 0 && sl > 0 && t1 > 0 && st) &&
     obRows.every(([v, , , , , , g]) => v !== 'trade' || g !== 'avoid') &&
-    obRows.filter(([v]) => ['done', 'weak', 'noise'].includes(v)).every(x => /Alert sent|No alert/.test(x[5])) && /Morning noise \(12 Dec\)/.test(obText),
+    obRows.filter(([v]) => ['done', 'weak', 'noise'].includes(v)).every(x => /Alert sent|No alert/.test(x[5])) && /Morning noise \(12 Dec; 9:45/.test(obText),
     `2D High: each hit has entry, stop, T1, a status and (when done) whether an alert was sent (${obRows.length})`);
   await page.click('#obRunBt');
   const btOk = await page.waitForFunction(() => /Trades/.test((document.querySelector('.ob-tbl') || {}).textContent || ''), null, {timeout: 120000, polling: 1000})
@@ -774,8 +774,8 @@ function check(ok, what) {
   check(btOk && /Avg 1R/.test(await page.textContent('.ob-tbl')) && /Sector \+ vol, sells/.test(await page.textContent('.ob-tbl')) && /The desk goes by/.test(await page.textContent('.ob-bt')),
     '2D High: the backtest runs and shows trades, T1 hit %, average R and profit factor, with the variants');
   const obBt = await page.textContent('.ob-bt');
-  check(/Morning noise: \d+ of \d+ signals held to 10:00/.test(obBt) && /at 9:25 \(no 10:00 wait\)/.test(obBt),
-    '2D High: the backtest holds signals to 10:00 and compares with taking them at 9:25');
+  check(/Morning noise: \d+ of \d+ signals held to 9:45/.test(obBt) && /at 9:25 \(no 9:45 wait\)/.test(obBt),
+    '2D High: the backtest holds signals to 9:45 and compares with taking them at 9:25');
   await shot('28d-2dhigh');
   // a backtest card on every strategy: Best's record, and a Run button on Index, HTF-KLB, Retest ✓ and News
   const cards = {};

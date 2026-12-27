@@ -149,9 +149,9 @@ def follow(sig, today, now_ts=None, t1_r=None, final=False):
 
 
 def wait_noise(sig, today, now_ts=None):
-    """The morning-noise rule (given.after_noise): the 9:25 signal is held to 10:00 and given then only if it held,
-    from the 10:00 price, with T1 the same number of R away. Returns (signal to follow or None, state, why):
-    state "go" (given at 10:00), "hold" (before 10:00) or "skip"."""
+    """The morning-noise rule (given.after_noise): the 9:25 signal is held to 9:45 and given then only if it held,
+    from the 9:45 price, with T1 the same number of R away. Returns (signal to follow or None, state, why):
+    state "go" (given at 9:45), "hold" (before 9:45) or "skip"."""
     s = 1 if sig["side"] == "BUY" else -1
     risk0 = abs(sig["entry"] - sig["sl"]) or 1e-9
     closed = [b for b in today if now_ts is None or b["t"] + 300 <= now_ts]
@@ -248,7 +248,7 @@ FILTERED = "Sector + vol"
 MIN_N = 20                                     # trades a backtest row needs before the desk goes by it
 
 
-NO_WAIT = "Sector + vol, at 9:25 (no 10:00 wait)"
+NO_WAIT = "Sector + vol, at 9:25 (no 9:45 wait)"
 
 
 def stats(trades, early=None):
