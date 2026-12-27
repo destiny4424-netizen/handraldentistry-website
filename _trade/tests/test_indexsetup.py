@@ -167,7 +167,7 @@ class Grade(unittest.TestCase):
 
 class NoiseAreaFrom945(unittest.TestCase):
     """Owner, 27 Dec 2026: "Move noise-area momentum to 9:45 too". A close outside the noise area by the 9:40 candle
-    (closes 9:45) is taken at 9:45; before that nothing, and 9:40 / 9:50 closes aren't checks."""
+    (closes 9:45) is taken at 9:45; then every 15 minutes (10:00, 10:15 …); 9:50 / 9:55 closes aren't checks."""
     def run_day(self, jump_at):
         hist, px = history()
         path = []
@@ -183,6 +183,12 @@ class NoiseAreaFrom945(unittest.TestCase):
 
     def test_after_945_the_half_hours(self):
         self.assertEqual(self.run_day(7), ["10:00"])          # outside only from 9:50: next check is 10:00
+
+    def test_every_15_minutes(self):
+        """Owner, 27 Dec 2026: "Make it every 15 min after 9.45"."""
+        self.assertEqual(self.run_day(9), ["10:15"])          # outside from 10:00 candle (closes 10:05): 10:15
+        self.assertEqual(self.run_day(11), ["10:15"])         # the 10:10 candle closes at 10:15
+        self.assertEqual(self.run_day(12), ["10:30"])         # from the 10:15 candle (closes 10:20): 10:30
 
 
 if __name__ == "__main__":
