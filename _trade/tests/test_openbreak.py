@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -30,6 +31,22 @@ def daily(days, hi=100.0, lo=95.0, v=2_000_000, c=98.0):
 
 D0 = datetime(2026, 12, 7).date()             # Monday
 PREV = [D0 - timedelta(days=k) for k in (5, 4, 3)]   # Wed, Thu, Fri before
+
+
+
+def setUpModule():
+    """These tests check the hold-and-release logic on 10:00 times; the rule itself takes any cutoff. The live
+    cutoff (9:45 from 27 Dec 2026) is checked in test_given.Cutoff."""
+    global _pins
+    import given as _g
+    _pins = [mock.patch.object(_g, "QUIET_UNTIL", (10, 0)), mock.patch.object(_g, "QUIET_HM", "10:00")]
+    for p in _pins:
+        p.start()
+
+
+def tearDownModule():
+    for p in _pins:
+        p.stop()
 
 
 class Signal(unittest.TestCase):

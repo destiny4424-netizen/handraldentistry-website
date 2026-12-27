@@ -54,7 +54,7 @@ import newsplan                                         # noqa: E402
 import lookup                                           # noqa: E402
 from instruments import Instruments, KiteInstruments, MASTER_URL, KITE_MASTER_URL, public  # noqa: E402
 
-VERSION = "25 Dec 2026 · Gemini scanner found and removed; alert if another app uses the Dhan login"
+VERSION = "27 Dec 2026 · Morning noise ends at 9:45 (trades given from 9:45)"
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO = "--demo" in sys.argv or os.environ.get("MT_DEMO") == "1"
 CLOUD = os.environ.get("MT_CLOUD") == "1"
@@ -1247,7 +1247,7 @@ NOISE_HELD = {"day": None, "rows": []}                  # stock alerts held in t
 
 
 def noise_hold(kind, rows):
-    """Before 10:00 (given.QUIET_UNTIL) a stock alert is held, not sent: True. At 10:00 noise_release() sends the
+    """Before 9:45 (given.QUIET_UNTIL) a stock alert is held, not sent: True. At 9:45 noise_release() sends the
     ones that held through the noise (owner, 12 Dec 2026: "the trade should be given after morning noise is gone")."""
     t = now()
     if not given.noisy(t):
@@ -1267,7 +1267,7 @@ def noise_check(sym, side, entry, sl, t1, given_at, ts=None):
 
 
 def noise_release():
-    """From 10:00: the held stock alerts, each checked on the candles since it confirmed, sent if it held."""
+    """From 9:45: the held stock alerts, each checked on the candles since it confirmed, sent if it held."""
     t = now()
     if given.noisy(t) or not NOISE_HELD["rows"] or NOISE_HELD["day"] != t.strftime("%Y-%m-%d"):
         return
@@ -1344,7 +1344,7 @@ def retest_alert(rows, released=False):
         lines += [r["odds_line"]] if r.get("odds_line") else []
         lines += opt_lines([r], 1) if rows.index(r) < 3 else []
     if released:
-        lines.append("Held through the morning noise: given at 10:00 from the 10:00 price.")
+        lines.append(f"Held through the morning noise: given at {given.QUIET_HM} from the {given.QUIET_HM} price.")
     if live:
         lines.append(f"Not final: the candle closes at {rows[0].get('closes') or 'the next 15 minutes'}.")
     title = (f"Retest confirming now: {rows[0]['sym']}" if live else f"Retest confirmed: {rows[0]['sym']}") + \
@@ -1393,7 +1393,7 @@ def klb_alert(rows, released=False):
         lines += [r["odds_line"]] if r.get("odds_line") else []
         lines += opt_lines([r], 1) if i < 3 else []
     if released:
-        lines.append("Held through the morning noise: given at 10:00 from the 10:00 price.")
+        lines.append(f"Held through the morning noise: given at {given.QUIET_HM} from the {given.QUIET_HM} price.")
     title = f"HTF-KLB: {rows[0]['sym']}" + (f" +{len(rows) - 1} more" if len(rows) > 1 else "")
     ALERTS.notify("klb", title, "\n".join(lines), url=alert_url("klb", rows[0]["sym"]))
 
@@ -1825,7 +1825,7 @@ def best_once():
                       option_for=lambda sym, side, c: best_option(sym, side, c, c.get("key")), sector_of=sector_of, news_of=RADAR.score if RADAR else None,
                       news_trades=list(news_plans().values()) if RADAR else [])
     BEST["noise"] = bool(BEST.get("market")) and given.noisy(now())
-    if GIVEN and BEST.get("market") and not BEST["noise"]:   # what's on screen now is given (from 10:00): remembered and logged
+    if GIVEN and BEST.get("market") and not BEST["noise"]:   # what's on screen now is given (from 9:45): remembered and logged
         src = BEST.get("src") or {}
         GIVEN.sync([dict(r, src=src.get(f"{r['sym']}|{r['side']}") or []) for r in BEST["intraday"]], BEST.get("why"), ltp_of)
     merge_given()
@@ -2095,14 +2095,14 @@ def ob_alert_note(day, r):
     if r.get("weak"):
         return {"text": f"No alert: {r['weak']}"}
     if r.get("verdict") == "held":
-        return {"text": "Alert at 10:00 if it still holds (morning noise)"}
+        return {"text": f"Alert at {given.QUIET_HM} if it still holds (morning noise)"}
     if r.get("verdict") == "noise":
         return {"text": f"No alert: {r.get('noise') or 'did not hold through the morning noise'}"}
     start = (OPENB_SEEN.get("_from") or {}).get(day)
     if not start:
         return {"text": "No alert: the desk wasn't watching at 9:25 that day (it is now, on market days)"}
     if start > "10:15":
-        return {"text": f"No alert: the desk started watching at {start}, after the 10:00 entry"}
+        return {"text": f"No alert: the desk started watching at {start}, after the {given.QUIET_HM} entry"}
     return None
 
 
@@ -2135,12 +2135,12 @@ def openbreak_once(alert=False):
             ss = openbreak.sessions(bars)
             d = datetime.strptime(day, "%Y-%m-%d").date()
             td = ss.get(d) or []
-            w, nstate, nwhy = openbreak.wait_noise(sg, td, now_ts=t.timestamp())   # the morning noise: held to 10:00
+            w, nstate, nwhy = openbreak.wait_noise(sg, td, now_ts=t.timestamp())   # the morning noise: held to 9:45
             r = dict(w or sg, noise=nwhy)
             if w:
                 st = openbreak.follow(w, td, now_ts=t.timestamp())
             else:
-                st = {"status": "Held to 10:00 (morning noise)" if nstate == "hold" else "No trade: did not hold through the morning noise",
+                st = {"status": f"Held to {given.QUIET_HM} (morning noise)" if nstate == "hold" else "No trade: did not hold through the morning noise",
                       "r": None, "t1_at": None, "events": []}
             r.update(status=st["status"], r=st["r"], now_r=st.get("now_r"), t1_at=st["t1_at"],
                      events=[[datetime.fromtimestamp(a, IST).strftime("%H:%M"), x] for a, x in st["events"]],
@@ -2360,11 +2360,11 @@ def news_retest_alerts():
     if not (RADAR and ALERTS and MOVERS):
         return
     t, fresh = now(), time.time() - 20 * 60
-    if given.noisy(t):                                 # the morning noise: nothing before 10:00
+    if given.noisy(t):                                 # the morning noise: nothing before 9:45
         return
     day = t.strftime("%Y-%m-%d")
     cut = given.quiet_cut(t.date())
-    if fresh < cut:                                    # 10:00–10:20: the ones that confirmed in the noise too
+    if fresh < cut:                                    # 9:45–10:05: the ones that confirmed in the noise too
         fresh = min(fresh, cut - 6 * 3600)
     new = []
     for x in news_plans().values():
@@ -2400,7 +2400,7 @@ def news_retest_alerts():
         if x.get("odds_line"):
             lines.append(x["odds_line"])
         if x.get("noise"):
-            lines.append("   Held through the morning noise: given at 10:00 from the 10:00 price.")
+            lines.append(f"   Held through the morning noise: given at {given.QUIET_HM} from the {given.QUIET_HM} price.")
     ALERTS.notify("retest", f"Retest confirmed (news): {new[0]['sym']}" + (f" +{len(new) - 1} more" if len(new) > 1 else ""),
                   "\n".join(lines), url=alert_url("news", new[0]["sym"]))
 

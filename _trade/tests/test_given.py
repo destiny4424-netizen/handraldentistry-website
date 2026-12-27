@@ -151,5 +151,16 @@ class Why(unittest.TestCase):
         self.assertIn("SL hit", v["why"]["INDIGO|BUY"])
 
 
+class Cutoff(unittest.TestCase):
+    """Owner, 27 Dec 2026: "cut morning noise to 9:45 ... let scanner provide trade from 9:45 not 10"."""
+    def test_trades_given_from_9_45(self):
+        import given as g
+        from datetime import datetime as dt
+        self.assertEqual((g.QUIET_UNTIL, g.QUIET_HM), ((9, 45), "9:45"))
+        self.assertTrue(g.noisy(dt(2026, 12, 28, 9, 44)))
+        self.assertFalse(g.noisy(dt(2026, 12, 28, 9, 45)))
+        self.assertEqual(dt.fromtimestamp(g.quiet_cut(dt(2026, 12, 28).date()), g.IST).strftime("%H:%M"), "09:45")
+
+
 if __name__ == "__main__":
     unittest.main()
