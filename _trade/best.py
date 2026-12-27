@@ -152,7 +152,7 @@ def candidates(view, klb, retest_rows, news_trades=(), why=None):
     except ImportError:
         pass
     for r in (klb or {}).get("rows") or []:
-        if r.get("signal") and r.get("entry") and not r.get("chased"):
+        if r.get("signal") and r.get("entry") and not r.get("chased") and r.get("pick"):   # pick: one of the day's best 4 a side (movers.pick_klb)
             r = dict(r, band_weak=any(lo <= (r.get("score") or 0) < hi for lo, hi in weak))
             add(intra, {"sym": r["sym"], "key": r.get("key"), "side": r["side"], "entry": r["entry"], "sl": r["sl"],
                         "t1": r["tgt"], "t2": _t2(r["entry"], r["tgt"]), "src": ["klb"], "base": r.get("score") or 0,

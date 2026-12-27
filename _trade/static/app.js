@@ -2050,8 +2050,10 @@ function renderKlbScan(el) {
   if (!v) { el.innerHTML = '<div class="muted small">Loading…</div>'; return; }
   if (v.error) { el.innerHTML = `<div class="badbox">${esc(v.error)}</div>`; return; }
   const all = v.rows || [], sig = all.filter(r => r.signal), only = pref('klbSigOnly', false), showAll = pref('klbAll', false);
-  const best = all.filter(r => (r.score || 0) >= 50);
-  const rows = (only ? sig : all).filter(r => showAll || (r.score || 0) >= 50), o = v.opts || {};
+  const best = all.filter(r => (r.score || 0) >= 50), picks = all.filter(r => r.pick), pk = v.picks || {}, everything = pref('klbEvery', false);
+  // Owner, 27 Dec 2026: only the day's 3-4 best a side. The picks are the list; the rest only on request.
+  const rows = everything ? (only ? sig : all).filter(r => showAll || (r.score || 0) >= 50)
+    : picks.slice().sort((a, b) => a.side.localeCompare(b.side) || a.pick - b.pick), o = v.opts || {};
   S.klbList = rows;
   const day = v.day ? new Date(v.day + 'T00:00').toLocaleDateString('en-IN', {weekday: 'short', day: 'numeric', month: 'short'}) : '';
   const res = r => r.status === 'OPEN' ? '<span class="sc-st up">open</span>'
@@ -2059,23 +2061,27 @@ function renderKlbScan(el) {
   const chk = r => (r.checks || []).length ? `<div class="klb-chk">${r.checks.map(x => `<span class="${x.ok === null ? 'muted' : x.ok ? 'up' : 'down'}">${x.ok === null ? '·' : x.ok ? '✓' : '✗'} ${esc(x.name)}</span>`).join('')}</div>` : '';
   el.innerHTML = `<div class="muted small sc-head">${v.stocks ? `${v.stocks} F&amp;O stocks${v.thin ? `, ${v.thin} left out for low volume` : ''} · ` : ''}15m chart, 1h key levels · ${day}${v.at ? ` · checked ${esc(v.at)}, every 15 min` : ''}${v.job ? ` · ${esc(v.job)}` : ''}</div>
     ${sectorsHtml(v.sectors)}
-    <div class="klb-sum"><span><b>${best.length}</b> scoring 50+ of ${all.length}</span><span><b class="${sig.length ? 'up' : ''}">${sig.length}</b> signal${sig.length === 1 ? '' : 's'}</span>
-      <button class="chip-toggle ${only ? 'on' : ''}" id="klbOnly">Signals only</button><button class="chip-toggle ${showAll ? 'on' : ''}" id="klbAllBtn">Show all</button></div>
+    <div class="klb-sum"><span>Today's picks: <b class="up">${pk.BUY || 0}</b>/${pk.max || 4} buys · <b class="down">${pk.SELL || 0}</b>/${pk.max || 4} sells</span>
+      <span class="muted">${sig.length} signal${sig.length === 1 ? '' : 's'} · ${best.length} scoring 50+ of ${all.length}</span>
+      <button class="chip-toggle ${everything ? 'on' : ''}" id="klbEvery">All signals</button>
+      ${everything ? `<button class="chip-toggle ${only ? 'on' : ''}" id="klbOnly">Signals only</button><button class="chip-toggle ${showAll ? 'on' : ''}" id="klbAllBtn">Show all</button>` : ''}</div>
     ${(v.track || []).some(b => b.n) ? `<div class="klb-track">Track record, last ${v.sessions || ''} sessions (1R profit before 1R loss, same day):
       ${v.track.map(b => `<span><b>${esc(b.band)}</b> ${b.n ? `<b class="${b.pct >= 55 ? 'up' : b.pct < 45 ? 'down' : ''}">${b.pct}%</b> of ${b.n}` : '–'}</span>`).join('')}</div>` : ''}
     ${rows.length ? `<div class="list sc-list">${rows.map((r, i) => `<div class="item sc-row" data-kli="${i}" data-sym="${esc(r.sym)}"${r.signal ? ' data-ok' : ''}>
-      <div class="sc-top">${scoreBadge(r.score)}<b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${r.strong ? '<span class="pill klb-strong">★ Strong</span>' : ''}${r.chased ? '<span class="pill warn">chased</span>' : ''}<span class="muted small">${esc(r.at)}${r.rvol ? ` · ${r.rvol}× vol today` : ''}</span>
+      <div class="sc-top">${scoreBadge(r.score)}<b>${esc(r.sym)}</b> <span class="pill ${r.side === 'BUY' ? 'buy' : 'sell'}">${r.side}</span>${r.pick ? `<span class="pill klb-strong">Pick ${r.pick}/${pk.max || 4}</span>` : ''}${r.strong ? '<span class="pill klb-strong">★ Strong</span>' : ''}${r.chased ? '<span class="pill warn">chased</span>' : ''}<span class="muted small">${esc(r.at)}${r.rvol ? ` · ${r.rvol}× vol today` : ''}</span>
         ${r.signal ? res(r) : '<span class="sc-st">crossed</span>'}</div>
       ${r.signal ? `<div class="sc-lv"><span>Entry <b>${px(r.entry)}</b></span><span>SL <b class="down">${px(r.sl)}</b></span><span>TP <b class="up">${px(r.tgt)}</b></span><span>1:${r.rr}</span></div>`
         : `<div class="sc-lv"><span>Closed <b>${px(r.close)}</b> ${r.side === 'BUY' ? 'above the green' : 'below the red'} line <b class="${r.side === 'BUY' ? 'up' : 'down'}">${px(r.level)}</b></span></div>
            <div class="muted small">Not a signal: ${esc(r.why || '')}</div>`}${chk(r)}</div>`).join('')}</div>`
-      : `<div class="muted small sc-empty">${only ? 'No HTF-KLB signals today yet.' : all.length ? `No crossing scores 50+ yet (${all.length} lower ones: tap Show all).` : 'No stock has crossed its green or red line today yet.'}</div>`}
+      : `<div class="muted small sc-empty">${!everything ? `No pick yet today: a signal scoring ${pk.min_score || 60}+ becomes one (at most ${pk.max || 4} a side). Tap All signals to see the rest.` : only ? 'No HTF-KLB signals today yet.' : all.length ? `No crossing scores 50+ yet (${all.length} lower ones: tap Show all).` : 'No stock has crossed its green or red line today yet.'}</div>`}
     <div class="muted small sc-day">Good-volume stocks only (₹${(v.liq || {}).min_turnover_cr || 200} cr and ${(v.liq || {}).min_avg_lakh || 5} lakh shares a day on average, today at ${(v.liq || {}).min_rvol || 0.8}× the usual pace or more), each stock once a day.
       A crossing = a 15-minute candle closing beyond the previous 1-hour candle's high (green) or low (red).
-      A signal = your rules, the same as the HTF-KLB bot: a candle about to cross the line (within 0.3%) or just past it (3 candles at most), then the next candle wholly clear of the line (its low above the green line; its high below the red); entry at its close, SL its low (high), target 1:2, at 1:1 the SL moves to cost, out at 3:15; a stop under 0.1% or over 1.5% away is skipped; entries until 2:30 PM, one a side a stock a day; results after 0.0472% costs a side. New signals ring your phone.
+      A signal = your rules, the same as the HTF-KLB bot: a candle about to cross the line (within 0.3%) or just past it (3 candles at most), then the next candle wholly clear of the line (its low above the green line; its high below the red); entry at its close, SL its low (high), target 1:2, at 1:1 the SL moves to cost, out at 3:15; a stop under 0.1% or over 1.5% away is skipped; entries until 2:30 PM, one a side a stock a day; results after 0.0472% costs a side. New picks ring your phone.
+      Picks: at most ${pk.max || 4} buys and ${pk.max || 4} sells a day, in the order they come, each a signal scoring ${pk.min_score || 60}+ and not already 1R past its entry. Only picks ring your phone and go to ★ Best.
       Score (0–100) ranks them: signal 20, breakout volume 20 (1× → 3×), with NIFTY 15, daily trend 15, strong close 10, sector moving the same way 10, VWAP 7, before 2 PM 3; the track record shows how each band did. ★ Strong = a signal that also passes the intraday checks: breakout candle volume 1.5× the usual for that time, on the right side of VWAP, with NIFTY's direction, before 2 PM, and not already 1R past the entry. (The chart's own HTF-KLB panel and its ⚙ inputs are the indicator, not this list.)</div>`;
-  $('#klbOnly').onclick = () => { setPref('klbSigOnly', !only); renderScreener(); };
-  $('#klbAllBtn').onclick = () => { setPref('klbAll', !showAll); renderScreener(); };
+  $('#klbEvery').onclick = () => { setPref('klbEvery', !everything); renderScreener(); };
+  if ($('#klbOnly')) $('#klbOnly').onclick = () => { setPref('klbSigOnly', !only); renderScreener(); };
+  if ($('#klbAllBtn')) $('#klbAllBtn').onclick = () => { setPref('klbAll', !showAll); renderScreener(); };
 }
 // Sector rotation: today's sectors strongest first, and the best setup in the 3 strongest (buy) / 3 weakest (sell)
 function sectorsHtml(sx) {
