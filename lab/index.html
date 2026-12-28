@@ -599,7 +599,7 @@ const need = (v, msg) => { if (!v) throw new Error(msg); return v; };
 // ════════════════════════════════════════════════════════════════════════
 const WORK = ['Crown', 'Bridge', 'Veneer', 'Inlay / onlay', 'Implant crown', 'Denture', 'Clear aligners', 'Retainer', 'Night guard', 'Surgical guide', 'Study model'];
 const MATERIAL = ['Zirconia', 'E.max', 'PFM', 'Metal', 'PMMA (temporary)', 'Acrylic'];
-const ST = { scanned: ['To send', 'arrived'], sent: ['At lab', 'booked'], remake: ['Sent back', 'due'], received: ['Ready to fit', 'done'], fitted: ['Fitted', 'paid'], cancelled: ['Cancelled', 'cancelled'] };
+const ST = { scanned: ['To send', 'arrived'], sent: ['At lab', 'booked'], remake: ['Sent back', 'due'], received: ['Ready to fit', 'done'], fitted: ['Cementation done', 'paid'], cancelled: ['Cancelled', 'cancelled'] };
 const DAYS = 7;   // usual days at the lab, until the lab has its own number
 const patientOf = x => get('patients', x.patientId);
 const nameOf = x => (patientOf(x) || {}).name || x.patient || '';
@@ -627,7 +627,7 @@ function followUp(x) {
   if (isLate(x)) return 'Late: was due ' + fmtDate(x.dueDate);
   if (atLab(x) && x.dueDate === t) return 'Due back today';
   if (x.status === 'scanned') return 'Scanned, not sent to the lab yet';
-  if (x.status === 'received') return x.fitDate === t ? 'Fitting today' : visit(x) ? '' : x.fitDate ? 'Fitting was ' + fmtDate(x.fitDate) + ': mark it fitted or give a new date' : 'Arrived: book the fitting';
+  if (x.status === 'received') return x.fitDate === t ? 'Fitting today' : visit(x) ? '' : x.fitDate ? 'Fitting was ' + fmtDate(x.fitDate) + ': mark cementation done or give a new date' : 'Arrived: cementation pending';
   return '';
 }
 VIEWS.home = () => {
@@ -667,13 +667,13 @@ function when(x) {
   if (x.status === 'scanned') return 'Scanned ' + fmtDate(x.scanDate);
   if (atLab(x)) return [x.sentDate && 'Sent ' + fmtDate(x.sentDate), x.dueDate && 'due ' + fmtDate(x.dueDate)].filter(Boolean).join(' · ');
   if (x.status === 'received') return 'Received ' + fmtDate(x.receivedDate) + (visit(x) ? ' · fitting ' + visit(x) : '');
-  return x.status === 'fitted' ? 'Fitted ' + fmtDate(x.fittedDate) : 'Cancelled';
+  return x.status === 'fitted' ? 'Cementation done ' + fmtDate(x.fittedDate) : 'Cancelled';
 }
 function row(x, note) {
   const st = ST[x.status] || ST.scanned, late = isLate(x), id = esc(x.id);
-  const btn = (s, l) => `<button class="btn sm soft" onclick="event.stopPropagation();setCase('${id}','${s}')">${l}</button>`;
+  const btn = (s, l, c = 'soft') => `<button class="btn sm ${c}" onclick="event.stopPropagation();setCase('${id}','${s}')">${l}</button>`;
   const next = x.status === 'scanned' ? btn('sent', 'Mark sent') : atLab(x) ? btn('received', 'Received')
-    : x.status === 'received' ? (x.fitDate ? btn('fitted', 'Fitted') : `<button class="btn sm" onclick="event.stopPropagation();bookFit('${id}')">Book fitting</button>`) : '';
+    : x.status === 'received' ? btn('fitted', 'Cementation done', '') : '';
   return `<div class="row tap" onclick="openCase('${id}')"><div class="rmain"><b>${esc(nameOf(x))}</b>
     <small>${[what(x), esc(labOf(x).name), x.caseNo ? '#' + esc(x.caseNo) : ''].filter(Boolean).join(' · ')}</small>
     <small style="white-space:normal;${note ? 'color:var(--ink);font-weight:600' : ''}">${note || when(x)}</small></div>
@@ -708,7 +708,7 @@ function openCase(id) {
   sheet(nameOf(x), `
     <dl class="kv" style="margin-bottom:16px">${kv('Work', what(x))}${kv('Shade', esc(x.shade))}${kv('Material', esc(x.material))}${kv('Lab', esc(lab.name))}${kv('Case number', esc(x.caseNo))}
       ${kv('Scanned', fmtDate(x.scanDate))}${kv('Sent', fmtDate(x.sentDate))}${kv('Due back', x.dueDate ? fmtDate(x.dueDate) + (isLate(x) ? ' <span class="tag due">Late</span>' : '') : '')}${kv('Received', fmtDate(x.receivedDate))}
-      ${kv('Fitting visit', x.fitDate ? fmtDate(x.fitDate) + (x.fitTime ? ', ' + fmtTime(x.fitTime) : '') : '')}${kv('Fitted', fmtDate(x.fittedDate))}${kv('Doctor', esc(x.doctor))}${kv('Clinic', clinicTag(x.clinic))}${kv('Notes', esc(x.notes))}</dl>
+      ${kv('Fitting visit', x.fitDate ? fmtDate(x.fitDate) + (x.fitTime ? ', ' + fmtTime(x.fitTime) : '') : '')}${kv('Cementation done', fmtDate(x.fittedDate))}${kv('Doctor', esc(x.doctor))}${kv('Clinic', clinicTag(x.clinic))}${kv('Notes', esc(x.notes))}</dl>
     <div class="pills" style="margin-bottom:16px">${Object.entries(ST).map(([k, l]) => `<button class="pill ${x.status === k ? 'on' : ''}" onclick="closeSheet();setCase('${i}','${k}')">${k === 'remake' ? 'Sent back to lab' : l[0]}</button>`).join('')}</div>
     <div style="display:grid;gap:10px">
       ${/^https:\/\/helios\.sifary\.com\//.test(x.link || '') ? `<a class="btn ghost" target="_blank" rel="noopener" href="${esc(x.link)}">${icon('lab')}Open the scan in Helios</a>` : ''}
@@ -894,7 +894,7 @@ function csvText() {
   const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const rows = all('cases').sort((a, b) => String(a.scanDate).localeCompare(b.scanDate)).map(x => [nameOf(x), phoneOf(x), CLINICS[x.clinic], x.doctor, x.work, x.tooth, x.shade, x.material, labOf(x).name, x.caseNo,
     (ST[x.status] || [''])[0], x.scanDate, x.sentDate, x.dueDate, x.receivedDate, x.fitDate, x.fittedDate, x.notes]);
-  return '\ufeff' + [['Patient', 'Phone', 'Clinic', 'Doctor', 'Work', 'Tooth', 'Shade', 'Material', 'Lab', 'Case number', 'Status', 'Scanned', 'Sent', 'Due', 'Received', 'Fitting visit', 'Fitted', 'Notes'], ...rows].map(r => r.map(cell).join(',')).join('\r\n');
+  return '\ufeff' + [['Patient', 'Phone', 'Clinic', 'Doctor', 'Work', 'Tooth', 'Shade', 'Material', 'Lab', 'Case number', 'Status', 'Scanned', 'Sent', 'Due', 'Received', 'Fitting visit', 'Cementation done', 'Notes'], ...rows].map(r => r.map(cell).join(',')).join('\r\n');
 }
 function exportCsv() { download(new Blob([csvText()], { type: 'text/csv' }), `lab-cases-${today()}.csv`); }
 
