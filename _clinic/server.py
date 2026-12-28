@@ -8,6 +8,10 @@ same records. Standard library only; runs behind Caddy, which adds HTTPS.
 The app at https://handraldentistry.com/clinic/ talks to it with:
   POST /api/login            {username, password}            -> {token, user}
   POST /api/logout
+  POST /api/face/login-options, /api/face/login         sign in with Face ID / fingerprint (faceid.py)
+  POST /api/face/register-options, /api/face/register   turn it on (signed in, or with a one-time link)
+  GET  /api/face, POST /api/face/remove                 my phones / remove one
+  POST /api/face/link        one-time set-up link for a login (doctor)
   GET  /api/me
   GET  /api/changes?since=N  records changed after revision N
   POST /api/save             {changes: [{col, id, data, deleted}]}
@@ -77,6 +81,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import assistant  # noqa: E402
+import faceid  # noqa: E402
 
 DB_PATH = os.environ.get("CLINIC_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "clinic.db"))
 HOST = os.environ.get("CLINIC_HOST", "127.0.0.1")
@@ -95,6 +100,8 @@ MAX_BODY = 25 * 1024 * 1024
 MAX_FILE = 15 * 1024 * 1024
 SESSION_DAYS = 120
 AI_MODEL = os.environ.get("CLINIC_AI_MODEL", "claude-sonnet-5-5")
+
+FACE_ORIGINS = frozenset(ORIGINS)  # Face ID works only on the clinic app's own address
 
 _lock = threading.RLock()
 _fails = {}  # ip -> [timestamps of failed logins]
@@ -132,7 +139,7 @@ def init_db():
       id TEXT PRIMARY KEY, mime TEXT NOT NULL, body BLOB NOT NULL, size INTEGER,
       created REAL NOT NULL, by TEXT);
     CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
-    """)
+    """ + faceid.SCHEMA)
     pw = os.environ.get("CLINIC_ADMIN_PASSWORD", "")
     if pw and not con.execute("SELECT 1 FROM users LIMIT 1").fetchone():
         con.execute("INSERT INTO users(username,name,role,pw,created) VALUES(?,?,?,?,?)",
@@ -285,26 +292,132 @@ class Handler(BaseHTTPRequestHandler):
 
 
 # ── Handlers ────────────────────────────────────────────────────────────────
-def login(h, con, q):
-    ip = h.client_ip()
+def check_tries(ip):
     now = time.time()
     with _lock:
         recent = [t for t in _fails.get(ip, []) if t > now - 900]
         _fails[ip] = recent
     if len(recent) >= 10:
         raise ApiError(429, "Too many wrong tries. Wait 15 minutes and try again.")
-    b = h.read_json()
-    u = con.execute("SELECT * FROM users WHERE username=?", ((b.get("username") or "").strip(),)).fetchone()
-    if not u or not u["active"] or not check_pw(b.get("password") or "", u["pw"]):
-        with _lock:
-            _fails.setdefault(ip, []).append(now)
-        time.sleep(0.5)
-        raise ApiError(401, "Wrong username or password")
-    tok = secrets.token_urlsafe(32)
+
+
+def wrong_try(ip):
+    with _lock:
+        _fails.setdefault(ip, []).append(time.time())
+    time.sleep(0.5)
+
+
+def new_session(h, con, u):
+    tok, now = secrets.token_urlsafe(32), time.time()
     con.execute("INSERT INTO sessions(token,user_id,created,seen,agent) VALUES(?,?,?,?,?)",
                 (token_key(tok), u["id"], now, now, (h.headers.get("User-Agent") or "")[:200]))
     con.commit()
-    h.send_json(200, {"token": tok, "user": user_public(u)})
+    return {"token": tok, "user": user_public(u)}
+
+
+def login(h, con, q):
+    ip = h.client_ip()
+    check_tries(ip)
+    b = h.read_json()
+    u = con.execute("SELECT * FROM users WHERE username=?", ((b.get("username") or "").strip(),)).fetchone()
+    if not u or not u["active"] or not check_pw(b.get("password") or "", u["pw"]):
+        wrong_try(ip)
+        raise ApiError(401, "Wrong username or password")
+    h.send_json(200, new_session(h, con, u))
+
+
+# Face ID (faceid.py). Refusals are 400, never 401: the app signs out on 401.
+def face_site(h):
+    """(rp id, origin) of the page asking."""
+    origin = (h.headers.get("Origin") or "").rstrip("/")
+    if origin not in FACE_ORIGINS:
+        raise ApiError(400, "Open the clinic app at handraldentistry.com/clinic to use Face ID")
+    if not faceid.available():
+        raise ApiError(503, "Face ID is still being installed on the clinic server. Try again in 10 minutes.")
+    return re.sub(r"^www\.", "", urlparse(origin).hostname or ""), origin
+
+
+def face_who(h, con, b):
+    """Who is turning Face ID on: the holder of a one-time link, or whoever is signed in."""
+    if not b.get("link"):
+        return h.auth(con)
+    check_tries(h.client_ip())
+    try:
+        return faceid.link_user(con, b["link"])
+    except faceid.FaceError as e:
+        wrong_try(h.client_ip())
+        raise ApiError(400, str(e))
+
+
+def face_register_options(h, con, q):
+    b = h.read_json()
+    rp, _ = face_site(h)
+    u = face_who(h, con, b)
+    h.send_json(200, {"options": faceid.register_options(con, u, rp), "name": u["name"]})
+
+
+def face_register(h, con, q):
+    b = h.read_json()
+    rp, origin = face_site(h)
+    u = face_who(h, con, b)
+    try:
+        faceid.register(con, u, b, rp, origin)
+    except faceid.FaceError as e:
+        con.rollback()
+        raise ApiError(400, str(e))
+    if not b.get("link"):
+        con.commit()
+        return h.send_json(200, {"ok": True})
+    # Works once, even if opened on two phones at the same moment
+    if not con.execute("DELETE FROM face_links WHERE hash=?", (faceid._hash(b["link"]),)).rowcount:
+        con.rollback()
+        raise ApiError(400, "This link has already been used. Ask the doctor for a new one.")
+    h.send_json(200, new_session(h, con, u))
+
+
+def face_login_options(h, con, q):
+    h.read_json()
+    h.send_json(200, {"options": faceid.login_options(face_site(h)[0])})
+
+
+def face_login(h, con, q):
+    b = h.read_json()
+    rp, origin = face_site(h)
+    check_tries(h.client_ip())
+    try:
+        u = faceid.check_login(con, b, rp, origin)
+    except faceid.FaceError as e:
+        con.rollback()
+        wrong_try(h.client_ip())
+        raise ApiError(400, str(e))
+    h.send_json(200, new_session(h, con, u))
+
+
+def face_list(h, con, q):
+    h.send_json(200, {"devices": faceid.devices(con, h.auth(con)["id"])})
+
+
+def face_remove(h, con, q):
+    """Remove one of my phones. Every other phone signed in with this login is signed out too."""
+    u = h.auth(con)
+    b = h.read_json()
+    if con.execute("DELETE FROM passkeys WHERE id=? AND user_id=?", (str(b.get("id")), u["id"])).rowcount:
+        con.execute("DELETE FROM sessions WHERE user_id=? AND token<>?",
+                    (u["id"], token_key(h.headers.get("Authorization", "")[7:])))
+    con.commit()
+    face_list(h, con, q)
+
+
+def face_link(h, con, q):
+    h.auth(con, admin=True)
+    try:
+        uid = int(h.read_json().get("id") or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    r = con.execute("SELECT * FROM users WHERE id=? AND active=1", (uid,)).fetchone()
+    if not r:
+        raise ApiError(404, "No such login")
+    h.send_json(200, {"key": faceid.make_link(con, r["id"]), "name": r["name"], "hours": faceid.LINK_HOURS})
 
 
 def logout(h, con, q):
@@ -428,7 +541,8 @@ def users_save(h, con, q):
         con.execute("UPDATE users SET name=?, role=?, active=? WHERE id=?",
                     (name or r["name"], role, active, r["id"]))
         if not active:
-            con.execute("DELETE FROM sessions WHERE user_id=?", (r["id"],))
+            for t in ("sessions", "passkeys", "face_links"):
+                con.execute("DELETE FROM %s WHERE user_id=?" % t, (r["id"],))
         if b.get("password"):
             set_password(con, r["id"], b["password"])
     else:
@@ -436,7 +550,7 @@ def users_save(h, con, q):
             raise ApiError(400, "Give a name and a username of 3-30 letters or numbers")
         if con.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
             raise ApiError(400, "That username is taken")
-        pw = b.get("password") or ""
+        pw = b.get("password") or secrets.token_urlsafe(24)  # none given: Face ID only
         if len(pw) < 6:
             raise ApiError(400, "Password must be at least 6 characters")
         con.execute("INSERT INTO users(username,name,role,pw,created) VALUES(?,?,?,?,?)",
@@ -1275,6 +1389,13 @@ ROUTES = {
     ("POST", "/api/assistant/reply"): assistant_reply,
     ("POST", "/api/login"): login,
     ("POST", "/api/logout"): logout,
+    ("POST", "/api/face/login-options"): face_login_options,
+    ("POST", "/api/face/login"): face_login,
+    ("POST", "/api/face/register-options"): face_register_options,
+    ("POST", "/api/face/register"): face_register,
+    ("GET", "/api/face"): face_list,
+    ("POST", "/api/face/remove"): face_remove,
+    ("POST", "/api/face/link"): face_link,
     ("GET", "/api/me"): me,
     ("GET", "/api/changes"): changes,
     ("POST", "/api/save"): save,
@@ -1321,6 +1442,16 @@ def main():
                         (sys.argv[2], "Dr. R.K. Handral", "admin", hash_pw(pw), time.time()))
         con.commit()
         print("Password set for", sys.argv[2])
+        return
+    if len(sys.argv) >= 3 and sys.argv[1] == "face-link":
+        # face-link <username>: a one-time link to turn on Face ID without a password
+        init_db()
+        con = db()
+        r = con.execute("SELECT id FROM users WHERE username=? AND active=1", (sys.argv[2],)).fetchone()
+        if not r:
+            sys.exit("No such login: " + sys.argv[2])
+        print("\nOpen this on the phone within %d hours (works once):\n\n  https://handraldentistry.com/clinic/#face=%s\n"
+              % (faceid.LINK_HOURS, faceid.make_link(con, r["id"])))
         return
     init_db()
     init_ortho_db()

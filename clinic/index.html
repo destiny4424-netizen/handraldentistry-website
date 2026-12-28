@@ -274,9 +274,11 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
     <h1>Handral Clinic</h1>
     <p class="sub">Sign in to see patients, appointments and bills on any device.</p>
     <div class="login-err hidden" id="loginErr"></div>
+    <button class="btn block hidden" id="faceBtn" type="button" onclick="faceLogin()" style="min-height:56px;font-size:17px">Sign in with Face ID</button>
+    <details id="pwBox" open><summary class="hidden" style="cursor:pointer;margin:18px 0 12px;font-size:14px;color:var(--muted)">Use a password instead</summary>
     <label class="f"><span>Username</span><input id="lgUser" name="username" autocomplete="username" autocapitalize="none" required/></label>
     <label class="f"><span>Password</span><input id="lgPass" name="password" type="password" autocomplete="current-password" required/></label>
-    <button class="btn block" id="lgBtn" type="submit">Sign in</button>
+    <button class="btn block" id="lgBtn" type="submit">Sign in</button></details>
     <details style="margin-top:18px;font-size:13.5px;color:var(--muted)">
       <summary style="cursor:pointer">Server address</summary>
       <input id="lgServer" style="margin-top:8px" placeholder="https://clinicapi.handraldentistry.com"/>
@@ -519,6 +521,94 @@ $('#loginForm').onsubmit = async e => {
   $('#lgBtn').disabled = false; $('#lgBtn').textContent = 'Sign in';
 };
 
+// Face ID / fingerprint (passkeys). They need a real web address, not an IP number.
+const FACE_OK = !!(window.PublicKeyCredential && navigator.credentials && !/^[\d.]+$/.test(location.hostname));
+const FACE = /Android/.test(navigator.userAgent) ? 'fingerprint' : /iPhone|iPad|Mac/.test(navigator.userAgent) ? 'Face ID' : 'Face ID or fingerprint';
+const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+let faceKey = (location.hash.match(/^#face=([\w-]+)/) || [])[1] || '';
+if (faceKey) history.replaceState(null, '', location.pathname);   // a one-time link: keep it out of the history
+if (FACE_OK) {
+  $('#faceBtn').classList.remove('hidden'); $('#faceBtn').textContent = 'Sign in with ' + FACE;
+  $('#pwBox').open = false; $('#pwBox summary').classList.remove('hidden');
+}
+const faceStop = e => e.name === 'NotAllowedError' || e.name === 'AbortError';
+function loginError(t) { $('#loginErr').textContent = t; $('#loginErr').classList.remove('hidden'); }
+async function faceLogin() {
+  $('#faceBtn').disabled = true; $('#loginErr').classList.add('hidden');
+  try {
+    const { options: o } = await api('/api/face/login-options', { json: {} });
+    o.challenge = unb64u(o.challenge);
+    const c = await navigator.credentials.get({ publicKey: o }), r = c.response;
+    const s = await api('/api/face/login', { json: { id: c.id, clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.authenticatorData), signature: b64u(r.signature) } });
+    TOKEN = s.token; localStorage.setItem('hd_token', TOKEN); localStorage.setItem('hd_face', '1');
+    await start();
+  } catch (e) { loginError(faceStop(e) ? `Not signed in. If ${FACE} is not set up on this phone yet, ask the doctor for a set-up link.` : e.message); }
+  $('#faceBtn').disabled = false;
+}
+async function faceRegister(link) {
+  const { options: o } = await api('/api/face/register-options', { json: { link } });
+  o.challenge = unb64u(o.challenge); o.user.id = unb64u(o.user.id); o.excludeCredentials.forEach(x => x.id = unb64u(x.id));
+  const c = await navigator.credentials.create({ publicKey: o });
+  const name = (navigator.userAgent.match(/iPhone|iPad|Android|Macintosh|Windows/) || ['Device'])[0].replace('Macintosh', 'Mac');
+  const r = await api('/api/face/register', { json: { link, name, clientDataJSON: b64u(c.response.clientDataJSON), attestationObject: b64u(c.response.attestationObject) } });
+  localStorage.setItem('hd_face', '1');
+  return r;
+}
+const faceDone = () => sheet(FACE + ' is on', `<p style="margin-bottom:16px">From now on this phone signs in with ${FACE}. No password needed.</p>
+  ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? '' : `<p class="muted" style="margin-bottom:16px">To open it like an app: tap ${/iPhone|iPad/.test(navigator.userAgent) ? '<b>Share</b>' : 'the browser menu'}, then <b>Add to Home Screen</b>. The first time you open that icon, tap <b>Sign in with ${FACE}</b>.</p>`}
+  <button class="btn block" onclick="closeSheet()">OK</button>`);
+async function faceTurnOn(btn) {
+  btn.disabled = true;
+  try { await faceRegister(); closeSheet(); if (curView() === 'settings') render(); faceDone(); }
+  catch (e) {
+    btn.disabled = false;
+    if (e.name === 'InvalidStateError') { localStorage.setItem('hd_face', '1'); closeSheet(); toast(FACE + ' is already set up on this phone'); }
+    else toast(faceStop(e) ? 'Not turned on. Try again.' : e.message);
+  }
+}
+// Offered once on each phone that is signed in without it
+async function faceOffer() {
+  if (!FACE_OK || localStorage.getItem('hd_face') || localStorage.getItem('hd_face_asked')) return;
+  if (!await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false) || $('#sheetRoot').innerHTML) return;
+  localStorage.setItem('hd_face_asked', '1');
+  sheet(`Use ${FACE}?`, `<p style="margin-bottom:16px">Sign in as <b>${esc(S.me.name)}</b> with ${FACE} on this phone, without a password. Turn it on only on your own phone, not one that others unlock.</p>
+    <button class="btn block" onclick="faceTurnOn(this)">Turn on ${FACE}</button>
+    <button class="btn ghost block" style="margin-top:10px" onclick="closeSheet()">Not now</button>`);
+}
+// Opened from a one-time set-up link
+function faceWelcome() {
+  $('#login').classList.remove('hidden'); $('#pwBox').classList.add('hidden');
+  $('#loginForm .sub').textContent = FACE_OK ? `Set up ${FACE} on this phone. You will not need a password.` : 'This browser cannot use Face ID. Open the link in Safari or Chrome.';
+  const b = $('#faceBtn'); b.classList.toggle('hidden', !FACE_OK); b.textContent = 'Set up ' + FACE;
+  b.onclick = async () => {
+    b.disabled = true; $('#loginErr').classList.add('hidden');
+    try {
+      const r = await faceRegister(faceKey); faceKey = '';
+      TOKEN = r.token; localStorage.setItem('hd_token', TOKEN); await start(); faceDone();
+    } catch (e) { loginError(e.name === 'InvalidStateError' ? `${FACE} is already set up on this phone. Open the clinic app and tap Sign in with ${FACE}.` : faceStop(e) ? 'Not set up yet. Tap the button to try again.' : e.message); }
+    b.disabled = false;
+    if (!faceKey) { b.onclick = faceLogin; b.textContent = 'Sign in with ' + FACE; $('#pwBox').classList.remove('hidden'); }
+  };
+}
+async function loadFaces() {
+  const el = $('#faceList'); if (!el) return;
+  let l; try { l = (await api('/api/face')).devices; } catch (e) { el.textContent = e.message; return; }
+  el.innerHTML = l.map(d => `<div class="row" style="padding-left:0;padding-right:0"><div class="rmain"><b>${esc(d.name)}</b><small>Added ${fmtDate(dstr(new Date(d.added * 1000)))}${d.used ? ', last used ' + fmtDate(dstr(new Date(d.used * 1000))) : ''}</small></div><button class="btn sm ghost" onclick="faceRemove('${esc(d.id)}')">Remove</button></div>`).join('') || `<p class="muted">Not set up on any phone yet.</p>`;
+}
+async function faceRemove(id) {
+  if (!confirm('Remove this phone? Every other phone signed in with your login is signed out too.')) return;
+  try { await api('/api/face/remove', { json: { id } }); localStorage.removeItem('hd_face'); loadFaces(); toast('Removed'); } catch (e) { toast(e.message); }
+}
+async function faceLink(id) {
+  let r; try { r = await api('/api/face/link', { json: { id } }); } catch (e) { return toast(e.message); }
+  const url = location.origin + location.pathname + '#face=' + r.key, msg = `Handral Clinic app: open this link on your phone and tap Set up. It works once, within ${r.hours} hours. Do not forward it.\n${url}`;
+  sheet('Set-up link for ' + r.name, `<p style="margin-bottom:12px">Send this only to ${esc(r.name)}. Whoever opens it first can sign in as them. It works once, within ${r.hours} hours.</p>
+    <input id="faceUrl" readonly value="${esc(url)}" onclick="this.select()" style="margin-bottom:12px"/>
+    <a class="btn wa block" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">${icon('wa')}Send on WhatsApp</a>
+    <button class="btn ghost block" style="margin-top:10px" onclick="navigator.clipboard.writeText($('#faceUrl').value).then(()=>toast('Link copied'))">Copy link</button>`);
+}
+
 function signedOut() {
   TOKEN = ''; localStorage.removeItem('hd_token');
   $('#app').classList.add('hidden'); $('#login').classList.remove('hidden');
@@ -555,6 +645,7 @@ async function start() {
   push();
   S.loaded = true;
   route();
+  setTimeout(faceOffer, 800);
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -1879,6 +1970,7 @@ async function saveAsstKeys() {
 VIEWS.settings = (sub) => {
   const s = settings(); const admin = S.me.role === 'admin';
   if (admin) after.push(loadUsers);
+  if (FACE_OK) after.push(loadFaces);
   if (admin && !ASST) loadAsst();
   if (admin && sub === 'assistant') after.push(() => { const el = $('#assistant'); if (el) el.scrollIntoView(); });
   return `<h2 class="title" style="margin-bottom:14px">Settings</h2>
@@ -1898,7 +1990,8 @@ VIEWS.settings = (sub) => {
   ${asstSettings()}` : ''}
   <div class="card"><div class="card-h"><h3>My login</h3></div><div class="card-b">
     <p style="margin-bottom:12px">Signed in as <b>${esc(S.me.name)}</b> (${esc(S.me.username)})</p>
-    <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn ghost" onclick="changeMyPassword()">Change my password</button><button class="btn danger" onclick="signOut()">${icon('out')}Sign out</button></div></div></div>
+    ${FACE_OK ? `<div id="faceList" style="margin-bottom:12px" class="muted">Loading…</div>` : ''}
+    <div style="display:flex;gap:10px;flex-wrap:wrap">${FACE_OK ? `<button class="btn" onclick="faceTurnOn(this)">Turn on ${FACE}</button>` : ''}<button class="btn ghost" onclick="changeMyPassword()">Change my password</button><button class="btn danger" onclick="signOut()">${icon('out')}Sign out</button></div></div></div>
   <div class="card"><div class="card-h"><h3>Cloud</h3></div><div class="card-b muted" style="font-size:14px">
     All records are saved on the clinic's own server and appear on every device you sign in on. If the internet drops, keep working: changes are saved on this device and sent when it is back.<br>
     Server: ${esc(API)} · ${S.outbox.size ? S.outbox.size + ' change(s) waiting to be sent' : 'everything saved'}</div></div>`;
@@ -1922,12 +2015,15 @@ function editUser(id) {
   sheet(id ? 'Edit login' : 'Add a login', `
     <label class="f"><span>Person's name</span><input id="u_name" value="${esc(u.name)}"/></label>
     ${id ? `<p class="muted" style="margin:-4px 0 12px">Username: <b>${esc(u.username)}</b></p>` : `<label class="f"><span>Username (for signing in)</span><input id="u_user" autocapitalize="none" placeholder="e.g. jayashree"/></label>`}
-    <label class="f"><span>${id ? 'New password (leave empty to keep)' : 'Password (at least 6 characters)'}</span><input id="u_pw" type="text" autocomplete="new-password"/></label>
+    <label class="f"><span>${id ? 'New password (leave empty to keep)' : 'Password (leave empty for Face ID only)'}</span><input id="u_pw" type="text" autocomplete="new-password"/></label>
     <label class="f"><span>Access</span><select id="u_role"><option value="staff">Staff — patients, appointments, bills</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Doctor — everything, incl. settings and logins</option></select></label>
-    ${id ? `<label class="f"><span>Status</span><select id="u_active"><option value="1">Can sign in</option><option value="0" ${u.active ? '' : 'selected'}>Turned off (cannot sign in)</option></select></label>` : ''}`,
+    ${id ? `<label class="f"><span>Status</span><select id="u_active"><option value="1">Can sign in</option><option value="0" ${u.active ? '' : 'selected'}>Turned off (cannot sign in)</option></select></label>
+      ${u.active ? `<button class="btn soft block" type="button" onclick="faceLink(${u.id})">Send a Face ID set-up link</button>` : ''}` : ''}`,
   { onSave: async () => {
       const body = { id: id || undefined, name: val('u_name'), username: val('u_user'), password: val('u_pw'), role: val('u_role'), active: id ? val('u_active') === '1' : true };
       USERS = (await api('/api/users', { json: body })).users; loadUsers(); toast('Login saved');
+      const n = !id && !body.password && USERS.find(x => x.username === body.username.replace(/\s+/g, '').toLowerCase());
+      if (n) { setTimeout(() => faceLink(n.id), 50); }
   } });
 }
 function changeMyPassword() {
@@ -2025,7 +2121,7 @@ window.addEventListener('online', () => { if (S.loaded) { push(); pull(); } });
 window.addEventListener('offline', () => setSync('offline'));
 window.addEventListener('beforeunload', e => { if (S.outbox.size && !navigator.onLine) { e.preventDefault(); e.returnValue = ''; } });
 
-if (TOKEN) start(); else $('#login').classList.remove('hidden');
+if (faceKey) faceWelcome(); else if (TOKEN) start(); else $('#login').classList.remove('hidden');
 </script>
 </body>
 </html>

@@ -68,7 +68,12 @@ It prints the doctor's username and password at the end (to see them again:
 once it is.
 3. Open https://handraldentistry.com/clinic/ on the clinic tablet that has the old records and sign in.
    Tap **Move them to the cloud** on the Today page. Do this on each device that was used before.
-4. In the app, Settings → **Who can sign in**: add a login for each staff member, and paste the Claude AI key
+   Without the password: this prints a one-time link (24 hours) that turns on Face ID on the phone that opens it:
+```
+sudo -u clinic env CLINIC_DB=/var/lib/handral-clinic/clinic.db python3 /opt/handral-clinic/repo/_clinic/server.py face-link doctor
+```
+4. In the app, Settings → **Who can sign in**: add a login for each staff member (leave the password empty to send
+   a one-time Face ID set-up link instead; Ortho Assess still signs in with a password), and paste the Claude AI key
    if you use "Read register".
 
 ### After that

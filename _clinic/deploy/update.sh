@@ -38,11 +38,11 @@ main() {
   watchdog
 }
 
-# Tools for Ortho Assess email reports (reading report PDFs, writing the report PDF).
+# Tools for Ortho Assess email reports (reading report PDFs, writing the report PDF) and Face ID sign-in.
 # Checked every run; installed only when missing, and the next run tries again if apt is busy.
 ensure_pkgs() {
   local p missing=""
-  for p in poppler-utils python3-pil python3-reportlab; do
+  for p in poppler-utils python3-pil python3-reportlab python3-cryptography; do
     dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"
   done
   [ -z "$missing" ] && return 0

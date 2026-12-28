@@ -17,7 +17,7 @@ The Clinic Photos app (`photos/`) keeps photos only on the phone; Ortho Assess (
 - `clinic/` — staff clinic management app
 - `_clinic/` — clinic server on the droplet (records for `clinic/`, Ortho Assess sync, and `assistant.py`, the WhatsApp &
   Instagram patient assistant). Test with `cd _clinic && python3 -m unittest discover tests` and, from the repository root,
-  `node _clinic/tests/e2e_assistant.js`, `node _clinic/tests/e2e_register.js` and `node _clinic/tests/e2e_calendar.js` (start everything themselves; headless Chromium). Never commit Meta or Claude keys.
+  `node _clinic/tests/e2e_assistant.js`, `node _clinic/tests/e2e_register.js`, `node _clinic/tests/e2e_calendar.js` and `node _clinic/tests/e2e_faceid.js` (start everything themselves; headless Chromium). Never commit Meta or Claude keys.
 - `lab/` — Handral Lab, stand-alone tracker for cases sent to dental labs. No login (the owner's choice); records stay in the browser of
   one device, so never put real records on an open server address. `/api/lab/` in `_clinic/server.py` (`lab.db`) only holds the cases from before,
   to copy in. Test with `node _clinic/tests/e2e_labapp.js` from the repository root.
