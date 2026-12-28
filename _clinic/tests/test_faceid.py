@@ -146,7 +146,7 @@ class FaceId(unittest.TestCase):
     def test_link_from_the_server_and_guessing(self):
         out = subprocess.run([sys.executable, SERVER, "face-link", "doctor"], env=self.env, capture_output=True, text=True).stdout
         key = out.split("#face=")[1].split()[0]
-        self.assertEqual(self.call("/api/face/register-options", {"link": key})[1]["name"], "Dr. R.K. Handral")
+        self.assertEqual(self.call("/api/face/register-options", {"link": key})[1]["name"], "Dr. RAVICHANDRA K HANDRAL")
         codes = [self.call("/api/face/register-options", {"link": "aaaa-bbbb-cc%02d" % i}, ip="9.9.9.9")[0] for i in range(11)]
         self.assertEqual((codes[0], codes[-1]), (400, 429))
 

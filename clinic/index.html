@@ -642,11 +642,12 @@ async function start() {
   if (!S.rev) { $('#main').innerHTML = '<div class="loading"><div class="spin"></div>Downloading clinic records…</div>'; await pull(); }
   else pull();
   if (S.me.role === 'admin' && S.synced && !all('staff').length && !oldData())
-    [['Dr RAVICHANDRA HANDRAL', 'Orthodontist'], ['Dr Vaishnavi Biradar', 'Dentist'], ['Jayashree', 'Attender'], ['Manjula', 'Attender'], ['Nandini', 'Attender']]
+    [[DOCTOR, 'Orthodontist'], ['Dr Vaishnavi Biradar', 'Dentist'], ['Jayashree', 'Attender'], ['Manjula', 'Attender'], ['Nandini', 'Attender']]
       .forEach(([name, role], i) => put('staff', { id: String(i + 1), name, role, active: true }));
   push();
   S.loaded = true;
   route();
+  setTimeout(fullNameOnce, 2500);
   setTimeout(faceOffer, 800);
 }
 
@@ -735,15 +736,17 @@ const need = (v, msg) => { if (!v) throw new Error(msg); return v; };
 // ════════════════════════════════════════════════════════════════════════
 //  Shared lookups
 // ════════════════════════════════════════════════════════════════════════
+const DOCTOR = 'Dr. RAVICHANDRA K HANDRAL';
+const DOCTOR_WAS = ['r k handral', 'rk handral', 'ravichandra handral', 'ravichandra k handral'];   // how the app wrote it before
 function settings() {
-  return Object.assign({ name: 'Handral Dentistry', doctor: 'Dr. R.K. Handral', phone: '', address: 'Bagalkot, Karnataka', gstin: '',
-    waTemplate: 'Hello {name}, your appointment at Handral Dentistry ({clinic}) is on {date} at {time}. Please reply YES to confirm. – Dr. R.K. Handral',
-    reviewTemplate: 'Thank you for visiting Handral Dentistry today, {name}. If you were happy with your treatment, please leave us a short Google review: {link} It takes a minute and helps other families in Bagalkot find us. – Dr. R.K. Handral' }, get('settings', 'clinic') || {});
+  return Object.assign({ name: 'Handral Dentistry', doctor: DOCTOR, phone: '', address: 'Bagalkot, Karnataka', gstin: '',
+    waTemplate: 'Hello {name}, your appointment at Handral Dentistry ({clinic}) is on {date} at {time}. Please reply YES to confirm. – ' + DOCTOR,
+    reviewTemplate: 'Thank you for visiting Handral Dentistry today, {name}. If you were happy with your treatment, please leave us a short Google review: {link} It takes a minute and helps other families in Bagalkot find us. – ' + DOCTOR }, get('settings', 'clinic') || {});
 }
 const doctors = () => {
   const s = all('staff').filter(x => /dr|dentist|ortho|bds|mds|surgeon/i.test(x.name + ' ' + (x.role || ''))).map(x => x.name);
   const c = all('consultants').filter(x => x.active !== false).map(x => x.name);
-  return [...new Set(['Dr. R.K. Handral', ...s, ...c])];
+  return [...new Set([settings().doctor || DOCTOR, ...s, ...c])];
 };
 const patientOf = r => r.patientId ? get('patients', r.patientId) : null;
 const apptsOf = pid => all('appointments').filter(a => a.patientId === pid).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
@@ -1253,7 +1256,7 @@ function editAppt(a) {
     <div class="grid2"><label class="f"><span>Date *</span><input id="f_date" type="date" value="${esc(a.date || today())}"/></label>
     <label class="f"><span>Time</span><input id="f_time" type="time" step="900" value="${esc(a.time || '')}" list="slots"/><datalist id="slots">${slots.map(s => `<option value="${s}">`).join('')}</datalist></label></div>
     <label class="f"><span>For</span><input id="f_tr" list="txlist2" value="${esc(a.treatment || '')}" placeholder="e.g. Root canal (RCT)"/><datalist id="txlist2">${TREATMENTS.map(x => `<option>${esc(x)}</option>`).join('')}</datalist></label>
-    <div class="grid2"><label class="f"><span>Doctor</span><select id="f_doc">${opt(doctors(), a.doctor || 'Dr. R.K. Handral')}</select></label>
+    <div class="grid2"><label class="f"><span>Doctor</span><select id="f_doc">${opt(doctors(), a.doctor || settings().doctor)}</select></label>
     <label class="f"><span>Clinic</span>${clinicSelect('f_clinic', a.clinic || (a.patientId && (get('patients', a.patientId) || {}).clinic))}</label></div>
     <label class="f"><span>Notes</span><input id="f_notes" value="${esc(a.notes || '')}"/></label>
     ${isNew ? '' : `<button class="btn danger block" type="button" onclick="deleteAppt('${esc(a.id)}')">${icon('trash')}Delete appointment</button>`}`,
@@ -1788,7 +1791,7 @@ function scanSave() {
     if (Object.keys(fill).length) save('patients', r.p.id, fill);
     const p = get('patients', r.p.id), tr = e.treatment.trim(), a = r.appt;
     if (r.time) save('appointments', a.id, { patientId: p.id, time: e.time });
-    else if (r.visit === 'add') save('appointments', '', { patientId: p.id, name: p.name, phone: p.phone, date: r.d, time: e.time || '', treatment: tr, doctor: 'Dr. R.K. Handral', clinic: scanClinic, status: r.future ? 'booked' : 'done', notes: e.notes });
+    else if (r.visit === 'add') save('appointments', '', { patientId: p.id, name: p.name, phone: p.phone, date: r.d, time: e.time || '', treatment: tr, doctor: settings().doctor, clinic: scanClinic, status: r.future ? 'booked' : 'done', notes: e.notes });
     else if (r.visit === 'update') {
       const was = a.treatment || '', all2 = !tr || textN(was).includes(textN(tr)) ? was : !was || textN(tr).includes(textN(was)) ? tr : was + ', ' + tr;
       save('appointments', a.id, { patientId: p.id, status: 'done', treatment: all2 });
@@ -1811,9 +1814,9 @@ function scanSave() {
 // sends tomorrow's reminders and offers cancelled slots to the waiting list. Conversations and
 // the waiting list are records like any other, so every device sees them.
 const ASST_DEF = { on: false, open: '09:00', close: '19:00', breakFrom: '', breakTo: '', days: [1, 2, 3, 4, 5, 6], slot: 30, chairs: 1, daysAhead: 14,
-  doctor: 'Dr. R.K. Handral', clinics: ['bagalkot', 'vidyagiri', 'navanagar'], prices: [], extra: '', remind: true, remindAt: '18:00',
+  doctor: '', clinics: ['bagalkot', 'vidyagiri', 'navanagar'], prices: [], extra: '', remind: true, remindAt: '18:00',
   remindTemplate: '', offerTemplate: '', templateLang: 'en', offerHours: 2, staffPhone: '' };
-const asstCfg = () => Object.assign({}, ASST_DEF, get('settings', 'assistant') || {});
+const asstCfg = () => { const c = Object.assign({}, ASST_DEF, get('settings', 'assistant') || {}); c.doctor = c.doctor || settings().doctor; return c; };
 let ASST = null;   // what the server says is connected
 async function loadAsst() { try { ASST = await api('/api/assistant'); } catch (e) { ASST = { error: e.message }; } if (['assistant', 'settings'].includes(curView())) softRender(); }
 const chatName = c => c.name || (c.phone ? c.phone : (c.channel === 'instagram' ? 'Instagram user' : 'Patient'));
@@ -1999,7 +2002,37 @@ VIEWS.settings = (sub) => {
     All records are saved on the clinic's own server and appear on every device you sign in on. If the internet drops, keep working: changes are saved on this device and sent when it is back.<br>
     Server: ${esc(API)} · ${S.outbox.size ? S.outbox.size + ' change(s) waiting to be sent' : 'everything saved'}</div></div>`;
 };
+// The doctor's name, changed everywhere it is written: login, staff list, appointments, messages.
+async function renameDoctor(names, to) {
+  const is = n => names.includes(nameN(n));
+  for (const s of all('staff')) if (is(s.name) && s.name !== to) put('staff', Object.assign({}, s, { name: to }));
+  for (const a of all('appointments')) if (a.doctor && is(a.doctor) && a.doctor !== to) put('appointments', Object.assign({}, a, { doctor: to }));
+  const c = get('settings', 'assistant'); if (c && is(c.doctor) && c.doctor !== to) put('settings', Object.assign({}, c, { doctor: to }));
+  if (S.me && S.me.role === 'admin' && is(S.me.name) && S.me.name !== to) {
+    await api('/api/users', { json: { id: S.me.id, name: to, role: 'admin', active: true } });
+    meNamed(to);
+  }
+}
+function meNamed(name) {
+  S.me.name = name; $('#whoami').textContent = name;
+  const me = JSON.parse(localStorage.getItem('hd_me') || 'null'); if (me) { me.user.name = name; localStorage.setItem('hd_me', JSON.stringify(me)); }
+}
+// Once: records written with the doctor's short name get the full one
+async function fullNameOnce() {
+  if (!S.me || S.me.role !== 'admin' || !S.synced) return;
+  const s = get('settings', 'clinic') || { id: 'clinic' };
+  if (s.fullName) return;
+  try {
+    await renameDoctor(DOCTOR_WAS, DOCTOR);
+    const n = Object.assign({}, s, { fullName: true }), old = /Dr\.? ?(R\. ?K\.?|RAVICHANDRA) HANDRAL/gi;
+    if (n.doctor && DOCTOR_WAS.includes(nameN(n.doctor))) n.doctor = DOCTOR;
+    for (const k of ['waTemplate', 'reviewTemplate']) if (n[k]) n[k] = n[k].replace(old, DOCTOR);
+    put('settings', n); softRender();
+  } catch (e) {}   // tried again next time
+}
 function saveSettings() {
+  const was = settings().doctor, now = val('s_doctor');
+  if (now && now !== was) renameDoctor([nameN(was)], now).catch(e => toast(e.message));
   put('settings', Object.assign({}, get('settings', 'clinic') || {}, { id: 'clinic', name: val('s_name'), doctor: val('s_doctor'), phone: val('s_phone'), gstin: val('s_gstin'), address: val('s_address'), waTemplate: val('s_wa'), reviewTemplate: val('s_review') }));
   toast('Clinic details saved');
 }
@@ -2025,6 +2058,7 @@ function editUser(id) {
   { onSave: async () => {
       const body = { id: id || undefined, name: val('u_name'), username: val('u_user'), password: val('u_pw'), role: val('u_role'), active: id ? val('u_active') === '1' : true };
       USERS = (await api('/api/users', { json: body })).users; loadUsers(); toast('Login saved');
+      if (id === S.me.id && body.name) meNamed(body.name);
       const n = !id && !body.password && USERS.find(x => x.username === body.username.replace(/\s+/g, '').toLowerCase());
       if (n) { setTimeout(() => faceLink(n.id), 50); }
   } });
@@ -2118,7 +2152,7 @@ async function migrate() {
 // ════════════════════════════════════════════════════════════════════════
 //  Keep in step with other devices
 // ════════════════════════════════════════════════════════════════════════
-setInterval(() => { if (S.loaded && document.visibilityState === 'visible') { pull(); if (S.outbox.size) push(); } }, 15000);
+setInterval(() => { if (S.loaded && document.visibilityState === 'visible') { fullNameOnce(); pull(); if (S.outbox.size) push(); } }, 15000);
 document.addEventListener('visibilitychange', () => { if (S.loaded && document.visibilityState === 'visible') { pull(); push(); } });
 window.addEventListener('online', () => { if (S.loaded) { push(); pull(); } });
 window.addEventListener('offline', () => setSync('offline'));

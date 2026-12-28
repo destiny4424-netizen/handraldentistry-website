@@ -27,7 +27,7 @@ async function waitUp(url) { for (let i = 0; i < 100; i++) { try { await fetch(u
   await d.click("#pwBox summary"); await d.fill("#lgUser", "doctor"); await d.fill("#lgPass", "doctor-pw"); await d.click("#lgBtn"); await d.waitForSelector(".quick");
   await d.click("#sheetRoot >> text=Turn on"); await d.waitForSelector("text=No password needed"); await d.click("#sheetRoot >> text=OK"); assert(true, "offered after the first sign-in, and turned on");
   const out = async p => { await p.evaluate(() => signOut()); await p.waitForSelector("#login:not(.hidden)"); };
-  await out(d); await d.click("#faceBtn"); await d.waitForSelector(".quick"); assert(await d.textContent("#whoami") === "Dr. R.K. Handral", "signed in with one tap");
+  await out(d); await d.click("#faceBtn"); await d.waitForSelector(".quick"); assert(await d.textContent("#whoami") === "Dr. RAVICHANDRA K HANDRAL", "signed in with one tap");
   await d.reload(); await d.waitForSelector(".quick"); assert(true, "opens directly next time");
 
   // A staff member who never has a password
