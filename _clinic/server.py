@@ -497,10 +497,16 @@ AI_PROMPT = """You are reading a photo of a page from an Indian dental clinic's 
 Today is {today}. Known patients: {names}.
 Extract EVERY entry you can see. Return ONLY a JSON array (no markdown), one object per entry with:
  "name" (string), "phone" (digits or null), "age" (number or null), "gender" ("M"/"F"/null),
- "treatment" (dental procedure or complaint, or null), "amount" (rupees paid that day, number or null),
+ "address" (village, town or area, or null), "treatment" (dental procedure or complaint, or null), "amount" (rupees paid that day, number or null),
  "total" (full charge for the treatment, number or null), "due" (balance still to be paid, as written, number or null),
  "payMode" ("Cash"/"UPI"/"Card"/null), "date" (YYYY-MM-DD or null), "time" (HH:MM 24h or null),
  "notes" (anything else, or null), "match" (exact name from Known patients if this is the same person, else null).
+The photo may be sideways or upside down: read it the right way up. Ignore faint mirror writing showing through from the other
+side of the paper. One patient often takes two or three lines: the name (after a serial number such as "1)", which is not part of
+the name), then phone, age/sex and place such as "9000000001, 35/F, Bilagi". That is ONE entry, even under a "Treatment Done"
+heading. "treatment" is null if no dental work or complaint is written. Dates are day/month/year: 5/3/26 is 2026-03-05.
+"400/-" is 400. A figure in a "Charges" column, often with (UPI) or (Cash) under it, is the "amount" paid, unless a balance or a
+separate paid figure is written with it: then it is the "total". Copy phone numbers digit by digit (10 digits).
 A date written at the top of the page or above a group of entries is the date of every entry under it.
 "total", "amount" and "due" are only what is written on the page: never calculate them. Words like "bal", "due", "pending" or
 "baki" mark the balance; "adv", "paid" or "recd" the amount paid. Ditto marks (") repeat the value above.
