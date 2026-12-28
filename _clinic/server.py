@@ -143,7 +143,7 @@ def init_db():
     pw = os.environ.get("CLINIC_ADMIN_PASSWORD", "")
     if pw and not con.execute("SELECT 1 FROM users LIMIT 1").fetchone():
         con.execute("INSERT INTO users(username,name,role,pw,created) VALUES(?,?,?,?,?)",
-                    ("doctor", "Dr. R.K. Handral", "admin", hash_pw(pw), time.time()))
+                    ("doctor", "Dr. RAVICHANDRA K HANDRAL", "admin", hash_pw(pw), time.time()))
     con.commit()
     con.close()
 
@@ -1439,7 +1439,7 @@ def main():
             con.execute("UPDATE users SET active=1 WHERE id=?", (r["id"],))
         else:
             con.execute("INSERT INTO users(username,name,role,pw,created) VALUES(?,?,?,?,?)",
-                        (sys.argv[2], "Dr. R.K. Handral", "admin", hash_pw(pw), time.time()))
+                        (sys.argv[2], "Dr. RAVICHANDRA K HANDRAL", "admin", hash_pw(pw), time.time()))
         con.commit()
         print("Password set for", sys.argv[2])
         return

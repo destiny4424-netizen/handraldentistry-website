@@ -49,6 +49,23 @@ async function waitUp(url) { for (let i = 0; i < 100; i++) { try { await fetch(u
   await p.click("#main >> text=Week"); assert(await p.$$eval(".day", l => l.length) === 7, "week view"); await p.click("[aria-label='Next week']"); assert((await main()).includes("9 December"), "moves a week");
   await p.reload(); await p.waitForSelector(".daystrip"); assert(true, "remembers the view"); await p.click("#main >> text=Month"); await p.click("#main .btn >> text=Today");
   for (let i = 0; i < 14; i++) await p.click("[aria-label='Next month']"); assert(await title() === "February 2028" && await p.$$eval(".mday:not(.out)", l => l.length) === 29, "long way ahead, leap year");
+  // The doctor's full name replaces the short one everywhere, once; changing it in Settings changes it everywhere
+  await p.waitForFunction(() => (get("settings", "clinic") || {}).fullName);
+  await p.evaluate(async () => {
+    await api("/api/users", { json: { id: S.me.id, name: "Dr. R.K. Handral", role: "admin", active: true } });
+    put("settings", { id: "clinic", doctor: "Dr. RAVICHANDRA HANDRAL", phone: "123", waTemplate: "Hi {name} – Dr. R.K. Handral" });
+    put("settings", Object.assign({}, get("settings", "assistant"), { doctor: "Dr RAVICHANDRA HANDRAL" }));
+    put("staff", { id: "t1", name: "Dr RAVICHANDRA HANDRAL", role: "Orthodontist", active: true }); put("staff", { id: "t2", name: "Dr Other Person", role: "Dentist", active: true });
+    put("appointments", { id: "n1", name: "X", date: "2027-01-05", time: "10:00", doctor: "Dr. R.K. Handral", clinic: "bagalkot", status: "booked" }); put("appointments", { id: "n2", name: "Y", date: "2027-01-05", time: "11:00", doctor: "Dr Other Person", clinic: "bagalkot", status: "booked" });
+    await push();
+  });
+  await p.waitForFunction(() => S.outbox.size === 0); await p.reload(); await p.waitForFunction(() => S.loaded && (get("settings", "clinic") || {}).fullName);
+  const names = () => p.evaluate(() => [S.me.name, $("#whoami").textContent, settings().doctor, asstCfg().doctor, get("staff", "t1").name, get("appointments", "n1").doctor, doctors()[0], get("staff", "t2").name, get("appointments", "n2").doctor]);
+  const same = (l, n) => l.slice(0, 7).every(x => x === n) && l.slice(7).every(x => x === "Dr Other Person"), full = "Dr. RAVICHANDRA K HANDRAL";
+  assert(same(await names(), full) && await p.evaluate(() => settings().waTemplate === "Hi {name} – Dr. RAVICHANDRA K HANDRAL" && settings().phone === "123" && doctors().filter(x => /handral/i.test(x)).length === 1), "full name everywhere, other doctors untouched");
+  await p.evaluate(() => go("today")); await p.waitForSelector(".quick"); await shot("name");
+  await p.evaluate(() => go("settings")); await p.waitForSelector("#s_doctor"); await p.fill("#s_doctor", "Dr. New Name"); await p.click("text=Save clinic details"); await p.waitForFunction(() => S.me.name === "Dr. New Name");
+  assert(same(await names(), "Dr. New Name"), "one change in Settings changes it everywhere"); await p.waitForFunction(() => S.outbox.size === 0); await p.reload(); await p.waitForFunction(() => S.loaded && S.synced); await p.waitForTimeout(3500); assert(same(await names(), "Dr. New Name"), "and it stays");
   await p.waitForFunction(() => S.outbox.size === 0); assert(errors.length === 0, "synced, no errors in the page " + errors.join(" | "));
   await b.close(); cleanup(0);
 })().catch(e => { console.error(e); cleanup(1); });

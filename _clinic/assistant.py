@@ -48,7 +48,7 @@ DEFAULTS = {
     "slot": 30,                # minutes per appointment
     "chairs": 1,               # patients that can be booked at the same time per clinic
     "daysAhead": 14,           # how far ahead patients may book
-    "doctor": "Dr. R.K. Handral",
+    "doctor": "Dr. RAVICHANDRA K HANDRAL",
     "clinics": ["bagalkot", "vidyagiri", "navanagar"],
     "prices": [],              # [{"name": "Root canal (RCT)", "from": 6500, "note": "per tooth"}]
     "extra": "",               # anything else the assistant should know
