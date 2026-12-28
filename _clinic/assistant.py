@@ -42,6 +42,7 @@ SECRET_KEYS = ("wa_token", "wa_phone_id", "ig_token", "meta_app_secret")
 
 DEFAULTS = {
     "on": False,               # answer patients automatically
+    "webBook": True,           # website: reply with free times and let the patient book one (webbook.py)
     "open": "09:00", "close": "19:00",
     "breakFrom": "", "breakTo": "",
     "days": [1, 2, 3, 4, 5, 6],  # ISO weekdays the clinics open (Mon=1)
@@ -837,6 +838,9 @@ def expire_offers(con):
             threading.Thread(target=slot_freed, args=(of,), kwargs={"skip": w["id"]}, daemon=True).start()
 
 
+each_tick = []   # more to do on every round: functions that take a connection
+
+
 def loop():
     while True:
         con = None
@@ -846,6 +850,8 @@ def loop():
             if cfg["on"]:
                 expire_offers(con)
                 send_reminders(con, cfg)
+            for fn in each_tick:
+                fn(con)
             con.execute("DELETE FROM assistant_seen WHERE at<?", (time.time() - 7 * 86400,))
             con.commit()
         except Exception as e:

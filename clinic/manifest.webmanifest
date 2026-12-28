@@ -1,0 +1,5 @@
+{
+  "name": "Handral Clinic", "short_name": "Handral Clinic", "id": "/clinic/", "start_url": "/clinic/", "scope": "/clinic/",
+  "display": "standalone", "background_color": "#f5f7f6", "theme_color": "#0f5132",
+  "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "/logo-512.png", "sizes": "512x512", "type": "image/png" }]
+}

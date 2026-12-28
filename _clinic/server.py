@@ -20,7 +20,9 @@ The app at https://handraldentistry.com/clinic/ talks to it with:
   GET  /api/files/<id>       download it
   GET/POST /api/ai-key       set the Anthropic key (admin; never sent back)
   POST /api/ai/read          read a photo of a register page with Claude
-  POST /api/public/request   appointment request from the public website (no login)
+  POST /api/public/request   appointment request from the public website (no login) -> free times (webbook.py)
+  POST /api/public/confirm   the patient picks one of them: booked
+  GET/POST /api/push         notifications on this phone (push.py); POST /api/push/test, /api/push/remove
 
 Patient assistant (assistant.py): answers patients on WhatsApp and Instagram, books, reminds,
 offers cancelled slots to the waiting list:
@@ -82,6 +84,8 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import assistant  # noqa: E402
 import faceid  # noqa: E402
+import push  # noqa: E402
+import webbook  # noqa: E402
 
 DB_PATH = os.environ.get("CLINIC_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "clinic.db"))
 HOST = os.environ.get("CLINIC_HOST", "127.0.0.1")
@@ -139,7 +143,7 @@ def init_db():
       id TEXT PRIMARY KEY, mime TEXT NOT NULL, body BLOB NOT NULL, size INTEGER,
       created REAL NOT NULL, by TEXT);
     CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
-    """ + faceid.SCHEMA)
+    """ + faceid.SCHEMA + push.SCHEMA + webbook.SCHEMA)
     pw = os.environ.get("CLINIC_ADMIN_PASSWORD", "")
     if pw and not con.execute("SELECT 1 FROM users LIMIT 1").fetchone():
         con.execute("INSERT INTO users(username,name,role,pw,created) VALUES(?,?,?,?,?)",
@@ -541,7 +545,7 @@ def users_save(h, con, q):
         con.execute("UPDATE users SET name=?, role=?, active=? WHERE id=?",
                     (name or r["name"], role, active, r["id"]))
         if not active:
-            for t in ("sessions", "passkeys", "face_links"):
+            for t in ("sessions", "passkeys", "face_links", "push_subs"):
                 con.execute("DELETE FROM %s WHERE user_id=?" % t, (r["id"],))
         if b.get("password"):
             set_password(con, r["id"], b["password"])
@@ -712,7 +716,63 @@ def public_request(h, con, q):
         con.execute("INSERT INTO history(rev,col,id,data,deleted,at,by) VALUES(?,?,?,?,0,?,?)",
                     (cur, "requests", did, js, now, "Website"))
         con.commit()
+    h.send_json(200, dict(webbook.offer(con, data), ok=True))
+
+
+def public_confirm(h, con, q):
+    """The patient picked one of the free times shown after sending the form."""
+    ip, now = h.client_ip(), time.time()
+    with _lock:
+        recent = [t for t in _bookings.get("c" + ip, []) if t > now - 3600]
+        _bookings["c" + ip] = recent + [now]
+    if len(recent) >= 20:
+        raise ApiError(429, "Too many tries. Please call the clinic.")
+    b = h.read_json()
+    try:
+        a, days = webbook.confirm(con, b.get("key") or "", str(b.get("date") or ""), str(b.get("time") or ""))
+    except webbook.Refused as e:
+        raise ApiError(400, str(e))
+    if not a:
+        return h.send_json(409, {"error": "Sorry, that time was just taken. Please pick another.", "days": days})
+    push.send_later(db, meta_get, meta_set, *webbook.told_text(a))
+    h.send_json(200, {"ok": True, "date": a["date"], "day": assistant.nice_date(a["date"]), "time": assistant.nice_time(a["time"])})
+
+
+def tell_waiting(con):
+    for title, body in webbook.left_waiting(con):
+        push.send(con, meta_get, meta_set, title, body)
+
+
+# Notifications on the staff's phones (push.py)
+def push_get(h, con, q):
+    h.auth(con)
+    if not faceid.available():
+        raise ApiError(503, "Notifications are still being installed on the clinic server. Try again in 10 minutes.")
+    h.send_json(200, {"key": push.public_key(push.server_key(con, meta_get, meta_set))})
+
+
+def push_save(h, con, q):
+    u = h.auth(con)
+    b = h.read_json()
+    k = b.get("keys") if isinstance(b.get("keys"), dict) else {}
+    if not push.ok_sub(b.get("endpoint") or "", k.get("p256dh") or "", k.get("auth") or ""):
+        raise ApiError(400, "This browser's notifications are not supported")
+    con.execute("INSERT OR REPLACE INTO push_subs VALUES(?,?,?,?,?)", (b["endpoint"], u["id"], k["p256dh"], k["auth"], time.time()))
+    con.commit()
     h.send_json(200, {"ok": True})
+
+
+def push_remove(h, con, q):
+    u = h.auth(con)
+    con.execute("DELETE FROM push_subs WHERE endpoint=? AND user_id=?", (str(h.read_json().get("endpoint")), u["id"]))
+    con.commit()
+    h.send_json(200, {"ok": True})
+
+
+def push_test(h, con, q):
+    u = h.auth(con)
+    h.read_json()
+    h.send_json(200, {"sent": push.send(con, meta_get, meta_set, "Notifications are on", "You will be told here when a patient confirms an appointment on the website.", u["id"])})
 
 
 
@@ -1381,6 +1441,11 @@ def assistant_reply(h, con, q):
 
 ROUTES = {
     ("POST", "/api/public/request"): public_request,
+    ("POST", "/api/public/confirm"): public_confirm,
+    ("GET", "/api/push"): push_get,
+    ("POST", "/api/push"): push_save,
+    ("POST", "/api/push/remove"): push_remove,
+    ("POST", "/api/push/test"): push_test,
     ("GET", "/api/meta/webhook"): meta_webhook_get,
     ("POST", "/api/meta/webhook"): meta_webhook_post,
     ("GET", "/api/assistant"): assistant_get,
@@ -1458,6 +1523,7 @@ def main():
     init_lab_db()
     move_lab_cases()
     assistant.setup(db, _lock, meta_get, meta_set)
+    assistant.each_tick.append(tell_waiting)
     assistant.start()
     global MAIL
     try:
