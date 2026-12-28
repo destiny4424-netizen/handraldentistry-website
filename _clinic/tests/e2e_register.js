@@ -27,7 +27,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await p.fill("#lgUser", "doctor"); await p.fill("#lgPass", "doctor-pw"); await p.click("#lgBtn"); await p.waitForSelector(".quick");
   const day = n => p.evaluate(n => addDays(today(), n), n), T = await day(0), Y = await day(-1), TM = await day(1);
   const row = (name, x) => Object.assign({ name, phone: null, age: null, gender: null, treatment: null, amount: null, total: null, due: null, payMode: null, date: T, time: null, notes: null, match: null }, x);
-  const read = async (entries, cut) => { answer = { entries, cut }; await p.evaluate(() => { scanRows = null; go("scan"); }); await p.click("text=Take or choose photo", { noWaitAfter: true }); await p.setInputFiles("#filePick", { name: "a.png", mimeType: "image/png", buffer: PNG }); await p.waitForSelector("text=Check what was read"); };
+  const read = async (entries, cut) => { answer = { entries, cut }; await p.evaluate(() => { scanRows = null; $("#toastRoot").innerHTML = ""; go("scan"); });   /* the last Undo message covers Save for 6 s */ const [f] = await Promise.all([p.waitForEvent("filechooser"), p.click("text=Take or choose photo")]); await f.setFiles({ name: "a.png", mimeType: "image/png", buffer: PNG }); await p.waitForSelector("text=Check what was read"); };
   const save = async () => { await p.click("#scanSaveBtn"); await p.waitForSelector(".quick"); };
   const ticks = () => p.$$eval("#main input[type=checkbox]", l => l.map(x => x.checked));
   const count = () => p.evaluate(() => ["patients", "appointments", "invoices", "payments"].map(c => all(c).length).join());
