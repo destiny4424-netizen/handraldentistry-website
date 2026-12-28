@@ -204,7 +204,15 @@ details p{padding:0 22px 20px;color:var(--muted)}
 .done .tick{width:64px;height:64px;border-radius:50%;background:var(--mint);display:grid;place-items:center;margin:0 auto 16px}
 .done .tick svg{width:32px;height:32px;stroke:var(--green2);fill:none;stroke-width:2.5}
 .done h3{margin-bottom:8px}
-.done p{color:var(--muted);margin-bottom:18px}
+.done p{color:var(--muted);margin-bottom:18px;white-space:pre-line}
+#doneWa[hidden]{display:none}
+#formCard{scroll-margin-top:84px}
+.slots{text-align:left;margin-bottom:18px}
+.slots h4{font-size:14px;margin:14px 0 8px}
+.slots button.s{padding:10px 14px;min-height:44px;border:1.5px solid var(--line);border-radius:999px;font:inherit;font-weight:600;font-size:15px;background:#fff;color:inherit;cursor:pointer}
+.slots button.s[aria-pressed=true]{background:var(--green);border-color:var(--green);color:#fff}
+.slots .btn{width:100%;margin-top:18px}
+.slots .err{margin-top:14px}
 @media(max-width:960px){.book-grid{grid-template-columns:1fr;gap:32px}}
 @media(max-width:480px){.two{grid-template-columns:1fr}.form{padding:22px}}
 
@@ -566,7 +574,7 @@ footer .logo{color:#fff;margin-bottom:12px}
       <p style="color:var(--muted);font-size:18px;margin-bottom:22px">Many of our patients were scared of dentists before they came to us. We go at your pace, explain each step before we start, and stop whenever you raise your hand.</p>
       <a class="btn btn-primary" href="#book">Book your first visit</a></div>
     <div class="calm-list reveal">
-      <div class="calm-item"><span class="n">1</span><div><b>Book in a minute</b><p>Use the form below or WhatsApp us. We call you back to confirm a time that suits you.</p></div></div>
+      <div class="calm-item"><span class="n">1</span><div><b>Book in a minute</b><p>Use the form below or WhatsApp us. You see our free times at once and pick the one that suits you.</p></div></div>
       <div class="calm-item"><span class="n">2</span><div><b>Check-up and clear advice</b><p>The doctor examines your teeth, takes an X-ray if needed and explains your options in plain words.</p></div></div>
       <div class="calm-item"><span class="n">3</span><div><b>Know the cost first</b><p>You get the treatment plan and cost before anything begins. No surprises, no pressure.</p></div></div>
       <div class="calm-item"><span class="n">4</span><div><b>Comfortable treatment and follow-up</b><p>Modern equipment, proper numbing and a reminder for your next visit on WhatsApp.</p></div></div>
@@ -631,7 +639,7 @@ footer .logo{color:#fff;margin-bottom:12px}
     <div>
       <span class="eyebrow">Book an appointment</span>
       <h2>Book your visit in one minute</h2>
-      <p class="sub">Send your details and our team will call you back during clinic hours to confirm the time.</p>
+      <p class="sub">Send your details, pick a free time and your appointment is confirmed.</p>
       <div class="contact-list">
         <a href="tel:+919886920792"><svg><use href="#phone"/></svg><span><b>Call 98869 20792</b><small>For all three clinics</small></span></a>
         <a href="https://wa.me/919886920792?text=Hello%20Handral%20Dentistry%2C%20I%20would%20like%20to%20book%20an%20appointment." target="_blank" rel="noopener"><svg><use href="#wa"/></svg><span><b>WhatsApp us</b><small>Quick reply during clinic hours</small></span></a>
@@ -666,8 +674,9 @@ footer .logo{color:#fff;margin-bottom:12px}
       </form>
       <div class="done" id="formDone" hidden>
         <div class="tick"><svg viewBox="0 0 24 24"><use href="#check"/></svg></div>
-        <h3>Request received</h3>
+        <h3 id="doneTitle">Request received</h3>
         <p id="doneText">Thank you! Our team will call you during clinic hours to confirm your appointment.</p>
+        <div id="slots" class="slots" hidden></div>
         <a class="btn btn-wa" id="doneWa" target="_blank" rel="noopener" href="#"><svg><use href="#wa"/></svg>Also send on WhatsApp</a>
       </div>
     </div>
@@ -751,7 +760,7 @@ footer .logo{color:#fff;margin-bottom:12px}
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 10000);
     fetch(API + '/api/public/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(v), signal: ctl ? ctl.signal : undefined })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { if (!r.ok) { var e = new Error(b.error || 'failed'); e.server = r.status < 500 && r.status !== 429 ? true : false; throw e; } return b; }); })
-      .then(function () { done(v, false); })
+      .then(function (b) { if (b.key && b.days && b.days.length) offer(v, b.key, b.days); else done(v, false); })
       .catch(function (e) {
         if (e.server) { showErr(e.message); return; }
         done(v, true);   // could not reach the clinic system: hand over to WhatsApp instead
@@ -759,7 +768,54 @@ footer .logo{color:#fff;margin-bottom:12px}
       .then(function () { clearTimeout(timer); btn.disabled = false; btn.textContent = 'Request appointment'; });
   });
 
+  // The automatic reply: the clinic's free times, tap one and confirm
+  function offer(v, key, days) {
+    var box = $('#slots'), day = days.filter(function (d) { return d.date === v.date; })[0] || days.filter(function (d) { return v.date && d.date > v.date; })[0] || days[0], pick = '', note = '';
+    var first = v.name.split(/\s+/)[0];
+    $('#doneTitle').textContent = 'Thank you, ' + first + '!';
+    $('#doneText').textContent = 'We have your request for ' + CLINIC_NAMES[v.clinic] + '. Please choose a time and your appointment is confirmed.' +
+      (v.date && day.date !== v.date ? '\nThe day you asked for has no free times, so here is the nearest one.' : '') +
+      (/pain/i.test(v.treatment) ? '\nIf you have severe pain, swelling or bleeding, please call us now on 98869 20792.' : '');
+    $('#doneWa').hidden = true; box.hidden = false;
+    $('#bookForm').hidden = true; $('#formDone').hidden = false;
+    function btn(text, on, fn) { var b = document.createElement('button'); b.type = 'button'; b.className = 's'; b.textContent = text; b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.onclick = fn; return b; }
+    function group(title, list) { if (!list.length) return; var h = document.createElement('h4'), c = document.createElement('div'); h.textContent = title; c.className = 'chips'; list.forEach(function (x) { c.appendChild(x); }); box.appendChild(h); box.appendChild(c); }
+    function draw() {
+      box.textContent = '';
+      group('Day', days.map(function (d) { return btn(d.label, d === day, function () { day = d; pick = ''; note = ''; draw(); }); }));
+      var part = function (from, to) { return day.times.filter(function (t) { var h = Number(t.t.slice(0, 2)); return h >= from && h < to; }).map(function (t) { return btn(t.label, t.t === pick, function () { pick = t.t; note = ''; draw(); }); }); };
+      var parts = [['Morning', part(0, 12)], ['Afternoon', part(12, 16)], ['Evening', part(16, 24)]];
+      parts.sort(function (a, b) { return (v.time.indexOf(b[0]) === 0) - (v.time.indexOf(a[0]) === 0); }).forEach(function (p) { group(p[0], p[1]); });
+      if (note) { var e = document.createElement('div'); e.className = 'err'; e.setAttribute('role', 'alert'); e.textContent = note; box.appendChild(e); }
+      var ok = document.createElement('button'), t = day.times.filter(function (x) { return x.t === pick; })[0];
+      ok.type = 'button'; ok.id = 'slotOk'; ok.className = 'btn btn-primary'; ok.disabled = !t; ok.style.opacity = t ? 1 : .5;
+      ok.textContent = t ? 'Confirm ' + day.label + ', ' + t.label : 'Choose a time'; ok.onclick = function () { send(ok); }; box.appendChild(ok);
+    }
+    function send(ok) {
+      ok.disabled = true; ok.textContent = 'Confirming…';
+      fetch(API + '/api/public/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: key, date: day.date, time: pick }) })
+        .then(function (r) { return r.json().then(function (b) { return { s: r.status, b: b }; }); })
+        .then(function (x) {
+          if (x.s === 200) return booked(v, x.b);
+          note = x.b.error || 'Something went wrong. Please call us.';
+          if (x.s === 409) { if (!x.b.days.length) { box.hidden = true; return done(v, false); } days = x.b.days; day = days.filter(function (d) { return d.date === day.date; })[0] || days[0]; pick = ''; }
+          draw();
+        })
+        .catch(function () { note = 'Could not reach the clinic. Check your internet and try again, or call 98869 20792.'; draw(); });
+    }
+    draw(); $('#formCard').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  function booked(v, b) {
+    var line = b.day + ' at ' + b.time;
+    $('#slots').hidden = true; $('#doneTitle').textContent = 'Appointment confirmed';
+    $('#doneText').textContent = v.name + '\n' + line + '\nHandral Dentistry, ' + CLINIC_NAMES[v.clinic] + '\n\nPlease come 5 minutes early and bring old X-rays or reports if you have them. To change or cancel, call 98869 20792.';
+    $('#doneWa').href = 'https://wa.me/' + WA + '?text=' + encodeURIComponent('Hello Handral Dentistry, I booked an appointment on your website.\nName: ' + v.name + '\nPhone: ' + v.phone + '\nClinic: ' + CLINIC_NAMES[v.clinic] + '\nTime: ' + line + '\nFor: ' + v.treatment);
+    $('#doneWa').innerHTML = '<svg><use href="#wa"/></svg>Send on WhatsApp'; $('#doneWa').hidden = false;
+    $('#formCard').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
   function done(v, viaWa) {
+    $('#doneWa').hidden = false;
     var link = 'https://wa.me/' + WA + '?text=' + encodeURIComponent(waText(v));
     $('#doneWa').href = link;
     if (viaWa) {

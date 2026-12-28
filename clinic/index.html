@@ -10,6 +10,7 @@
 <title>Handral Clinic</title>
 <link rel="icon" type="image/png" href="/icon-192.png"/>
 <link rel="apple-touch-icon" href="/icon-180.png"/>
+<link rel="manifest" href="manifest.webmanifest"/>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
 <style>
@@ -621,6 +622,7 @@ function signedOut() {
 }
 async function signOut() {
   if (S.outbox.size && !confirm(`${S.outbox.size} change(s) are not saved to the cloud yet (no internet). Sign out anyway and lose them?`)) return;
+  try { const s = PUSH_OK && await pushSub(); if (s) { await api('/api/push/remove', { json: { endpoint: s.endpoint } }); await s.unsubscribe(); } } catch (e) {}
   try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
   await IDB.clear().catch(() => {});
   COLS.forEach(c => S.docs[c].clear()); S.outbox.clear(); S.rev = 0; S.me = null; S.loaded = false;
@@ -851,7 +853,7 @@ VIEWS.today = () => {
   return `${migrationBanner()}
   <h2 class="title">${hello}, ${esc(S.me.name)}</h2>
   <p class="lead">${fmtDay(t)}${CLINIC !== 'all' ? ' · ' + CLINICS[CLINIC] + ' clinic' : ' · all clinics'}</p>
-  ${webRequests()}
+  ${webConfirmed()}${webRequests()}
   ${chatAlerts()}
   <div class="stats">
     <div class="stat"><b>${active.length}</b><span>Appointments today</span></div>
@@ -873,11 +875,57 @@ VIEWS.today = () => {
   ${dueReminders()}`;
 };
 
+// Appointments that patients confirmed themselves on the website, until someone taps OK.
+function webConfirmed() {
+  const list = all('appointments').filter(a => a.webNew && a.status !== 'cancelled' && inClinic(a)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  if (!list.length) return '';
+  return `<div class="card" id="webConfirmed" style="border-color:#a7e0bd"><div class="card-h" style="background:var(--brand-soft);border-radius:var(--r) var(--r) 0 0"><h3>Confirmed on the website</h3><span class="tag paid">${list.length}</span></div><div class="list">
+    ${list.map(a => `<div class="row" style="flex-wrap:wrap"><div class="rmain" style="min-width:200px"><b>${fmtDay(a.date)}, ${fmtTime(a.time)}</b>
+      <small>${esc(a.name)} · ${esc(a.phone)}</small><small>${[a.treatment, CLINICS[a.clinic]].filter(Boolean).map(esc).join(' · ')}</small>
+      ${a.notes ? `<small style="white-space:normal">“${esc(a.notes)}”</small>` : ''}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn sm" onclick="webSeen('${esc(a.id)}')">OK</button>
+        <a class="btn sm ghost" href="tel:${esc(digits(a.phone))}" aria-label="Call">${icon('phone', 'width:16px;height:16px')}</a>
+        <a class="btn sm wa" target="_blank" rel="noopener" href="${esc(waLink(a.phone, apptMessage(a)))}" aria-label="WhatsApp">${icon('wa', 'width:16px;height:16px')}</a>
+        <button class="btn sm ghost" onclick="editAppt(get('appointments','${esc(a.id)}'))">Change</button></div></div>`).join('')}
+  </div></div>`;
+}
+function webSeen(id) { put('appointments', Object.assign({}, get('appointments', id), { webNew: false })); render(); }
+
+// Notifications on this phone
+const PUSH_OK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const pushSub = async () => { const r = await navigator.serviceWorker.getRegistration('/clinic/'); return r ? r.pushManager.getSubscription() : null; };
+async function pushOn(btn) {
+  btn.disabled = true;
+  try {
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications are blocked. Allow them for Handral Clinic in the phone’s Settings, then try again.');
+    const { key } = await api('/api/push');
+    await navigator.serviceWorker.register('/clinic/sw.js', { scope: '/clinic/' }); const reg = await navigator.serviceWorker.ready;
+    const old = await reg.pushManager.getSubscription(); if (old) await old.unsubscribe();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) });
+    await api('/api/push', { json: sub.toJSON() });
+    const { sent } = await api('/api/push/test', { json: {} });
+    toast(sent ? 'Turned on. A test notification is on its way.' : 'Turned on, but the test could not be sent');
+  } catch (e) { toast(e.message); }
+  pushState();
+}
+async function pushOff() {
+  try { const s = await pushSub(); if (s) { await api('/api/push/remove', { json: { endpoint: s.endpoint } }); await s.unsubscribe(); } toast('Notifications turned off on this phone'); } catch (e) { toast(e.message); }
+  pushState();
+}
+async function pushState() {
+  const el = $('#pushBox'); if (!el) return;
+  if (!PUSH_OK) { el.innerHTML = `<p class="muted">${/iPhone|iPad/.test(navigator.userAgent) ? 'On iPhone this works only from the Home Screen icon: open this page in Safari, tap Share, then Add to Home Screen, and open the app from that icon.' : 'This browser cannot show notifications.'}</p>`; return; }
+  const on = Notification.permission === 'granted' && await pushSub().catch(() => null);
+  el.innerHTML = on ? `<p style="margin-bottom:12px"><span class="tag paid">On</span> on this phone</p><button class="btn ghost" onclick="pushOff()">Turn off</button>`
+    : `<button class="btn" onclick="pushOn(this)">Turn on notifications</button>`;
+}
+
 // Appointment requests sent from the website's booking form.
 function webRequests() {
   const list = all('requests').filter(r => r.status === 'new' && (CLINIC === 'all' || !r.clinic || r.clinic === CLINIC)).sort((a, b) => String(a.received).localeCompare(b.received));
   if (!list.length) return '';
-  return `<div class="card" style="border-color:#bfd3fb"><div class="card-h" style="background:var(--blue-soft);border-radius:var(--r) var(--r) 0 0"><h3>New requests from the website</h3><span class="tag booked">${list.length}</span></div><div class="list">
+  return `<div class="card" style="border-color:#bfd3fb"><div class="card-h" style="background:var(--blue-soft);border-radius:var(--r) var(--r) 0 0"><h3>Website requests to call back</h3><span class="tag booked">${list.length}</span></div><div class="list">
     ${list.map(r => `<div class="row" style="flex-wrap:wrap"><div class="rmain" style="min-width:200px"><b>${esc(r.name)} · ${esc(r.phone)}</b>
       <small>${[r.treatment, r.clinic ? CLINICS[r.clinic] : '', r.date ? 'wants ' + fmtDate(r.date) : '', r.time].filter(Boolean).map(esc).join(' · ')}</small>
       ${r.message ? `<small style="white-space:normal">“${esc(r.message)}”</small>` : ''}<small>Sent ${esc(fmtDate(r.received))} ${esc(String(r.received || '').slice(11, 16))}</small></div>
@@ -1929,6 +1977,8 @@ function asstSettings() {
   const keyField = (id, label, set, ph) => `<label class="f"><span>${label} <span class="tag ${set ? 'paid' : 'due'}">${set ? 'saved' : 'not set'}</span></span><input id="${id}" type="password" autocomplete="off" placeholder="${set ? 'Saved — paste a new one to replace it' : ph}"/></label>`;
   return `<div class="card" id="assistant"><div class="card-h"><h3>WhatsApp & Instagram assistant</h3><span class="tag ${c.on ? 'paid' : 'due'}">${c.on ? 'On' : 'Off'}</span></div><div class="card-b">
     <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="a_on" style="width:auto" ${c.on ? 'checked' : ''}/><b>Answer patients automatically</b></label>
+    <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="a_web" style="width:auto" ${c.webBook !== false ? 'checked' : ''}/><b>Website: show free times and let patients book</b></label>
+    <p class="muted" style="font-size:13px;margin:-4px 0 14px">Works without WhatsApp or the AI key. It uses the opening hours, lunch break and days below.</p>
     <p class="muted" style="font-size:13px;margin:-4px 0 14px">Uses the Claude AI key above. It gives prices from your list, books free times, puts people on the waiting list and hands anything urgent or unusual to you (it shows on the Today page).</p>
     <label class="f"><span>Prices — one per line: treatment | starting price | note (optional)</span><textarea id="a_prices" rows="7" placeholder="Root canal (RCT) | 6500 | per tooth&#10;Teeth whitening | 4000&#10;Scaling & polishing | 800">${esc(c.prices.map(p => [p.name, p.from, p.note].filter(x => x !== undefined && x !== '').join(' | ')).join('\n'))}</textarea></label>
     <p class="muted" style="font-size:13px;margin:-6px 0 12px">Patients are told these are starting prices and that the exact cost comes after the check-up. Treatments not listed are never priced.</p>
@@ -1963,7 +2013,7 @@ function saveAsst() {
   const days = [...document.querySelectorAll('.a_day')].filter(x => x.checked).map(x => Number(x.value));
   const clinics = [...document.querySelectorAll('.a_cl')].filter(x => x.checked).map(x => x.value);
   if (!days.length || !clinics.length) return toast('Pick at least one day and one clinic');
-  put('settings', Object.assign({}, get('settings', 'assistant') || {}, { id: 'assistant', on: $('#a_on').checked, prices, days, clinics,
+  put('settings', Object.assign({}, get('settings', 'assistant') || {}, { id: 'assistant', on: $('#a_on').checked, webBook: $('#a_web').checked, prices, days, clinics,
     open: val('a_open') || '09:00', close: val('a_close') || '19:00', breakFrom: val('a_bf'), breakTo: val('a_bt'),
     slot: Math.max(10, num(val('a_slot')) || 30), chairs: Math.max(1, num(val('a_chairs')) || 1), daysAhead: Math.min(90, Math.max(1, num(val('a_ahead')) || 14)),
     doctor: val('a_doc'), staffPhone: val('a_phone'), extra: val('a_extra'), remind: $('#a_rem').checked, remindAt: val('a_remat') || '18:00',
@@ -1980,6 +2030,7 @@ VIEWS.settings = (sub) => {
   const s = settings(); const admin = S.me.role === 'admin';
   if (admin) after.push(loadUsers);
   if (FACE_OK) after.push(loadFaces);
+  after.push(pushState);
   if (admin && !ASST) loadAsst();
   if (admin && sub === 'assistant') after.push(() => { const el = $('#assistant'); if (el) el.scrollIntoView(); });
   return `<h2 class="title" style="margin-bottom:14px">Settings</h2>
@@ -1997,6 +2048,8 @@ VIEWS.settings = (sub) => {
     <p class="muted" style="margin-bottom:10px">Paste the key from console.anthropic.com. It is kept on the clinic server only, never on these devices.</p>
     <div style="display:flex;gap:8px"><input id="s_ai" type="password" placeholder="${S.ai ? 'Key saved — paste a new one to replace it' : 'sk-ant-…'}"/><button class="btn" onclick="saveAiKey()">Save</button></div></div></div>
   ${asstSettings()}` : ''}
+  <div class="card"><div class="card-h"><h3>Notifications</h3></div><div class="card-b">
+    <p class="muted" style="margin-bottom:12px">Be told on this phone when a patient confirms an appointment on the website, or needs a call back.</p><div id="pushBox"></div></div></div>
   <div class="card"><div class="card-h"><h3>My login</h3></div><div class="card-b">
     <p style="margin-bottom:12px">Signed in as <b>${esc(S.me.name)}</b> (${esc(S.me.username)})</p>
     ${FACE_OK ? `<div id="faceList" style="margin-bottom:12px" class="muted">Loading…</div>` : ''}

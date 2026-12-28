@@ -82,6 +82,9 @@ sudo -u clinic env CLINIC_DB=/var/lib/handral-clinic/clinic.db python3 /opt/hand
 - Served at https://clinicapi.handraldentistry.com via Caddy (automatic certificate).
 - Every change is also kept in a history table, with who made it and when.
 - Website booking requests are sent to the same server; if it can't be reached the visitor is sent to WhatsApp.
+- After sending the form the visitor sees that clinic's free times and can confirm one (opening hours, days off and the
+  on/off switch: Settings → WhatsApp & Instagram assistant). It is booked in the app, and phones with Settings →
+  Notifications turned on are told. If no time is picked within 10 minutes they get a "Please call" notification.
 
 ## WhatsApp & Instagram assistant (part of the clinic server)
 
