@@ -14,6 +14,7 @@ The Clinic Photos app (`photos/`) keeps photos only on the phone; Ortho Assess (
 
 ## Layout
 - `index.html` — public patient website
+- `logo.svg` — the clinic logo (redrawn from the owner's picture), used by every page; `icon-180.png`, `icon-192.png` and `logo-512.png` are made from it
 - `clinic/` — staff clinic management app
 - `_clinic/` — clinic server on the droplet (records for `clinic/`, Ortho Assess sync, and `assistant.py`, the WhatsApp &
   Instagram patient assistant). Test with `cd _clinic && python3 -m unittest discover tests` and, from the repository root,

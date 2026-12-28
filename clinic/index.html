@@ -8,7 +8,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-title" content="Handral Clinic"/>
 <title>Handral Clinic</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f5132'/%3E%3Cpath d='M20 18c-6 0-9 5-8 11 1 5 3 8 4 14 1 4 2 7 4 7s3-4 4-9c1-3 2-5 4-5s3 2 4 5c1 5 2 9 4 9s3-3 4-7c1-6 3-9 4-14 1-6-2-11-8-11-4 0-6 2-8 2s-4-2-8-2z' fill='%23fff'/%3E%3C/svg%3E"/>
+<link rel="icon" type="image/png" href="/icon-192.png"/>
+<link rel="apple-touch-icon" href="/icon-180.png"/>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
 <style>
@@ -33,7 +34,9 @@ svg.i{width:20px;height:20px;flex-shrink:0;stroke:currentColor;fill:none;stroke-
 /* ── Login ── */
 #login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:linear-gradient(160deg,#0b3d26,#15803d)}
 .login-card{background:#fff;border-radius:20px;padding:32px 26px;width:100%;max-width:380px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
-.login-card .logo{width:56px;height:56px;border-radius:16px;background:var(--brand);display:grid;place-items:center;margin-bottom:16px}
+.login-card .logo{width:56px;height:64px;margin-bottom:16px}
+.login-card .logo img{height:64px}
+.top .brand .mk{width:38px;height:38px;flex:none;border-radius:10px;background:#fff;display:grid;place-items:center}.top .brand .mk img{width:31px;height:33px}
 .login-card h1{font-size:22px;margin-bottom:4px}
 .login-card p.sub{color:var(--muted);margin-bottom:22px}
 .login-err{background:var(--red-soft);color:var(--red);padding:10px 12px;border-radius:10px;margin-bottom:14px;font-size:14px}
@@ -272,7 +275,7 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
 <!-- ── Sign in ── -->
 <div id="login" class="hidden">
   <form class="login-card" id="loginForm" autocomplete="on">
-    <div class="logo"><svg class="i" style="width:30px;height:30px;stroke:#fff"><use href="#i-tooth"/></svg></div>
+    <div class="logo"><img src="/logo.svg" alt="Handral Dentistry"/></div>
     <h1>Handral Clinic</h1>
     <p class="sub">Sign in to see patients, appointments and bills on any device.</p>
     <div class="login-err hidden" id="loginErr"></div>
@@ -293,7 +296,7 @@ table.t td.n,table.t th.n{text-align:right;font-variant-numeric:tabular-nums}
 <div id="app" class="hidden">
   <header class="top">
     <div class="brand">
-      <svg class="i" style="width:28px;height:28px"><use href="#i-tooth"/></svg>
+      <span class="mk"><img src="/logo.svg" alt=""/></span>
       <div><b>Handral Dentistry</b><small id="whoami"></small></div>
     </div>
     <div class="grow"></div>
@@ -1422,7 +1425,7 @@ function printInvoice(id) {
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Bill ${esc(i.no || '')} – ${esc(i.patient)}</title><style>
     body{font-family:Inter,Arial,sans-serif;color:#111;max-width:720px;margin:30px auto;padding:0 24px}h1{margin:0;color:#0f5132}.top{display:flex;justify-content:space-between;border-bottom:3px solid #0f5132;padding-bottom:14px;margin-bottom:20px}
     table{width:100%;border-collapse:collapse;margin:16px 0}td,th{padding:9px 6px;border-bottom:1px solid #ddd;text-align:left}td.n,th.n{text-align:right}.tot td{font-weight:700;font-size:17px}.foot{margin-top:40px;color:#555;font-size:13px}</style></head><body>
-    <div class="top"><div><h1>${esc(s.name)}</h1><div>${esc(s.doctor)}</div><div>${esc(CLINICS[i.clinic] || '')} clinic · ${esc(s.address)}</div>${s.phone ? `<div>Phone: ${esc(s.phone)}</div>` : ''}${s.gstin ? `<div>GSTIN: ${esc(s.gstin)}</div>` : ''}</div>
+    <div class="top"><div style="display:flex;gap:16px"><img src="${location.origin}/logo.svg" alt="" style="height:84px"><div><h1>${esc(s.name)}</h1><div>${esc(s.doctor)}</div><div>${esc(CLINICS[i.clinic] || '')} clinic · ${esc(s.address)}</div>${s.phone ? `<div>Phone: ${esc(s.phone)}</div>` : ''}${s.gstin ? `<div>GSTIN: ${esc(s.gstin)}</div>` : ''}</div></div>
     <div style="text-align:right"><b>BILL ${esc(i.no || '')}</b><div>${fmtDate(i.date)}</div></div></div>
     <div><b>Patient:</b> ${esc(i.patient)}${i.phone ? ' · ' + esc(i.phone) : ''}</div>
     <table><tr><th>Treatment</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr>
