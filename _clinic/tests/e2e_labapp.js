@@ -79,9 +79,10 @@ async function waitFor(fn, msg) { for (let i = 0; i < 150; i++) { if (await fn()
   await p.waitForSelector("#clist >> text=10:30 AM"); assert(true, "fitting date shown");
   await p.click("#clist .row b"); await p.click("text=Sent back to lab");
   await waitFor(async () => { const c = (await cases())[0]; return c.status === "remake" && !c.receivedDate && c.dueDate > c.sentDate; }, "sent back with a new due date");
-  await p.click(".seg >> text=At lab"); await p.click("#clist >> text=Received"); await p.click(".seg >> text=Ready to fit"); await p.click("#clist .btn >> text=Fitted");
-  await waitFor(async () => { const c = (await cases())[0]; return c.status === "fitted" && c.fittedDate && c.log.length === 5; }, "marked fitted, with its history");
+  await p.click(".seg >> text=At lab"); await p.click("#clist >> text=Received"); await p.click(".seg >> text=Ready to fit"); assert(!(await p.textContent("#clist")).includes("Book fitting"), "no Book fitting button"); await shot("ready"); await p.click("#clist .btn >> text=Cementation done");
+  await waitFor(async () => { const c = (await cases())[0]; return c.status === "fitted" && c.fittedDate && c.log.length === 5; }, "cementation done, with its history");
   await p.click("#undoBtn"); await waitFor(async () => (await cases())[0].status === "received", "undo works");
+  assert(await p.evaluate(() => row({ ...all("cases")[0], fitDate: "" }).includes("Cementation done")), "Cementation done needs no fitting date");
   await p.click(".seg >> text=To send"); await p.fill("#csearch", "is-1001");
   assert((await p.textContent("#clist")).includes("Test <b>One</b>"), "search by case number, name shown safely"); await p.fill("#csearch", "");
 
