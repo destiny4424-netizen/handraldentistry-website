@@ -1514,7 +1514,7 @@ VIEWS.scan = () => {
   <div class="card card-b">
     <label class="f"><span>Clinic</span>${clinicSelect('f_sclinic', scanClinic)}</label>
     <button class="btn block" style="min-height:64px;font-size:16px" onclick="scanPick()" ${S.ai ? '' : 'disabled'}>${icon('cam', 'width:24px;height:24px')}Take or choose photo</button>
-    <p class="muted" style="margin-top:10px;font-size:13.5px">Tip: lay the page flat in good light and fill the frame with it.</p>
+    <p class="muted" style="margin-top:10px;font-size:13.5px">Tip: lay the page flat in good light, hold the phone the same way up as the writing and fill the frame with it.</p>
   </div>`;
 };
 function scanPick() {
@@ -1539,8 +1539,8 @@ function scanRow(e) {
   const has = v => v !== null && v !== undefined && v !== '', paid = num(e.amount), fee = num(e.total);
   const due = has(e.due) && !(num(e.due) === 0 && !paid && fee) ? num(e.due) : null;
   const total = due === null ? fee : paid + due;
-  const r = { name: String(e.name || '').trim(), phone: String(e.phone || ''), age: e.age, gender: e.gender, treatment: String(e.treatment || '').trim(), amount: paid || '', total: total || '',
-    fee: fee || 0, due, payMode: e.payMode, date: /^\d{4}-\d\d-\d\d$/.test(e.date || '') ? e.date : today(), noDate: !e.date, time: /^\d\d:\d\d$/.test(e.time || '') ? e.time : '', notes: e.notes ? String(e.notes) : '', match: e.match };
+  const r = { name: String(e.name || '').trim(), phone: String(e.phone || ''), age: e.age, gender: e.gender, address: e.address ? String(e.address).trim() : '', treatment: String(e.treatment || '').trim(), amount: paid || '', total: total || '',
+    fee: fee || 0, due, payMode: ['Cash', 'UPI', 'Card'].find(m => m.toLowerCase() === String(e.payMode || '').toLowerCase()) || '', date: /^\d{4}-\d\d-\d\d$/.test(e.date || '') ? e.date : today(), noDate: !e.date, time: /^\d\d:\d\d$/.test(e.time || '') ? e.time : '', notes: e.notes ? String(e.notes) : '', match: e.match };
   r.pid = scanWho(r).pid;
   return r;
 }
@@ -1629,9 +1629,14 @@ function scanCheck() {
 }
 function scanStatus(e, k, r) {
   const who = scanWho(e).list, left = num(e.total) ? num(e.total) - num(e.amount) : 0;
+  const bad10 = digits(e.phone) && !/^(0|91)?\d{10}$/.test(digits(e.phone));
+  const who1 = [e.age ? e.age + ' yrs' : '', ({ M: 'Male', F: 'Female' })[e.gender] || e.gender, e.address].filter(Boolean).join(' · ');
   return `${who.length ? `<label class="f"><span>Patient</span><select onchange="scanSet(${k},'pid',this.value)">${e.pid === '?' ? '<option value="?" selected>Choose…</option>' : ''}
       ${who.map(p => `<option value="${esc(p.id)}" ${p.id === e.pid ? 'selected' : ''}>${esc(p.name)}${p.phone ? ' · ' + esc(p.phone) : ''}</option>`).join('')}<option value="" ${e.pid === '' ? 'selected' : ''}>+ New patient</option></select></label>` : ''}
     ${r.open.length ? `<label class="f"><span>Payment is for</span><select onchange="scanSet(${k},'bill',this.value)">${r.open.map(i => `<option value="${esc(i.id)}" ${r.bill === i ? 'selected' : ''}>Old bill ${esc(i.no || '')}, ${esc((i.items || []).map(x => x.desc).join(', '))}: ${rs(leftOn(i))} left</option>`).join('')}<option value="" ${r.money === 'new' ? 'selected' : ''}>A new bill</option></select></label>` : ''}
+    ${num(e.amount) ? `<label class="f"><span>Paid by</span><select onchange="scanSet(${k},'payMode',this.value)">${opt(['Cash', 'UPI', 'Card'], e.payMode || 'Cash')}</select></label>` : ''}
+    ${bad10 ? `<div style="color:var(--amber);font-weight:600;margin-bottom:8px">Phone has ${digits(e.phone).length} digits. Check it with the page.</div>` : ''}
+    ${who1 ? `<div class="muted" style="font-size:14px;margin-bottom:8px">${esc(who1)}</div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${r.saved ? '<span class="tag arrived">Already saved</span>' : `<span class="tag booked">${e.pid ? 'Existing patient' : 'New patient'}</span>`}
       ${r.after > 0.5 ? `<span class="tag due">Still to pay ${rs(r.after)}</span>` : (r.money === 'new' || r.money === 'pay') && !r.stop ? '<span class="tag paid">Fully paid</span>' : left > 0.5 && r.money === 'skip' ? `<span class="tag due">Still to pay ${rs(left)}</span>` : ''}</div>
     ${r.stop && e.use ? `<div style="color:var(--red);font-weight:600;margin-top:8px">${esc(r.stop)}</div>` : ''}
@@ -1648,7 +1653,7 @@ function scanReview() {
   ${scanRows.map((e, k) => `<div class="card card-b" id="sr_${k}" style="opacity:${e.use ? 1 : .6}">
     <label style="display:flex;gap:10px;align-items:center;margin-bottom:10px;font-weight:600"><input type="checkbox" style="width:22px;min-height:22px" ${e.use ? 'checked' : ''} onchange="scanSet(${k},'use',this.checked)"/>Entry ${k + 1}</label>
     <div class="grid2">${f(k, 'name', 'Name')}${f(k, 'phone', 'Phone', 'inputmode="tel"')}</div>
-    ${f(k, 'treatment', 'Treatment')}
+    ${f(k, 'treatment', 'Treatment', 'placeholder="Not written on the page"')}
     <div class="grid2">${f(k, 'total', 'Total ₹', 'inputmode="numeric" placeholder="Same as paid"')}${f(k, 'amount', 'Paid ₹', 'inputmode="numeric"')}</div>
     <div class="grid2">${f(k, 'date', e.noDate ? 'Date (not on the page, check)' : 'Date', 'type="date"')}${e.time || e.date > today() ? f(k, 'time', 'Appointment time', 'type="time"') : ''}</div>
     <div class="scanst">${scanStatus(e, k, plans[k])}</div>
@@ -1681,10 +1686,13 @@ function scanSave() {
   rows.forEach((e, k) => {
     if (!e.use) return;
     if (!e.pid) { const m = made.find(q => nameN(q.name) === nameN(e.name) && phoneOk(q.phone, e.phone)); if (m) e.pid = m.id; }
-    if (!e.pid) { const q = save('patients', '', { name: e.name.trim(), phone: e.phone.trim(), age: e.age || '', gender: e.gender || '', complaint: e.treatment || '', clinic: scanClinic, date: e.date || today() }); made.push(q); e.pid = q.id; }
+    if (!e.pid) { const q = save('patients', '', { name: e.name.trim(), phone: e.phone.trim(), age: e.age || '', gender: ({ M: 'Male', F: 'Female' })[e.gender] || e.gender || '', address: e.address || '', complaint: e.treatment || '', clinic: scanClinic, date: e.date || today() }); made.push(q); e.pid = q.id; }
     let r = scanPlan(e, batch); const again = first[k].saved;
     if (again && !r.time) r = scanPlan(e, batch, true);
-    const p = r.p, tr = e.treatment.trim(), a = r.appt;
+    const fill = {}, more = { phone: e.phone.trim(), age: e.age, gender: ({ M: 'Male', F: 'Female' })[e.gender] || e.gender, address: e.address };
+    for (const c in more) if (more[c] && !r.p[c]) fill[c] = more[c];   // only what the patient's file does not have yet
+    if (Object.keys(fill).length) save('patients', r.p.id, fill);
+    const p = get('patients', r.p.id), tr = e.treatment.trim(), a = r.appt;
     if (r.time) save('appointments', a.id, { patientId: p.id, time: e.time });
     else if (r.visit === 'add') save('appointments', '', { patientId: p.id, name: p.name, phone: p.phone, date: r.d, time: e.time || '', treatment: tr, doctor: 'Dr. R.K. Handral', clinic: scanClinic, status: r.future ? 'booked' : 'done', notes: e.notes });
     else if (r.visit === 'update') {

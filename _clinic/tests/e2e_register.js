@@ -90,6 +90,12 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await p.selectOption("#sr_0 select", { index: 1 }); await save(); assert((await of("Kiran")).n === 2, "asks which of two patients with the same name");
   await read([row("Asha One", { treatment: "Scaling", amount: 500 })], true); assert((await p.textContent("#main")).includes("too long to read fully"), "says when a page was cut off");
   await p.click("#sr_0 input[type=checkbox]"); await save(); assert((await of("Asha One")).visits.length === 2, "a true second visit can be ticked in");
+  // The clinic's own layout: name, then phone, age/sex, place; charge with (UPI) under it; no treatment written
+  await read([row("Mohan. Ka", { phone: "9000000021", age: 52, gender: "M", address: "Mudhol", amount: 450, payMode: "UPI", date: Y }), row("Nita. B", { phone: "900000002", amount: 200, payMode: "upi", date: Y }), row("Gita Seven", { phone: "9000000022", age: 41, gender: "F", address: "Bilagi", amount: 50, date: Y })]);
+  assert((await card(0)).includes("52 yrs · Male · Mudhol") && !(await card(0)).includes("digits") && (await card(1)).includes("Phone has 9 digits"), "details shown, wrong phone length pointed out"); await shot("reg-clinic");
+  await p.selectOption("#sr_2 select >> nth=-1", "Card"); await save();
+  const own = await p.evaluate(() => { const g = n => { const q = all("patients").find(x => x.name === n); return [q.phone, q.age, q.gender, q.address, ...paymentsOf(q.id).map(y => y.amount + y.mode)].join(); }; return [g("Mohan. Ka"), g("Gita Seven"), g("Nita. B")]; });
+  assert(own[0] === "9000000021,52,Male,Mudhol,450UPI" && own[1].startsWith("9000000022,41,Female,Bilagi") && own[1].includes("50Card") && own[2].includes("200UPI"), "place and payment mode saved, gaps in an old file filled " + own.join(" | "));
   // Fixing a misread name finds the patient
   await read([row("Bila Tow", { treatment: "RCT" })]); await p.fill("#sr_0 input >> nth=1", "Bala Two"); await p.press("#sr_0 input >> nth=1", "Tab"); await p.waitForSelector("#sr_0 >> text=Already saved"); assert(!(await ticks())[0], "correcting the name finds the saved visit");
   await p.waitForFunction(() => S.outbox.size === 0); assert(errors.length === 0, "synced, no errors in the page " + errors.join(" | "));
