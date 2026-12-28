@@ -1210,7 +1210,7 @@ async function loadImg(fid, elId) {
   const u = await imgCache[fid]; if (u && document.getElementById(elId)) document.getElementById(elId).src = u;
 }
 function pickPhoto(pid, type) {
-  const f = $('#filePick'); f.value = '';
+  const f = $('#filePick'); f.value = ''; f.multiple = false;
   f.onchange = async () => {
     const file = f.files[0]; if (!file) return;
     toast('Uploading…');
@@ -1653,31 +1653,40 @@ VIEWS.reports = () => {
 };
 
 // ── Read register with AI ──────────────────────────────────────────────
-let scanRows = null, scanClinic = null, scanCut = false;
+let scanRows = null, scanClinic = null, scanCut = false, scanKind = 'reg', scanDay = '';
 VIEWS.scan = () => {
   scanClinic = scanClinic || defClinic();
   if (scanRows) return scanReview();
   return `<h2 class="title">Read a register page</h2><p class="lead">Take a photo of a handwritten register or appointment book page. Claude AI reads it and fills in patients, visits, payments and appointments for you to check.</p>
   ${S.ai ? '' : `<div class="banner warn">The Claude AI key is not set yet. ${S.me.role === 'admin' ? '<a href="#settings">Add it in Settings</a>.' : 'Ask the doctor to add it in Settings.'}</div>`}
   <div class="card card-b">
+    <label class="f"><span>What is on the page?</span><select id="f_skind" onchange="scanKeep();scanKind=this.value;render()"><option value="reg" ${scanKind === 'reg' ? 'selected' : ''}>OPD or treatment register (visits, payments)</option><option value="appt" ${scanKind === 'appt' ? 'selected' : ''}>Appointment book (bookings)</option></select></label>
     <label class="f"><span>Clinic</span>${clinicSelect('f_sclinic', scanClinic)}</label>
-    <button class="btn block" style="min-height:64px;font-size:16px" onclick="scanPick()" ${S.ai ? '' : 'disabled'}>${icon('cam', 'width:24px;height:24px')}Take or choose photo</button>
-    <p class="muted" style="margin-top:10px;font-size:13.5px">Tip: lay the page flat in good light, hold the phone the same way up as the writing and fill the frame with it.</p>
+    ${scanKind === 'appt' ? `<label class="f"><span>Date of the page (only if it is not written on it)</span><input id="f_sday" type="date" value="${esc(scanDay)}"/></label>` : ''}
+    <button class="btn block" style="min-height:64px;font-size:16px" onclick="scanPick()" ${S.ai ? '' : 'disabled'}>${icon('cam', 'width:24px;height:24px')}Take or choose photos</button>
+    <p class="muted" style="margin-top:10px;font-size:13.5px">You can choose up to 10 pages of the same clinic together. Tip: lay the page flat in good light, hold the phone the same way up as the writing and fill the frame with it.</p>
   </div>`;
 };
+function scanKeep() { scanClinic = val('f_sclinic') || scanClinic; const d = $('#f_sday'); if (d) scanDay = d.value; }
 function scanPick() {
-  scanClinic = val('f_sclinic') || scanClinic;
-  const f = $('#filePick'); f.value = '';
+  scanKeep();
+  const f = $('#filePick'); f.value = ''; f.multiple = true;
   f.onchange = async () => {
-    const file = f.files[0]; if (!file) return;
-    $('#main').innerHTML = '<div class="loading"><div class="spin"></div>Reading the page… this takes about 20 seconds.</div>';
-    try {
-      const blob = await shrink(file, 1800);
-      const b64 = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(blob); });
-      const res = await api('/api/ai/read', { json: { image: b64, mime: blob.type || 'image/jpeg', names: all('patients').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(p => p.name).slice(0, 400) } });
-      scanCut = !!res.cut; scanRows = (res.entries || []).map(scanRow);
-      if (!scanRows.length) { scanRows = null; toast('Could not find any entries on that page'); }
-    } catch (e) { toast(e.message); }
+    const files = [...f.files].slice(0, 10), rows = [], failed = []; f.multiple = false; if (!files.length) return;
+    let why = ''; scanCut = false;
+    for (let n = 0; n < files.length; n++) {
+      $('#main').innerHTML = `<div class="loading"><div class="spin"></div>Reading ${files.length > 1 ? `page ${n + 1} of ${files.length}` : 'the page'}… this takes about 20 seconds${files.length > 1 ? ' a page. Keep the app open.' : '.'}</div>`;
+      try {
+        const blob = await shrink(files[n], 1800);
+        const b64 = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(blob); });
+        const res = await api('/api/ai/read', { json: { kind: scanKind, image: b64, mime: blob.type || 'image/jpeg', names: all('patients').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(p => p.name).slice(0, 400) } });
+        if (res.cut) scanCut = true;
+        if (!(res.entries || []).length) { failed.push(n + 1); why = 'no entries found'; }
+        rows.push(...(res.entries || []).map(scanRow));
+      } catch (e) { failed.push(n + 1); why = e.message; }
+    }
+    scanRows = rows.length ? rows : null;
+    if (failed.length) toast(files.length === 1 ? (why === 'no entries found' ? 'Could not find any entries on that page' : why) : `Page ${failed.join(', ')} could not be read: ${why}`);
     render();
   };
   f.click();
@@ -1689,6 +1698,10 @@ function scanRow(e) {
   const total = due === null ? fee : paid + due;
   const r = { name: String(e.name || '').trim(), phone: String(e.phone || ''), age: e.age, gender: e.gender, address: e.address ? String(e.address).trim() : '', treatment: String(e.treatment || '').trim(), amount: paid || '', total: total || '',
     fee: fee || 0, due, payMode: ['Cash', 'UPI', 'Card'].find(m => m.toLowerCase() === String(e.payMode || '').toLowerCase()) || '', date: /^\d{4}-\d\d-\d\d$/.test(e.date || '') ? e.date : today(), noDate: !e.date, time: /^\d\d:\d\d$/.test(e.time || '') ? e.time : '', notes: e.notes ? String(e.notes) : '', match: e.match };
+  if (scanKind === 'appt') {   // a booking, never a visit or a bill
+    r.appt = true; r.notes = [r.notes, paid || fee ? 'Amount on the page: ' + (paid || fee) : ''].filter(Boolean).join('. ');
+    r.amount = r.total = ''; r.fee = 0; r.due = null; r.crossed = /^crossed out/i.test(r.notes); if (r.noDate) r.date = scanDay;
+  }
   r.pid = scanWho(r).pid;
   return r;
 }
@@ -1712,7 +1725,7 @@ function scanWho(e) {
 function scanPlan(e, batch, force) {
   const p = e.pid && e.pid !== '?' ? get('patients', e.pid) : null, t = today(), d = e.date || t, paid = num(e.amount), total = num(e.total), tr = textN(e.treatment);
   const mine = x => batch && batch.has(x.id), day = d > t ? t : d;
-  const r = { p, d, day, paid, total, future: d > t || (d === t && !!e.time && !paid && !total), visit: 'add', money: 'none', open: [], msgs: [] };
+  const r = { p, d, day, paid, total, future: e.appt || d > t || (d === t && !!e.time && !paid && !total), visit: 'add', money: 'none', open: [], msgs: [] };
   // Bookings from WhatsApp may have no patient file yet: match those by name and phone.
   const free = a => !a.patientId && nameN(a.name) && phoneOk(a.phone, e.phone) && (nameN(a.name) === nameN(e.name) || (ph10(e.phone).length === 10 && ph10(a.phone) === ph10(e.phone) && nameN(a.name).split(' ')[0] === nameN(e.name).split(' ')[0]));
   const visits = (p ? apptsOf(p.id) : []).concat(all('appointments').filter(free)).filter(a => a.status !== 'cancelled'), here = force ? [] : visits.filter(a => a.date === d);
@@ -1756,7 +1769,13 @@ function scanPlan(e, batch, force) {
   r.already = (r.visit === 'skip' || !!r.like) && (!!r.like || r.money === 'skip' || r.money === 'none');
   if (r.already && !r.like && !r.time) r.msgs = [r.future ? 'Already booked.' : 'Already in the app. Tick only if this is a second visit that day.'];
   if (!e.name.trim()) r.stop = 'Write the patient’s name';
+  else if (e.appt && !e.date) r.stop = 'Write the date of the appointment';
   else if (e.pid === '?') r.stop = 'Choose which patient this is';
+  if (e.appt && !r.already) {
+    r.off = e.crossed || (!!e.date && d < t);
+    if (r.off) r.msgs.push(e.crossed ? 'This name is crossed out on the page, so it is not ticked.' : 'This day has passed, so it is not ticked.');
+    else if (!e.time && r.visit === 'add') r.msgs.push('No time was read. Write it, or the website may offer that time to someone else.');
+  }
   return r;
 }
 const scanSame = (a, b) => a.pid && a.pid !== '?' ? a.pid === b.pid : !b.pid && nameN(a.name) === nameN(b.name) && phoneOk(a.phone, b.phone);
@@ -1771,7 +1790,7 @@ function scanCheck() {
       else r.msgs.push(`Same patient as entry ${j + 1}: kept as one visit.`);
     }
     r.saved = r.already || !!r.twin;
-    if (!e.useSet) e.use = !r.saved;
+    if (!e.useSet) e.use = !r.saved && !r.off;
   });
   return plans;
 }
@@ -1802,8 +1821,8 @@ function scanReview() {
     <label style="display:flex;gap:10px;align-items:center;margin-bottom:10px;font-weight:600"><input type="checkbox" style="width:22px;min-height:22px" ${e.use ? 'checked' : ''} onchange="scanSet(${k},'use',this.checked)"/>Entry ${k + 1}</label>
     <div class="grid2">${f(k, 'name', 'Name')}${f(k, 'phone', 'Phone', 'inputmode="tel"')}</div>
     ${f(k, 'treatment', 'Treatment', 'placeholder="Not written on the page"')}
-    <div class="grid2">${f(k, 'total', 'Total ₹', 'inputmode="numeric" placeholder="Same as paid"')}${f(k, 'amount', 'Paid ₹', 'inputmode="numeric"')}</div>
-    <div class="grid2">${f(k, 'date', e.noDate ? 'Date (not on the page, check)' : 'Date', 'type="date"')}${e.time || e.date > today() ? f(k, 'time', 'Appointment time', 'type="time"') : ''}</div>
+    ${e.appt ? '' : `<div class="grid2">${f(k, 'total', 'Total ₹', 'inputmode="numeric" placeholder="Same as paid"')}${f(k, 'amount', 'Paid ₹', 'inputmode="numeric"')}</div>`}
+    <div class="grid2">${f(k, 'date', e.noDate ? 'Date (not on the page, check)' : 'Date', 'type="date"')}${e.appt || e.time || e.date > today() ? f(k, 'time', 'Appointment time', 'type="time"') : ''}</div>
     <div class="scanst">${scanStatus(e, k, plans[k])}</div>
   </div>`).join('')}
   <button class="btn block" id="scanSaveBtn" style="min-height:56px" onclick="scanSave()">${scanBtn()}</button>`;
@@ -1834,7 +1853,7 @@ function scanSave() {
   rows.forEach((e, k) => {
     if (!e.use) return;
     if (!e.pid) { const m = made.find(q => nameN(q.name) === nameN(e.name) && phoneOk(q.phone, e.phone)); if (m) e.pid = m.id; }
-    if (!e.pid) { const q = save('patients', '', { name: e.name.trim(), phone: e.phone.trim(), age: e.age || '', gender: ({ M: 'Male', F: 'Female' })[e.gender] || e.gender || '', address: e.address || '', complaint: e.treatment || '', clinic: scanClinic, date: e.date || today() }); made.push(q); e.pid = q.id; }
+    if (!e.pid) { const q = save('patients', '', { name: e.name.trim(), phone: e.phone.trim(), age: e.age || '', gender: ({ M: 'Male', F: 'Female' })[e.gender] || e.gender || '', address: e.address || '', complaint: e.treatment || '', clinic: scanClinic, date: e.date && e.date < today() ? e.date : today() }); made.push(q); e.pid = q.id; }
     let r = scanPlan(e, batch); const again = first[k].saved;
     if (again && !r.time) r = scanPlan(e, batch, true);
     const fill = {}, more = { phone: e.phone.trim(), age: e.age, gender: ({ M: 'Male', F: 'Female' })[e.gender] || e.gender, address: e.address };
@@ -1864,7 +1883,7 @@ function scanSave() {
 // The clinic server answers patients on WhatsApp and Instagram (prices, free times, booking),
 // sends tomorrow's reminders and offers cancelled slots to the waiting list. Conversations and
 // the waiting list are records like any other, so every device sees them.
-const ASST_DEF = { on: false, open: '09:00', close: '19:00', breakFrom: '', breakTo: '', days: [1, 2, 3, 4, 5, 6], slot: 30, chairs: 1, daysAhead: 14,
+const ASST_DEF = { webFrom: '2027-01-01', on: false, open: '09:00', close: '19:00', breakFrom: '', breakTo: '', days: [1, 2, 3, 4, 5, 6], slot: 30, chairs: 1, daysAhead: 14,
   doctor: '', clinics: ['bagalkot', 'vidyagiri', 'navanagar'], prices: [], extra: '', remind: true, remindAt: '18:00',
   remindTemplate: '', offerTemplate: '', templateLang: 'en', offerHours: 2, staffPhone: '' };
 const asstCfg = () => { const c = Object.assign({}, ASST_DEF, get('settings', 'assistant') || {}); c.doctor = c.doctor || settings().doctor; return c; };
@@ -1979,6 +1998,7 @@ function asstSettings() {
     <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="a_on" style="width:auto" ${c.on ? 'checked' : ''}/><b>Answer patients automatically</b></label>
     <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="a_web" style="width:auto" ${c.webBook !== false ? 'checked' : ''}/><b>Website: show free times and let patients book</b></label>
     <p class="muted" style="font-size:13px;margin:-4px 0 14px">Works without WhatsApp or the AI key. It uses the opening hours, lunch break and days below.</p>
+    <label class="f"><span>Website booking starts on</span><input id="a_webf" type="date" value="${esc(c.webFrom || '')}"/></label>
     <p class="muted" style="font-size:13px;margin:-4px 0 14px">Uses the Claude AI key above. It gives prices from your list, books free times, puts people on the waiting list and hands anything urgent or unusual to you (it shows on the Today page).</p>
     <label class="f"><span>Prices — one per line: treatment | starting price | note (optional)</span><textarea id="a_prices" rows="7" placeholder="Root canal (RCT) | 6500 | per tooth&#10;Teeth whitening | 4000&#10;Scaling & polishing | 800">${esc(c.prices.map(p => [p.name, p.from, p.note].filter(x => x !== undefined && x !== '').join(' | ')).join('\n'))}</textarea></label>
     <p class="muted" style="font-size:13px;margin:-6px 0 12px">Patients are told these are starting prices and that the exact cost comes after the check-up. Treatments not listed are never priced.</p>
@@ -2013,7 +2033,7 @@ function saveAsst() {
   const days = [...document.querySelectorAll('.a_day')].filter(x => x.checked).map(x => Number(x.value));
   const clinics = [...document.querySelectorAll('.a_cl')].filter(x => x.checked).map(x => x.value);
   if (!days.length || !clinics.length) return toast('Pick at least one day and one clinic');
-  put('settings', Object.assign({}, get('settings', 'assistant') || {}, { id: 'assistant', on: $('#a_on').checked, webBook: $('#a_web').checked, prices, days, clinics,
+  put('settings', Object.assign({}, get('settings', 'assistant') || {}, { id: 'assistant', on: $('#a_on').checked, webBook: $('#a_web').checked, webFrom: val('a_webf'), prices, days, clinics,
     open: val('a_open') || '09:00', close: val('a_close') || '19:00', breakFrom: val('a_bf'), breakTo: val('a_bt'),
     slot: Math.max(10, num(val('a_slot')) || 30), chairs: Math.max(1, num(val('a_chairs')) || 1), daysAhead: Math.min(90, Math.max(1, num(val('a_ahead')) || 14)),
     doctor: val('a_doc'), staffPhone: val('a_phone'), extra: val('a_extra'), remind: $('#a_rem').checked, remindAt: val('a_remat') || '18:00',

@@ -43,6 +43,7 @@ SECRET_KEYS = ("wa_token", "wa_phone_id", "ig_token", "meta_app_secret")
 DEFAULTS = {
     "on": False,               # answer patients automatically
     "webBook": True,           # website: reply with free times and let the patient book one (webbook.py)
+    "webFrom": "2027-01-01",   # ... from this day on; before it, requests are call-backs
     "open": "09:00", "close": "19:00",
     "breakFrom": "", "breakTo": "",
     "days": [1, 2, 3, 4, 5, 6],  # ISO weekdays the clinics open (Mon=1)
