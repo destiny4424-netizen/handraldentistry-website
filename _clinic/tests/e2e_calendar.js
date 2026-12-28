@@ -38,6 +38,9 @@ async function waitUp(url) { for (let i = 0; i < 100; i++) { try { await fetch(u
   assert(!(await free()).includes("11:00 AM") && (await free()).includes("12:00 PM"), "11:15 fills the 11:00 time; a cancelled time is free again"); await shot("cal-booked");
   await p.click("#clinicbar >> text=Bagalkot"); assert((await free()).includes("11:00 AM") && await p.textContent(".mday.on em") === "1", "one clinic at a time"); await p.click("#clinicbar >> text=All clinics");
 
+  await p.click(".mday[aria-label^='Sunday, 3 January']"); assert((await main()).includes("closed on this day") && !(await free()).length && await p.isVisible("#main >> text=Book appointment"), "closed on Sunday, but can still be booked");
+  await p.click(".mday[aria-label^='Friday, 1 January']");
+  await p.evaluate(() => go("settings")); await p.waitForSelector("#a_open"); assert(await p.evaluate(() => { const c = $("#a_close"); return document.documentElement.scrollWidth <= innerWidth && c.getBoundingClientRect().right <= c.closest(".card-b").getBoundingClientRect().right; }), "Settings fits the phone"); await p.evaluate(() => go("calendar")); await p.waitForSelector(".mgrid");
   // Opening hours and lunch from Settings, past days, week view, moving about
   await p.evaluate(() => { put("settings", Object.assign({}, ASST_DEF, { id: "assistant", breakFrom: "13:00", breakTo: "14:00", close: "18:00" })); render(); });
   assert(!(await free()).some(x => ["1:00 PM", "1:30 PM", "6:00 PM", "5:45 PM"].includes(x)) && (await free()).includes("5:30 PM"), "lunch and closing time respected");

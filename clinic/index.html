@@ -144,7 +144,9 @@ label.f>span{display:block;font-size:13px;font-weight:600;color:var(--muted);mar
 input,select,textarea{width:100%;border:1.5px solid var(--line);border-radius:10px;padding:11px 12px;background:#fff;font-size:16px;min-height:46px;outline:none}
 textarea{min-height:80px;resize:vertical}
 input:focus,select:focus,textarea:focus{border-color:var(--brand2);box-shadow:0 0 0 3px rgba(21,128,61,.12)}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 12px}
+/* iPhone draws date and time boxes wider than their column unless told not to */
+input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;min-width:0;max-width:100%}
 .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 10px}
 @media(max-width:520px){.grid3{grid-template-columns:1fr 1fr}}
 .pills{display:flex;flex-wrap:wrap;gap:8px}
@@ -1201,10 +1203,11 @@ function calMove(n) {   // a month (or week) back or forward
   const d = new Date(calDay.slice(0, 8) + '01T12:00'); d.setMonth(d.getMonth() + n);
   const first = dstr(d); calGo(first.slice(0, 7) === today().slice(0, 7) ? today() : first);
 }
+const isClosed = d => !asstCfg().days.includes((new Date(d + 'T12:00').getDay() + 6) % 7 + 1);   // the days off in Settings
 // Times of the day with nobody booked, from the opening hours in Settings (used by the WhatsApp assistant too).
 function freeTimes(d, list) {
   const c = asstCfg(), step = Math.max(10, num(c.slot) || 30), out = [], now = new Date(), taken = list.filter(a => a.time && !isOff(a)).map(a => mins(a.time));
-  if (d < today()) return out;
+  if (d < today() || isClosed(d)) return out;
   for (let m = mins(c.open); m + step <= mins(c.close); m += step) {
     if (d === today() && m < now.getHours() * 60 + now.getMinutes()) continue;
     if (c.breakFrom && c.breakTo && m < mins(c.breakTo) && m + step > mins(c.breakFrom)) continue;
@@ -1236,8 +1239,8 @@ VIEWS.calendar = () => {
     <button class="iconbtn" style="transform:scaleX(-1)" onclick="calMove(1)" aria-label="Next ${calMode}">${icon('back')}</button>
   </div>
   ${month ? `<div class="mgrid">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => `<small>${x}</small>`).join('')}${days.map(cell).join('')}</div>` : `<div class="daystrip">${days.map(strip).join('')}</div>`}
-  <div class="card"><div class="card-h"><h3>${fmtDay(calDay)}</h3><span class="muted">${n} booked</span></div>
-  <div class="list">${list.length ? list.map(apptRow).join('') : `<div class="empty">${icon('cal')}<div>Nothing booked for this day.</div>${free.length ? '' : `<button class="btn soft" style="margin-top:12px" onclick="editAppt({date:calDay})">${icon('plus')}Book appointment</button>`}</div>`}</div>
+  <div class="card"><div class="card-h"><h3>${fmtDay(calDay)}</h3><span class="muted">${isClosed(calDay) ? 'Closed · ' : ''}${n} booked</span></div>
+  <div class="list">${list.length ? list.map(apptRow).join('') : `<div class="empty">${icon('cal')}<div>${isClosed(calDay) ? 'The clinic is closed on this day.' : 'Nothing booked for this day.'}</div>${free.length ? '' : `<button class="btn soft" style="margin-top:12px" onclick="editAppt({date:calDay})">${icon('plus')}Book appointment</button>`}</div>`}</div>
   ${free.length ? `<div class="card-b" style="border-top:1px solid var(--line)"><p class="muted" style="margin-bottom:8px;font-size:14px">Free times${CLINIC === 'all' ? '' : ' at ' + CLINICS[CLINIC]}. Tap one to book.</p>
     <div class="pills" id="freeTimes">${free.map(x => `<button class="pill" onclick="editAppt({date:calDay,time:'${x}'})">${fmtTime(x)}</button>`).join('')}</div></div>` : ''}</div>`;
 };
