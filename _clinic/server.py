@@ -631,6 +631,14 @@ A date written at the top of the page or above a group of entries is the date of
 If a value is unreadable or not written use null rather than guessing."""
 
 
+APPT_PROMPT = """
+This page is from the APPOINTMENT BOOK: every entry is a patient booked to come, usually on a coming day. "treatment" is what they
+are coming for. Entries often have no phone, or only a time, a name and a word or two. Clinic hours are about 9 in the morning to
+7 or 8 in the evening, so a time without am/pm such as 9.30, 10, 11.15 is in the morning, and 12 to 8 is in the afternoon or evening
+(4.30 is 16:30). A time written once, or a bracket, may cover the names beside it. Skip empty time lines. If a name is crossed out,
+start its "notes" with "CROSSED OUT". For a day and month without a year, use the year that puts it closest to today."""
+
+
 def read_entries(text):
     """The entries in Claude's answer. A list cut off in the middle gives the entries before the cut."""
     out, i, dec = [], text.find("["), json.JSONDecoder()
@@ -657,7 +665,7 @@ def ai_read(h, con, q):
     if mime not in ("image/jpeg", "image/png", "image/webp", "image/gif") or not img:
         raise ApiError(400, "Send a JPEG or PNG photo")
     names = ", ".join((b.get("names") or [])[:400]) or "none yet"
-    prompt = AI_PROMPT.format(today=time.strftime("%Y-%m-%d"), names=names)
+    prompt = AI_PROMPT.format(today=time.strftime("%Y-%m-%d"), names=names) + (APPT_PROMPT if b.get("kind") == "appt" else "")
     req = urllib.request.Request(
         assistant.ANTHROPIC + "/v1/messages",
         data=json.dumps({"model": AI_MODEL, "max_tokens": 8000, "messages": [{"role": "user", "content": [

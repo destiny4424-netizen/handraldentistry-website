@@ -23,7 +23,7 @@ class Base(unittest.TestCase):
         server.init_db()
         A.setup(server.db, server._lock, server.meta_get, server.meta_set)
         self.con = server.db()
-        self.set(days=[1, 2, 3, 4, 5, 6, 7])
+        self.set(days=[1, 2, 3, 4, 5, 6, 7], webFrom="")
         self.day = (A.now_ist().date() + timedelta(days=2)).isoformat()
 
     def tearDown(self):
@@ -84,6 +84,15 @@ class Booking(Base):
         self.assertTrue(self.ask(phone="9000000002")[1])
         self.set(webBook=False)
         self.assertEqual(self.ask(phone="9000000003")[1], {})
+
+    def test_start_day(self):
+        _, o = self.ask()
+        self.set(webFrom=self.day)
+        self.assertEqual(self.ask(phone="9000000004")[1], {})
+        with self.assertRaises(W.Refused):
+            W.confirm(self.con, o["key"], self.day, "10:00")
+        self.set(webFrom=A.now_ist().date().isoformat())
+        self.assertTrue(self.ask(phone="9000000005")[1])
 
     def test_family_phone(self):
         for i, n in (("p1", "Ravi Rao"), ("p2", "Meena Rao")):

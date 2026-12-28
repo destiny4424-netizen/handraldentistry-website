@@ -20,8 +20,8 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await fetch(API + "/api/ai-key", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + tok }, body: JSON.stringify({ key: "sk-ant-good" }) });
   const b = await chromium.launch(), errors = [], p = await b.newPage({ viewport: { width: 390, height: 844 } });
   p.setDefaultTimeout(8000); p.on("pageerror", e => errors.push(String(e)));
-  let answer = {};
-  await p.route("**/api/ai/read", r => r.fulfill({ headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify(answer) }));
+  let answer = {}, asked = [];
+  await p.route("**/api/ai/read", r => { asked.push(r.request().postDataJSON()); return r.fulfill({ headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify(Array.isArray(answer) ? answer.shift() : answer) }); });
   await p.addInitScript(api => localStorage.setItem("hd_api", api), API);
   await p.goto(`http://127.0.0.1:${WEB}/clinic/`);
   await p.fill("#lgUser", "doctor"); await p.fill("#lgPass", "doctor-pw"); await p.click("#lgBtn"); await p.waitForSelector(".quick");
@@ -98,6 +98,19 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   assert(own[0] === "9000000021,52,Male,Mudhol,450UPI" && own[1].startsWith("9000000022,41,Female,Bilagi") && own[1].includes("50Card") && own[2].includes("200UPI"), "place and payment mode saved, gaps in an old file filled " + own.join(" | "));
   // Fixing a misread name finds the patient
   await read([row("Bila Tow", { treatment: "RCT" })]); await p.fill("#sr_0 input >> nth=1", "Bala Two"); await p.press("#sr_0 input >> nth=1", "Tab"); await p.waitForSelector("#sr_0 >> text=Already saved"); assert(!(await ticks())[0], "correcting the name finds the saved visit");
+  // Appointment book: two pages at once for Vidyagiri; bookings only, never visits or bills
+  const none = await count();
+  await p.evaluate(() => { scanRows = null; $("#toastRoot").innerHTML = ""; go("scan"); }); await p.selectOption("#f_sclinic", "vidyagiri"); await p.selectOption("#f_skind", "appt"); await p.fill("#f_sday", TM);
+  assert(await p.inputValue("#f_sclinic") === "vidyagiri", "choosing the kind of page keeps the clinic"); await shot("appt-start");
+  answer = [{ entries: [row("Omkar Ten", { date: null, time: "16:30", treatment: "Braces", amount: 500 }), row("Pooja Ten", { date: null }), row("Qadir Ten", { date: Y, time: "10:00" }), row("Rekha Ten", { date: T, time: "09:00", notes: "CROSSED OUT" })] }, { entries: [] }, { entries: [row("Farid Six", { date: TM, time: "11:00" }), row("Suma Ten", { date: T })] }];
+  const [ch] = await Promise.all([p.waitForEvent("filechooser"), p.click("text=Take or choose photo")]); await ch.setFiles(["a", "b", "c"].map(n => ({ name: n + ".png", mimeType: "image/png", buffer: PNG }))); await p.waitForSelector("text=Check what was read");
+  assert(asked.slice(-3).every(a => a.kind === "appt") && (await p.textContent("#toastRoot")).includes("Page 2 could not be read"), "three pages read as an appointment book, the empty one is named");
+  assert((await ticks()).join() === "true,true,false,false,false,true", "past, crossed out and already booked lines are not ticked"); await shot("appt-review");
+  assert((await card(1)).includes("No time was read") && !(await card(0)).includes("Paid"), "asks for a missing time, no money boxes"); await p.fill("#sr_1 input[type=time]", "17:00"); await p.press("#sr_1 input[type=time]", "Tab");
+  await p.evaluate(() => { $("#toastRoot").innerHTML = ""; }); await save();
+  const bk = await p.evaluate(() => all("appointments").filter(a => / Ten$/.test(a.name) && a.clinic === "vidyagiri").map(a => [a.name, a.date, a.time, a.status].join()).sort().join(" | "));
+  assert(bk === [["Omkar Ten", TM, "16:30", "booked"], ["Pooja Ten", TM, "17:00", "booked"], ["Suma Ten", T, "", "booked"]].map(x => x.join()).join(" | "), "booked at Vidyagiri: " + bk);
+  assert((await count()).split(",").slice(2).join() === none.split(",").slice(2).join(), "no bills or payments made"); await p.evaluate(() => { scanKind = "reg"; });
   await p.waitForFunction(() => S.outbox.size === 0); assert(errors.length === 0, "synced, no errors in the page " + errors.join(" | "));
   await b.close(); cleanup(0);
 })().catch(e => { console.error(e); cleanup(1); });

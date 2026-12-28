@@ -40,6 +40,8 @@ function open(buf) {
   await d.evaluate(() => { document.querySelector("#sheetRoot").innerHTML = ""; go("settings"); }); await d.click("text=Turn on notifications"); await d.waitForSelector("text=Turn off");
   assert(told.length === 1 && told[0].title === "Notifications are on", "notifications turned on, test message readable by the phone"); await d.locator("#pushBox").scrollIntoViewIfNeeded(); await shot(d, "web-notify");
 
+  await d.fill("#a_webf", ""); await d.evaluate(() => saveAsst()); await d.waitForFunction(() => S.outbox.size === 0);   // no start day, so open now
+
   // Patients on the website (its own server address is sent to the test server)
   const visitor = async (name, mobile, note) => {
     const p = await phone();

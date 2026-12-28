@@ -29,6 +29,10 @@ def _hash(key):
     return hashlib.sha256(str(key).encode()).hexdigest()
 
 
+def is_on(cfg):
+    return bool(cfg.get("webBook", True)) and A.now_ist().date().isoformat() >= str(cfg.get("webFrom") or "")
+
+
 def days(con, cfg, clinic):
     """[{date, label, times: [{t, label}]}] for the coming days that have free times."""
     out, d0, appts, wl = [], A.now_ist().date(), A.docs(con, "appointments"), A.docs(con, "waitlist")
@@ -49,7 +53,7 @@ def offer(con, req):
     key = secrets.token_urlsafe(24)
     con.execute("INSERT INTO web_keys(hash,req,created) VALUES(?,?,?)", (_hash(key), req["id"], time.time()))
     con.commit()
-    if not cfg.get("webBook", True) or not req.get("clinic"):
+    if not is_on(cfg) or not req.get("clinic"):
         return {}
     web = [a for a in A.docs(con, "appointments") if a.get("source") == "website" and a.get("status") != "cancelled"]
     today = A.now_ist().date().isoformat()
@@ -75,7 +79,7 @@ def confirm(con, key, date, tm):
         if not req or k["used"] or k["created"] < time.time() - KEY_MINUTES * 60 or req.get("status") != "new":
             raise Refused("This page is too old to book from. Please send the form again, or call us.")
         cfg = A.config(con)
-        if not cfg.get("webBook", True):
+        if not is_on(cfg):
             raise Refused("Our team will call you to confirm the time.")
         if tm not in A.free_slots(con, cfg, req["clinic"], date):
             return None, days(con, cfg, req["clinic"])
