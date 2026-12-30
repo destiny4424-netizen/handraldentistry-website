@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="robots" content="noindex"/>
+<title>Connect DEXIS scans to Handral Lab</title>
+<style>
+body{font:17px/1.55 -apple-system,"Segoe UI",Roboto,sans-serif;color:#12302d;background:#f3f7f6;margin:0;padding:24px 16px 60px}
+main{max-width:720px;margin:auto}
+h1{font-size:26px;margin:0 0 6px}
+ol{padding:0;list-style:none;counter-reset:s}
+li{counter-increment:s;background:#fff;border:1px solid #d9e5e3;border-radius:14px;padding:16px 18px 16px 58px;margin:12px 0;position:relative}
+li::before{content:counter(s);position:absolute;left:16px;top:16px;width:28px;height:28px;border-radius:50%;background:#0f766e;color:#fff;font-weight:700;text-align:center;line-height:28px}
+input{font:inherit;width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #b9ccc9;border-radius:10px;margin:8px 0}
+button{font:inherit;font-weight:600;background:#0f766e;color:#fff;border:0;border-radius:10px;padding:10px 16px;cursor:pointer}
+.note{background:#fff7e6;border:1px solid #f0d9a8;border-radius:14px;padding:14px 18px}
+#copied,#result{font-weight:600;margin-left:8px}
+pre{background:#f3f7f6;padding:12px;border-radius:10px;overflow:auto;font-size:12px;max-height:260px}
+a{color:#0f766e}
+</style>
+</head>
+<body><main>
+<h1>Connect DEXIS scans to Handral Lab</h1>
+<p>Do this once, on a <b>computer</b>, signed in to the Google account that has the Drive folder <b>Handral Lab - DEXIS cases</b>. After that, new DEXIS scans from the clinic laptop show up in Handral Lab by themselves, as <b>Bagalkot</b> cases.</p>
+<ol>
+<li>Copy the code.
+<button id="copy">Copy the code</button><span id="copied" role="status"></span>
+<details style="margin-top:10px"><summary>See the code</summary><pre id="code"></pre></details></li>
+<li>Open <a href="https://script.google.com/create" target="_blank" rel="noopener">script.google.com/create</a>. Delete everything in the big box, paste the code, and press <b>Save</b> (the disk icon).</li>
+<li>Press <b>Deploy</b> → <b>New deployment</b>. Press the gear next to “Select type” and choose <b>Web app</b>. Set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>. Press <b>Deploy</b>.</li>
+<li>Press <b>Authorize access</b> and choose your account. Google warns that it hasn't verified this app, because it is your own script: press <b>Advanced</b>, then <b>Go to … (unsafe)</b>, and allow it.</li>
+<li>Copy the <b>Web app URL</b> (it ends in <b>/exec</b>) and paste it here to test it.
+<input id="url" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec"/>
+<button id="test">Test</button><span id="result" role="status"></span></li>
+<li>Send that link to your phone (for example, email it to yourself). On the phone open <b>Handral Lab → Settings → DEXIS scans</b>, paste it, and press <b>Connect</b>.</li>
+</ol>
+<div class="note"><b>Keep the link private.</b> Anyone who has it can see the DEXIS scan list (patient names and scan dates), but nothing else in your Drive. Google's permission screen lists Drive access because it has no smaller choice for this kind of script; the code above only reads the newest file in that one folder. To switch it off, open script.google.com → Deploy → Manage deployments → Archive.</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let code = '';
+fetch('dexis.gs').then(r => { if (!r.ok) throw 0; return r.text(); }).then(t => { code = t; $('code').textContent = t; }).catch(() => { $('copied').textContent = 'Could not load the code. Reload this page.'; });
+$('copy').onclick = async () => {
+  if (!code) return;
+  try { await navigator.clipboard.writeText(code); $('copied').textContent = 'Copied'; }
+  catch (e) { document.querySelector('details').open = true; $('copied').textContent = 'Select the code below and copy it.'; }
+};
+$('test').onclick = async () => {
+  const u = $('url').value.trim(), out = $('result');
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) { out.textContent = 'The link should start with https://script.google.com/macros/s/ and end in /exec'; return; }
+  out.textContent = 'Testing…';
+  try {
+    const b = await (await fetch(u, { credentials: 'omit' })).json();
+    if (b.app !== 'handral-lab-dexis') throw 0;
+    out.textContent = b.error ? 'Connected, but: ' + b.error : `It works: ${b.cases.length} DEXIS scan${b.cases.length === 1 ? '' : 's'} in the newest file.`;
+  } catch (e) { out.textContent = 'Not working yet. Check steps 3 and 4: “Anyone” must be chosen, and access allowed.'; }
+};
+</script>
+</body></html>

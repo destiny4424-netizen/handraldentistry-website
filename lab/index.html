@@ -323,6 +323,7 @@ async function start() {
   route();
   bringOver().catch(e => console.warn('Old records not brought over yet', e));
   checkMail();
+  checkDexis();
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -500,6 +501,78 @@ const mailCard = () => `<div class="card"><div class="card-h"><h3>Work sent by e
     <label class="f"><span>Start with emails from</span><select id="mail_days"><option value="7">the last 7 days</option><option value="14" selected>the last 14 days</option><option value="30">the last 30 days</option><option value="60">the last 60 days</option></select></label>
     <button class="btn" id="mailBtn" onclick="connectMail()">Connect</button>`}</div></div>`;
 setInterval(() => { if (S.loaded && document.visibilityState === 'visible') checkMail(); }, 300000);
+
+// ════════════════════════════════════════════════════════════════════════
+//  DEXIS scans (Bagalkot), read through the owner's own Drive script: see dexis.html and dexis.gs.
+//  The clinic laptop puts new scans in Google Drive; this adds each one once, as a Bagalkot case.
+//  A scan already brought in is never added again (even if its case was deleted here),
+//  and nothing typed into a case here is ever replaced.
+// ════════════════════════════════════════════════════════════════════════
+const DEXIS_CLINIC = 'bagalkot';
+const DX = { busy: false, last: 0 };
+const dexisUrl = () => localStorage.getItem('lab_dexis') || '';
+const dexisOk = () => { const t = Number(localStorage.getItem('lab_dexisok')); return t ? new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; };
+async function fetchDexis(url) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60000);
+  try {
+    const r = await fetch(url, { credentials: 'omit', signal: stop.signal }), b = await r.json();
+    if (b.app !== 'handral-lab-dexis' || !Array.isArray(b.cases)) throw 0;
+    if (b.error) throw new Error(b.error);
+    return b;
+  } catch (e) { throw new Error(e && e.message ? e.message : navigator.onLine ? 'Could not read the DEXIS scans. Check the DEXIS link.' : 'No internet connection'); }
+  finally { clearTimeout(timer); }
+}
+async function addDexis(b) {
+  let seen; try { seen = JSON.parse(localStorage.getItem('lab_dexisseen')) || []; } catch (e) { seen = []; }
+  const known = new Set(seen), out = [], done = [], pts = new Map((b.patients || []).map(p => [String(p.id), p]));
+  for (const c of b.cases) {
+    const id = String(c && c.id || '');
+    if (!/^cdx[\w-]+$/.test(id) || known.has(id)) continue;
+    done.push(id);
+    if (get('cases', id)) continue;
+    const from = pts.get(String(c.patientId)) || { id: c.patientId, name: c.patient };
+    const name = String(from.name || c.patient || '').trim(); if (!name) continue;
+    // Use the patient already in the app when the name matches, so nobody is listed twice.
+    let p = get('patients', String(from.id)) || all('patients').concat(out.filter(r => r[0] === 'patients').map(r => r[2])).find(x => nameKey(x.name) === nameKey(name));
+    if (!p) { p = { id: String(from.id || uid('p')), name, phone: '', clinic: DEXIS_CLINIC, updatedAt: Date.now() }; out.push(['patients', p.id, p]); }
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(c.scanDate) ? c.scanDate : today();
+    const rec = { id, patientId: p.id, patient: p.name, work: '', tooth: '', shade: '', material: '', labId: '', lab: '', caseNo: '',
+      scanDate: day, dueDate: '', fitDate: '', fitTime: '', doctor: DOCTOR, clinic: DEXIS_CLINIC,
+      notes: String(c.notes || 'DEXIS scan'), status: 'scanned', sentDate: '', log: [{ s: 'scanned', d: day }], updatedAt: Date.now() };
+    out.push(['cases', id, rec]);
+  }
+  if (out.length) { await write(out); out.forEach(([c, id, d]) => S.docs[c].set(id, d)); localStorage.setItem('lab_changed', Date.now()); }
+  if (done.length) localStorage.setItem('lab_dexisseen', JSON.stringify(seen.concat(done).slice(-3000)));
+  return out.filter(r => r[0] === 'cases').length;
+}
+async function checkDexis(byHand) {
+  const url = dexisUrl(); if (!url || DX.busy || (!byHand && Date.now() - DX.last < 120000)) return;
+  DX.busy = true; DX.last = Date.now();
+  try {
+    const n = await addDexis(await fetchDexis(url));
+    if (dexisUrl() !== url) return;
+    localStorage.setItem('lab_dexisok', Date.now());
+    if (n || byHand) softRender();
+    if (n) toast(`${n} DEXIS scan${n === 1 ? '' : 's'} added (Bagalkot)`); else if (byHand) toast('No new DEXIS scans');
+  } catch (e) { if (byHand) toast(e.message); else console.warn('DEXIS scans not read', e); }
+  finally { DX.busy = false; }
+}
+async function connectDexis() {
+  const url = val('dexis_url'), b = $('#dexisBtn');
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return toast('Paste the whole link. It starts with https://script.google.com/macros/s/ and ends in /exec');
+  b.disabled = true; b.textContent = 'Connecting…';
+  try { await fetchDexis(url); localStorage.setItem('lab_dexis', url); localStorage.removeItem('lab_dexisok'); render(); await checkDexis(true); }
+  catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Connect'; }
+}
+function disconnectDexis() { const u = dexisUrl(); localStorage.removeItem('lab_dexis'); render(); toast('DEXIS disconnected. Cases stay here.', () => { localStorage.setItem('lab_dexis', u); render(); }); }
+const dexisCard = () => `<div class="card"><div class="card-h"><h3>DEXIS scans</h3></div><div class="card-b">${dexisUrl() ? `
+    <p style="margin-bottom:12px">Connected. New DEXIS scans are added as <b>Bagalkot</b> cases (“Scanned, not sent to the lab yet”) each time you open the app.</p>
+    <p class="muted" style="margin-bottom:12px">${dexisOk() ? 'Last checked: ' + dexisOk() : 'Not checked yet'}</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" onclick="checkDexis(true)">Check now</button><button class="btn ghost" onclick="disconnectDexis()">Disconnect</button></div>` : `
+    <p style="margin-bottom:12px">Add new DEXIS scans from the clinic laptop by themselves. Set it up once on a computer: open <a href="dexis.html" target="_blank" rel="noopener">handraldentistry.com/lab/dexis.html</a>, then paste the link you get here.</p>
+    <label class="f"><span>DEXIS link</span><input id="dexis_url" type="url" autocomplete="off" placeholder="https://script.google.com/…/exec"/></label>
+    <button class="btn" id="dexisBtn" onclick="connectDexis()">Connect</button>`}</div></div>`;
+setInterval(() => { if (S.loaded && document.visibilityState === 'visible') checkDexis(); }, 300000);
 
 // ════════════════════════════════════════════════════════════════════════
 //  Backup
@@ -884,6 +957,7 @@ function deleteLab(id) {
 //  Settings
 // ════════════════════════════════════════════════════════════════════════
 VIEWS.settings = () => `<h2 class="title" style="margin-bottom:14px">Settings</h2>
+  ${dexisCard()}
   ${mailCard()}
   <div class="card"><div class="card-h"><h3>Backup</h3></div><div class="card-b"><p style="margin-bottom:12px">Cases, patients and labs are kept <b>only on this device</b>. If it is lost, or the browser's data is cleared, a backup is the only way to get them back. Save one every week, in iCloud Drive or Google Drive.</p>
     <p class="muted" style="margin-bottom:12px">${lastBackup() ? 'Last backup: ' + fmtDate(dstr(new Date(lastBackup()))) : 'No backup saved yet'}</p>
@@ -904,7 +978,7 @@ function exportCsv() { download(new Blob([csvText()], { type: 'text/csv' }), `la
 // ════════════════════════════════════════════════════════════════════════
 //  Two windows open on the same device: show what the other one saved
 // ════════════════════════════════════════════════════════════════════════
-document.addEventListener('visibilitychange', async () => { if (S.loaded && document.visibilityState === 'visible' && !writing) { await loadDocs(); softRender(); checkMail(); } });
+document.addEventListener('visibilitychange', async () => { if (S.loaded && document.visibilityState === 'visible' && !writing) { await loadDocs(); softRender(); checkMail(); checkDexis(); } });
 
 start();
 </script>
