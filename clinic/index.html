@@ -1719,8 +1719,18 @@ function scanWho(e) {
   const near = phone.filter(p => n && nameN(p.name).split(' ')[0] === n.split(' ')[0]), both = same.filter(p => phone.includes(p));
   const that = same.filter(p => apptsOf(p.id).some(a => a.date === e.date && a.status !== 'cancelled'));
   const one = [both, same, that, near, same.length ? [] : ai].find(l => l.length === 1);
-  return { list: [...new Set([...same, ...near, ...ai, ...phone])], pid: one ? one[0].id : same.length ? '?' : '' };
+  // Written shorter or longer than in the app ("Ravi" for "Ravi Kumar"): ask rather than make a second file.
+  const like = one || same.length ? [] : ps.filter(p => nameLike(n, nameN(p.name)) && phoneOk(p.phone, e.phone));
+  return { list: [...new Set([...same, ...near, ...ai, ...phone, ...like])], pid: one ? one[0].id : same.length || like.length ? '?' : '' };
 }
+// Same first name, and every other word of the shorter name is a word (or the initial of one) of the longer.
+function nameLike(a, b) {
+  if (!a || !b || a === b) return false;
+  const x = a.split(' '), y = b.split(' '), [sh, lo] = x.length <= y.length ? [x, y] : [y, x];
+  return sh[0] === lo[0] && sh[0].length > 1 && sh.slice(1).every(t => lo.slice(1).some(u => u === t || (t.length === 1 && u[0] === t) || (u.length === 1 && t[0] === u)));
+}
+const lastSeen = p => { const a = apptsOf(p.id).find(x => x.status !== 'cancelled'); return a ? fmtDate(a.date) : ''; };
+const pickLabel = p => [p.name, p.phone, p.age ? p.age + ' yrs' : '', lastSeen(p) ? 'last ' + lastSeen(p) : ''].filter(Boolean).join(' · ');
 // What saving a line would do, given what is already in the app. `batch`: ids just saved from this same page.
 function scanPlan(e, batch, force) {
   const p = e.pid && e.pid !== '?' ? get('patients', e.pid) : null, t = today(), d = e.date || t, paid = num(e.amount), total = num(e.total), tr = textN(e.treatment);
@@ -1798,13 +1808,16 @@ function scanStatus(e, k, r) {
   const who = scanWho(e).list, left = num(e.total) ? num(e.total) - num(e.amount) : 0;
   const bad10 = digits(e.phone) && !/^(0|91)?\d{10}$/.test(digits(e.phone));
   const who1 = [e.age ? e.age + ' yrs' : '', ({ M: 'Male', F: 'Female' })[e.gender] || e.gender, e.address].filter(Boolean).join(' · ');
-  return `${who.length ? `<label class="f"><span>Patient</span><select onchange="scanSet(${k},'pid',this.value)">${e.pid === '?' ? '<option value="?" selected>Choose…</option>' : ''}
-      ${who.map(p => `<option value="${esc(p.id)}" ${p.id === e.pid ? 'selected' : ''}>${esc(p.name)}${p.phone ? ' · ' + esc(p.phone) : ''}</option>`).join('')}<option value="" ${e.pid === '' ? 'selected' : ''}>+ New patient</option></select></label>` : ''}
+  const chosen = e.pid && e.pid !== '?' ? get('patients', e.pid) : null;
+  if (chosen && !who.includes(chosen)) who.unshift(chosen);
+  return `<label class="f"><span>Patient</span><select class="scanwho" onchange="this.value==='find'?(this.value='${esc(e.pid)}',scanFind(${k})):scanSet(${k},'pid',this.value)">${e.pid === '?' ? '<option value="?" selected>Choose…</option>' : ''}
+      ${who.map(p => `<option value="${esc(p.id)}" ${p.id === e.pid ? 'selected' : ''}>${esc(pickLabel(p))}</option>`).join('')}<option value="" ${e.pid === '' ? 'selected' : ''}>+ New patient</option><option value="find">Find another patient…</option></select></label>
+    ${e.pid === '?' && who.length ? `<div style="margin:-4px 0 10px;font-size:14px">Could be <b>${who.slice(0, 3).map(p => esc(p.name)).join('</b>, <b>')}</b>${who.length > 3 ? ' …' : ''}. Choose above, or + New patient.</div>` : ''}
     ${r.open.length ? `<label class="f"><span>Payment is for</span><select onchange="scanSet(${k},'bill',this.value)">${r.open.map(i => `<option value="${esc(i.id)}" ${r.bill === i ? 'selected' : ''}>Old bill ${esc(i.no || '')}, ${esc((i.items || []).map(x => x.desc).join(', '))}: ${rs(leftOn(i))} left</option>`).join('')}<option value="" ${r.money === 'new' ? 'selected' : ''}>A new bill</option></select></label>` : ''}
     ${num(e.amount) ? `<label class="f"><span>Paid by</span><select onchange="scanSet(${k},'payMode',this.value)">${opt(['Cash', 'UPI', 'Card'], e.payMode || 'Cash')}</select></label>` : ''}
     ${bad10 ? `<div style="color:var(--amber);font-weight:600;margin-bottom:8px">Phone has ${digits(e.phone).length} digits. Check it with the page.</div>` : ''}
     ${who1 ? `<div class="muted" style="font-size:14px;margin-bottom:8px">${esc(who1)}</div>` : ''}
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${r.saved ? '<span class="tag arrived">Already saved</span>' : `<span class="tag booked">${e.pid ? 'Existing patient' : 'New patient'}</span>`}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${r.saved ? '<span class="tag arrived">Already saved</span>' : `<span class="tag ${e.pid === '?' ? 'arrived' : 'booked'}">${e.pid === '?' ? 'Choose the patient' : e.pid ? 'Existing patient' : 'New patient'}</span>`}
       ${r.after > 0.5 ? `<span class="tag due">Still to pay ${rs(r.after)}</span>` : (r.money === 'new' || r.money === 'pay') && !r.stop ? '<span class="tag paid">Fully paid</span>' : left > 0.5 && r.money === 'skip' ? `<span class="tag due">Still to pay ${rs(left)}</span>` : ''}</div>
     ${r.stop && e.use ? `<div style="color:var(--red);font-weight:600;margin-top:8px">${esc(r.stop)}</div>` : ''}
     ${r.msgs.map(m => `<div class="muted" style="font-size:14px;margin-top:6px">${esc(m)}</div>`).join('')}`;
@@ -1826,6 +1839,21 @@ function scanReview() {
     <div class="scanst">${scanStatus(e, k, plans[k])}</div>
   </div>`).join('')}
   <button class="btn block" id="scanSaveBtn" style="min-height:56px" onclick="scanSave()">${scanBtn()}</button>`;
+}
+// Search every patient for this line, by name or phone.
+function scanFind(k) {
+  const e = scanRows[k];
+  sheet('Which patient is this?', `<p class="muted" style="margin-bottom:10px">On the page: <b>${esc(e.name)}</b>${e.phone ? ' · ' + esc(e.phone) : ''}</p>
+    <div class="search" style="margin-bottom:10px">${icon('search')}<input id="sf_q" type="search" placeholder="Name or phone number" value="${esc(nameN(e.name).split(' ')[0] || '')}" oninput="scanFindList(${k})"/></div>
+    <div class="list" id="sf_list"></div>`);
+  scanFindList(k); const q = $('#sf_q'); if (q) q.focus();
+}
+function scanFindList(k) {
+  const q = val('sf_q'), n = nameN(q), d = digits(q);
+  const hits = !q ? [] : all('patients').filter(p => (n && nameN(p.name).includes(n)) || (d.length >= 3 && digits(p.phone).includes(d))).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 40);
+  $('#sf_list').innerHTML = hits.length ? hits.map(p => `<div class="row tap" onclick="closeSheet();scanSet(${k},'pid','${esc(p.id)}')"><div class="av" style="background:${avColor(p.name)}">${esc(initials(p.name))}</div>
+    <div class="rmain"><b>${esc(p.name)}</b><small>${esc([p.phone, p.age ? p.age + ' yrs' : '', CLINICS[p.clinic] || '', lastSeen(p) ? 'last visit ' + lastSeen(p) : ''].filter(Boolean).join(' · '))}</small></div></div>`).join('')
+    : `<div class="empty">${q ? 'No patient found. Try part of the name or the phone number.' : 'Type a name or phone number.'}</div>`;
 }
 // A field changed: look again at every line, without redrawing the boxes being typed in.
 function scanSet(k, key, v) {

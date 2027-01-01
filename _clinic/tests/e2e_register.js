@@ -98,6 +98,23 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   assert(own[0] === "9000000021,52,Male,Mudhol,450UPI" && own[1].startsWith("9000000022,41,Female,Bilagi") && own[1].includes("50Card") && own[2].includes("200UPI"), "place and payment mode saved, gaps in an old file filled " + own.join(" | "));
   // Fixing a misread name finds the patient
   await read([row("Bila Tow", { treatment: "RCT" })]); await p.fill("#sr_0 input >> nth=1", "Bala Two"); await p.press("#sr_0 input >> nth=1", "Tab"); await p.waitForSelector("#sr_0 >> text=Already saved"); assert(!(await ticks())[0], "correcting the name finds the saved visit");
+  // Old patients written shorter or longer on the page: asked, not made again; any patient can be searched for
+  await p.evaluate(() => { put("patients", { name: "Tarun Eleven", phone: "9000000031" }); put("patients", { name: "Vinod Thirteen", phone: "9000000032", age: 40 }); });
+  const pats = (await count()).split(",")[0];
+  await read([row("Tarun", { treatment: "Scaling", date: Y }), row("Vinod T", { treatment: "Crown", date: Y }), row("Umesh Twelve", { treatment: "Filling", date: Y })]);
+  assert((await card(0)).includes("Choose the patient") && (await card(0)).includes("Tarun Eleven · 9000000031") && (await card(1)).includes("Vinod Thirteen"), "a shorter name offers the old patient");
+  assert((await card(2)).includes("New patient"), "a really new name is still new"); await shot("reg-choose");
+  await p.click("#scanSaveBtn"); await p.waitForSelector(".toast >> text=Choose which patient");
+  await p.selectOption("#sr_0 select.scanwho", { label: "Tarun Eleven · 9000000031" });
+  assert((await card(0)).includes("Existing patient"), "chosen from the list");
+  await p.selectOption("#sr_2 select.scanwho", "find"); await p.waitForSelector("#sf_q"); await p.fill("#sf_q", "9000000032");
+  await p.click("#sf_list >> text=Vinod Thirteen"); await p.waitForSelector("#sf_q", { state: "detached" });
+  assert((await p.inputValue("#sr_2 select.scanwho")) !== "" && (await card(2)).includes("Existing patient"), "found by searching the phone number");
+  await p.selectOption("#sr_1 select.scanwho", ""); await p.evaluate(() => { $("#toastRoot").innerHTML = ""; }); await save();
+  const tar = await of("Tarun Eleven"), vin = await of("Vinod Thirteen");
+  assert((await of("Tarun")).n === 0 && tar.visits.length === 1 && tar.visits[0][2] === "Scaling", "the short name's visit saved to Tarun Eleven");
+  assert(vin.visits.length === 1 && vin.visits[0][2] === "Filling" && (await of("Vinod T")).n === 1 && (await of("Umesh Twelve")).n === 0, "searched patient used; New patient when chosen");
+  assert(Number((await count()).split(",")[0]) === Number(pats) + 1, "only the patient chosen as new was added");
   // Appointment book: two pages at once for Vidyagiri; bookings only, never visits or bills
   const none = await count();
   await p.evaluate(() => { scanRows = null; $("#toastRoot").innerHTML = ""; go("scan"); }); await p.selectOption("#f_sclinic", "vidyagiri"); await p.selectOption("#f_skind", "appt"); await p.fill("#f_sday", TM);
